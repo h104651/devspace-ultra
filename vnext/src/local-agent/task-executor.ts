@@ -814,6 +814,21 @@ export class TaskExecutor {
     return result.stdout;
   }
 
+  /** Trusted staged toolchain candidate; never selected by an MCP payload. */
+  public async runStagedToolchainCandidate(executable: string, args: readonly string[], cwd: string, timeoutMs: number,
+      context: { root: string; toolDirectories: readonly string[] }, signal?: AbortSignal): Promise<{stdout: string; exitCode: number; outputTruncated: boolean}> {
+    if (this.isHostExecutionBlocked() || process.platform !== 'win32' || !this.windowsJobRunnerPath ||
+        !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+      throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged toolchain identity required.');
+    }
+    if (!context || !path.isAbsolute(context.root) || !Array.isArray(context.toolDirectories) ||
+        context.toolDirectories.length > 12 || context.toolDirectories.some(dir => typeof dir !== 'string' || !path.isAbsolute(dir))) {
+      throw new Error('LOCAL_STAGED_CONTEXT_DENIED: Explicit local staging layout required.');
+    }
+    return this.executeProcessWithoutShell(executable, [...args], cwd, undefined, () => {}, timeoutMs, signal, true,
+      {root: context.root, toolDirectories: [...context.toolDirectories]});
+  }
+
   private executeProcessWithoutShell(
     executable: string,
     args: string[],
@@ -822,7 +837,8 @@ export class TaskExecutor {
     onLog: (line: string) => void,
     timeoutMs = 1_800_000,
     signal?: AbortSignal,
-    stdoutOnly = false
+    stdoutOnly = false,
+    stagedContext?: { root: string; toolDirectories: string[] }
   ): Promise<{ stdout: string; exitCode: number; outputTruncated: boolean }> {
     // Runner environment is intentionally distinct from the Agent environment.
     // This does not provide an OS sandbox or prevent same-user filesystem access.
@@ -897,7 +913,7 @@ export class TaskExecutor {
       if (path.basename(host).toLowerCase() !== 'windowsjobrunner.exe' || !fs.statSync(host).isFile()) {
         throw new Error('LOCAL_RUNNER_INVALID: Invalid native Job Runner path.');
       }
-      plan = JSON.stringify({ executable: launchExecutable, args: launchArgs, cwd, verbatim, timeoutMs, appContainerSid: this.windowsAppContainerSid });
+      plan = JSON.stringify({ executable: launchExecutable, args: launchArgs, cwd, verbatim, timeoutMs, appContainerSid: this.windowsAppContainerSid, stagedContext });
       if (plan.length >= 65536) throw new Error('LOCAL_RUNNER_INVALID: Job Runner plan exceeds size limit.');
       launchExecutable = host;
       launchArgs = [];

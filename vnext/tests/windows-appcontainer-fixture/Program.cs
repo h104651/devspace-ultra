@@ -215,6 +215,18 @@ internal static class Program {
             }
             string work=Path.Combine(root,"work"),node=Path.Combine(root,"tool","node.exe"),script=Path.Combine(root,"tool","Probe.cjs");
             LowIntegrity(work);
+            string offline=Path.Combine(root,"offline-context");
+            Protect(offline,owner,package,FileSystemRights.ReadAndExecute,false);
+            foreach(var item in new[]{"tools","sdk","cache","temp","work"}) {
+                string location=Path.Combine(offline,item);
+                bool writable=item=="cache"||item=="temp"||item=="work";
+                Protect(location,owner,package,writable?FileSystemRights.Modify:FileSystemRights.ReadAndExecute,true);
+                if(writable) LowIntegrity(location);
+            }
+            foreach(var item in new[]{"home","pub","gradle","npm","pip"}) Directory.CreateDirectory(Path.Combine(offline,"cache",item));
+            foreach(var item in new[]{"java","android","flutter"}) Directory.CreateDirectory(Path.Combine(offline,"sdk",item));
+            File.WriteAllText(Path.Combine(offline,"sdk","android","sentinel.txt"),"sdk-fixture");
+            File.Copy(args[0],Path.Combine(offline,"tools","node.exe"));
             File.Copy(args[0],node);
             File.Copy(Path.Combine(AppContext.BaseDirectory,"Probe.cjs"),script);
             // Preserve Git-for-Windows' installation-relative prefix layout.

@@ -1,3 +1,4 @@
+import { collectStagedArtifactManifest } from '../../scripts/staged-artifact-manifest';
 import { executeGitNetworkIntent, GitNetworkBroker } from '../../scripts/execute-git-network';
 import { authorizeGitNetworkIntent, parseGitNetworkIntent, validateGitNetworkEndpoint } from '../../scripts/plan-git-network';
 import { createNativeStagedGitAdapter } from '../../scripts/native-staged-git-adapter';
@@ -484,5 +485,21 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(dir,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Git network broker fixture regression:',err);}
+  try {
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-artifact-'));
+    try {
+      fs.writeFileSync(path.join(root,'result.txt'),'fixture');
+      const m=collectStagedArtifactManifest(root,['result.txt'],['result.txt']);
+      assert.equal(m[0].sizeBytes,7);
+      assert.equal(m[0].sha256,require('crypto').createHash('sha256').update('fixture').digest('hex'));
+      for(const bad of ['../result.txt','result.txt:stream','.git/config','CON.txt']) assert.throws(()=>collectStagedArtifactManifest(root,[bad],[bad]),/PATH_DENIED/);
+      assert.throws(()=>collectStagedArtifactManifest(root,['result.txt'],[]),/PATH_DENIED/);
+      fs.linkSync(path.join(root,'result.txt'),path.join(root,'alias.txt'));
+      assert.throws(()=>collectStagedArtifactManifest(root,['alias.txt'],['alias.txt']),/SIZE_OR_TYPE_DENIED/);
+      const held=new TaskExecutor({projects:[],hostExecutionBlocked:true});
+      await assert.rejects(()=>held.runStagedToolchainCandidate('node.exe',[],root,1000,{root,toolDirectories:[]}),/LOCAL_EXECUTION_RUNTIME_BLOCKED/);
+      passed++;
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  } catch(err) {failed++;console.error('Staged artifact policy regression:',err);}
   return {passed,failed};
 }

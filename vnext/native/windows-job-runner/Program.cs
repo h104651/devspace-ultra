@@ -12,7 +12,8 @@ using System.Security.Principal;
 // locally configured launch plan on a private stdin pipe; closing it cancels.
 internal static class Program
 {
-    sealed record Plan(string Executable, string[] Args, string Cwd, bool Verbatim, int TimeoutMs, string? AppContainerSid = null);
+    sealed record OfflineContext(string Root, string[] ToolDirectories);
+    sealed record Plan(string Executable, string[] Args, string Cwd, bool Verbatim, int TimeoutMs, string? AppContainerSid = null, OfflineContext? StagedContext = null);
     const int Failed = 1, Timeout = 124, Cancelled = 125, Rejected = 126, Uncertain = 127;
     static void Win(bool ok, string operation) {
         if (!ok) throw new Win32Exception(Marshal.GetLastWin32Error(), operation);
@@ -35,6 +36,57 @@ internal static class Program
     static bool LocalPath(string s) => !string.IsNullOrEmpty(s) && s.Length >= 3 &&
         char.IsAsciiLetter(s[0]) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') &&
         Path.IsPathFullyQualified(s) && !s.Contains('\0');
+    static string DirectDirectory(string input) {
+        if(!LocalPath(input) || input.IndexOfAny(new[]{';','\r','\n'})>=0 ||
+           !Directory.Exists(input) || !Path.GetFullPath(input).Equals(input,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid staged context directory");
+        for(DirectoryInfo? item=new DirectoryInfo(input);item!=null;item=item.Parent)
+            if((item.Attributes&FileAttributes.ReparsePoint)!=0) throw new InvalidDataException("Staged context reparse point");
+        return input;
+    }
+    static bool Within(string root,string candidate) =>
+        candidate.Equals(root,StringComparison.OrdinalIgnoreCase) ||
+        candidate.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+    static Dictionary<string,string> StagedEnvironment(Plan plan) {
+        var context=plan.StagedContext ?? throw new InvalidDataException("Missing staged context");
+        if(plan.AppContainerSid==null || context.ToolDirectories==null || context.ToolDirectories.Length>12)
+            throw new InvalidDataException("Staged context requires offline identity");
+        string root=DirectDirectory(context.Root);
+        if(Path.GetPathRoot(root)==root || root.EndsWith(Path.DirectorySeparatorChar))
+            throw new InvalidDataException("Staged context root denied");
+        string tools=DirectDirectory(Path.Combine(root,"tools")), sdk=DirectDirectory(Path.Combine(root,"sdk")),
+            cache=DirectDirectory(Path.Combine(root,"cache")), temp=DirectDirectory(Path.Combine(root,"temp")),
+            work=DirectDirectory(Path.Combine(root,"work"));
+        if(!Within(work,DirectDirectory(plan.Cwd))) throw new InvalidDataException("Staged context workdir denied");
+        string exeDir=DirectDirectory(Path.GetDirectoryName(plan.Executable)!);
+        if(!Within(tools,exeDir) && !(plan.Verbatim && plan.Executable.Equals(Path.Combine(Environment.SystemDirectory,"cmd.exe"),StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("Staged executable outside tools");
+        var directories=new List<string>();
+        if(Within(tools,exeDir)) directories.Add(exeDir);
+        foreach(string entry in context.ToolDirectories) {
+            string direct=DirectDirectory(entry);
+            if(!Within(tools,direct)) throw new InvalidDataException("Staged PATH outside tools");
+            if(!directories.Contains(direct,StringComparer.OrdinalIgnoreCase)) directories.Add(direct);
+        }
+        directories.Add(Environment.SystemDirectory);
+        string home=DirectDirectory(Path.Combine(cache,"home"));
+        var env=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
+            ["APPDATA"]=home,["LOCALAPPDATA"]=home,["USERPROFILE"]=home,["HOME"]=home,
+            ["TEMP"]=temp,["TMP"]=temp,["PATH"]=string.Join(';',directories),
+            ["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_NO_LAZY_FETCH"]="1",["GIT_OPTIONAL_LOCKS"]="0",["GIT_TERMINAL_PROMPT"]="0",
+            ["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),["WINDIR"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            ["PUB_CACHE"]=DirectDirectory(Path.Combine(cache,"pub")),["GRADLE_USER_HOME"]=DirectDirectory(Path.Combine(cache,"gradle")),
+            ["NPM_CONFIG_CACHE"]=DirectDirectory(Path.Combine(cache,"npm")),
+            ["PIP_CACHE_DIR"]=DirectDirectory(Path.Combine(cache,"pip")),
+            ["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",["NPM_CONFIG_OFFLINE"]="true",["PIP_NO_INDEX"]="1"
+        };
+        foreach(var pair in new[]{("java","JAVA_HOME"),("android","ANDROID_HOME"),("flutter","FLUTTER_ROOT")}) {
+            string location=Path.Combine(sdk,pair.Item1);
+            if(Directory.Exists(location)) env[pair.Item2]=DirectDirectory(location);
+        }
+        if(env.TryGetValue("ANDROID_HOME",out string? android)) env["ANDROID_SDK_ROOT"]=android;
+        return env;
+    }
     static Plan ParsePlan() {
         var plan = JsonSerializer.Deserialize<Plan>(ReadPlan(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
         if (plan == null || !LocalPath(plan.Executable) || !LocalPath(plan.Cwd) ||
@@ -58,6 +110,7 @@ internal static class Program
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
                 throw new InvalidDataException("Invalid fixed wrapper plan");
         }
+        if(plan.StagedContext!=null) _=StagedEnvironment(plan);
         return plan;
     }
     // Windows CRT argument escaping, including trailing backslashes and quotes.
@@ -151,6 +204,10 @@ internal static class Program
                     "SystemRoot=" + windows, "TEMP=" + plan.Cwd, "TMP=" + plan.Cwd,
                     "USERPROFILE=" + plan.Cwd, "WINDIR=" + windows
                 }) + "\0\0";
+                if(plan.StagedContext!=null) {
+                    var staged=StagedEnvironment(plan);
+                    block=string.Join('\0',staged.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase).Select(pair=>pair.Key+"="+pair.Value))+"\0\0";
+                }
                 environment = Marshal.StringToHGlobalUni(block);
                 flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CreateUnicodeEnvironment | DetachedProcess;
             }
