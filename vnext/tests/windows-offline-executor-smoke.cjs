@@ -196,7 +196,7 @@ async function main() {
   assert.match(receipt.stdout,/^v[0-9]+\./);
   assert.equal(receipt.exitCode,0);
   console.log('STAGED_FIXED_NODE_PROFILE PASS',process.arch);
-  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,[probe,offline,port],workspace,10000,context);
+  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,['--preserve-symlinks-main',probe,offline,port],workspace,10000,context);
   assert.match(toolchain.stdout,/STAGED_TOOLCHAIN_ENV PASS/);
   assert.equal(fs.readFileSync(path.join(offline,'cache','pub','cache.txt'),'utf8'),'cache-fixture');
   await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(tool,['--version'],workspace,10000,

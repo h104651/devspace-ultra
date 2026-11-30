@@ -132,6 +132,7 @@ jobs:
         timeout-minutes: 3
         run: node tests/windows-job-runner-smoke.cjs native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe
       - name: Zero-capability AppContainer offline boundary and real Git fixture
+        id: native-git-fixture
         timeout-minutes: 6
         shell: pwsh
         run: |
@@ -175,6 +176,31 @@ jobs:
           Write-Host "Selected native Git image: $git"
           dotnet run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release -- "$node" "$hostPath" "$integration" "$git"
           if ($LASTEXITCODE -ne 0) { throw 'AppContainer boundary fixture failed' }
+
+      - name: Diagnose x64 pre-UCRT native Git on disposable fixture
+        if: failure() && matrix.arch == 'x64' && steps.native-git-fixture.outcome == 'failure'
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          # Independent diagnostic only. The mandatory hosted Git step above
+          # remains failed even if this known pre-UCRT distribution succeeds.
+          # Official immutable release, exact asset and SHA-256 from release notes.
+          $dir = Join-Path $env:RUNNER_TEMP ('dsu-mingit-diagnostic-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $zip = Join-Path $dir 'MinGit-2.55.0.5-64-bit.zip'
+          $url = 'https://github.com/git-for-windows/git/releases/download/v2.55.0.windows.5/MinGit-2.55.0.5-64-bit.zip'
+          Invoke-WebRequest -Uri $url -OutFile $zip -TimeoutSec 90
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($digest -ne '56d7b226b7693196cfc71fef26568f536c4a021ab6c37ff2db4287bed908e96e') { throw 'Pinned MinGit digest mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $dir 'git')
+          $git = (Resolve-Path (Join-Path $dir 'git\mingw64\bin\git.exe') -ErrorAction Stop).Path
+          $node = (Get-Command node.exe -ErrorAction Stop).Source
+          $hostPath = (Resolve-Path native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe).Path
+          $integration = (Resolve-Path tests/windows-offline-executor-smoke.cjs).Path
+          Write-Host "DIAGNOSTIC_PINNED_MINGIT 2.55.0.windows.5 SHA256 verified"
+          dotnet run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release -- "$node" "$hostPath" "$integration" "$git"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned MinGit diagnostic fixture failed' }
+          Write-Host 'DIAGNOSTIC_PINNED_MINGIT PASS; mandatory hosted Git status unchanged'
 
   verify-windows-identity:
     runs-on: windows-latest
