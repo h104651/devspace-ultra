@@ -186,6 +186,11 @@ async function main() {
   assert.equal(fs.readFileSync(path.join(offline,'cache','pub','cache.txt'),'utf8'),'cache-fixture');
   await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(tool,['--version'],workspace,10000,
     {...context,toolDirectories:[root]}),/LOCAL_RUNNER_REJECTED/);
+  // A fixed batch wrapper outside the protected layout is still rejected.
+  const foreign=path.join(work,'foreign.cmd');
+  fs.writeFileSync(foreign,'@echo denied\r\n');
+  await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(foreign,['version'],workspace,10000,context),/LOCAL_RUNNER_REJECTED/);
+  fs.unlinkSync(foreign);
   const {collectStagedArtifactManifest}=require('../scripts/staged-artifact-manifest');
   const manifest=collectStagedArtifactManifest(workspace,['result.txt'],['result.txt']);
   assert.equal(manifest[0].sizeBytes,Buffer.byteLength('artifact-fixture'));

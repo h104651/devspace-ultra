@@ -58,21 +58,37 @@ internal static class Program
             cache=DirectDirectory(Path.Combine(root,"cache")), temp=DirectDirectory(Path.Combine(root,"temp")),
             work=DirectDirectory(Path.Combine(root,"work"));
         if(!Within(work,DirectDirectory(plan.Cwd))) throw new InvalidDataException("Staged context workdir denied");
+        bool ProtectedToolDirectory(string candidate) => Within(tools,candidate)||Within(sdk,candidate);
         string exeDir=DirectDirectory(Path.GetDirectoryName(plan.Executable)!);
-        if(!Within(tools,exeDir) && !(plan.Verbatim && plan.Executable.Equals(Path.Combine(Environment.SystemDirectory,"cmd.exe"),StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("Staged executable outside tools");
+        if((File.GetAttributes(plan.Executable)&FileAttributes.ReparsePoint)!=0)
+            throw new InvalidDataException("Staged executable reparse point");
+        if(plan.Verbatim) {
+            // ParsePlan already validates the complete fixed cmd wrapper vector.
+            // Independently constrain the first quoted executable to this
+            // layout, including an explicit project Gradle wrapper exception.
+            string command=plan.Args[4];
+            int end=command.IndexOf('"',2);
+            if(end<3) throw new InvalidDataException("Invalid staged wrapper");
+            string wrapper=command.Substring(2,end-2);
+            string wrapperDir=DirectDirectory(Path.GetDirectoryName(wrapper)!);
+            if(!File.Exists(wrapper)||(File.GetAttributes(wrapper)&FileAttributes.ReparsePoint)!=0||
+               !Path.GetFullPath(wrapper).Equals(wrapper,StringComparison.OrdinalIgnoreCase)||
+               (!ProtectedToolDirectory(wrapperDir)&&!(Within(work,wrapperDir)&&Path.GetFileName(wrapper).Equals("gradlew.bat",StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException("Staged wrapper outside approved layout");
+        } else if(!ProtectedToolDirectory(exeDir))
+            throw new InvalidDataException("Staged executable outside tools or sdk");
         var directories=new List<string>();
-        if(Within(tools,exeDir)) directories.Add(exeDir);
+        if(ProtectedToolDirectory(exeDir)) directories.Add(exeDir);
         foreach(string entry in context.ToolDirectories) {
             string direct=DirectDirectory(entry);
-            if(!Within(tools,direct)) throw new InvalidDataException("Staged PATH outside tools");
+            if(!ProtectedToolDirectory(direct)) throw new InvalidDataException("Staged PATH outside tools or sdk");
             if(!directories.Contains(direct,StringComparer.OrdinalIgnoreCase)) directories.Add(direct);
         }
         directories.Add(Environment.SystemDirectory);
         string home=DirectDirectory(Path.Combine(cache,"home"));
         var env=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
             ["APPDATA"]=home,["LOCALAPPDATA"]=home,["USERPROFILE"]=home,["HOME"]=home,
-            ["TEMP"]=temp,["TMP"]=temp,["PATH"]=string.Join(';',directories),
+            ["TEMP"]=temp,["TMP"]=temp,["PATH"]=string.Join(";",directories),
             ["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_NO_LAZY_FETCH"]="1",["GIT_OPTIONAL_LOCKS"]="0",["GIT_TERMINAL_PROMPT"]="0",
             ["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),["WINDIR"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             ["PUB_CACHE"]=DirectDirectory(Path.Combine(cache,"pub")),["GRADLE_USER_HOME"]=DirectDirectory(Path.Combine(cache,"gradle")),
@@ -206,7 +222,7 @@ internal static class Program
                 }) + "\0\0";
                 if(plan.StagedContext!=null) {
                     var staged=StagedEnvironment(plan);
-                    block=string.Join('\0',staged.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase).Select(pair=>pair.Key+"="+pair.Value))+"\0\0";
+                    block=string.Join("\0",staged.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase).Select(pair=>pair.Key+"="+pair.Value))+"\0\0";
                 }
                 environment = Marshal.StringToHGlobalUni(block);
                 flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CreateUnicodeEnvironment | DetachedProcess;
