@@ -138,10 +138,41 @@ jobs:
           $node = (Get-Command node.exe -ErrorAction Stop).Source
           $hostPath = (Resolve-Path native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe).Path
           $integration = (Resolve-Path tests/windows-offline-executor-smoke.cjs).Path
-          $gitExecPath = (& git --exec-path).Trim()
+          # Resolve the real native image, not a Git command wrapper.
+          $gitCommand = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          $gitExecPath = (& $gitCommand --exec-path).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $gitExecPath) { throw 'Hosted Git exec path unavailable' }
-          $gitBin = Join-Path (Split-Path (Split-Path $gitExecPath -Parent) -Parent) 'bin'
-          $git = (Resolve-Path (Join-Path $gitBin 'git.exe') -ErrorAction Stop).Path
+          Write-Host "Hosted Git command: $gitCommand; exec-path: $gitExecPath"
+          $expectedMachine = if ('${{ matrix.arch }}' -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          $prefixes = if ('${{ matrix.arch }}' -eq 'arm64') { @('clangarm64','mingw64') } else { @('mingw64','ucrt64','clang64') }
+          $roots = @()
+          foreach ($start in @((Split-Path $gitCommand -Parent), $gitExecPath)) {
+            $current = [System.IO.Path]::GetFullPath($start)
+            for ($i=0; $i -lt 4; $i++) {
+              if (-not $roots.Contains($current)) { $roots += $current }
+              $parent = Split-Path $current -Parent
+              if (-not $parent -or $parent -eq $current) { break }
+              $current = $parent
+            }
+          }
+          $git = $null
+          foreach ($root in $roots) {
+            foreach ($prefix in $prefixes) {
+              $candidate = Join-Path $root "$prefix\bin\git.exe"
+              if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+              $item = Get-Item -LiteralPath $candidate
+              $bytes = [System.IO.File]::ReadAllBytes($item.FullName)
+              if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d) { continue }
+              $pe = [BitConverter]::ToInt32($bytes,0x3c)
+              if ($pe -lt 0 -or $pe -gt ($bytes.Length-6) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550) { continue }
+              if ([BitConverter]::ToUInt16($bytes,$pe+4) -ne $expectedMachine) { continue }
+              $git = $item.FullName
+              break
+            }
+            if ($git) { break }
+          }
+          if (-not $git) { throw 'No native Git executable in known hosted distribution layouts' }
+          Write-Host "Selected native Git image: $git"
           dotnet run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release -- "$node" "$hostPath" "$integration" "$git"
           if ($LASTEXITCODE -ne 0) { throw 'AppContainer boundary fixture failed' }
 

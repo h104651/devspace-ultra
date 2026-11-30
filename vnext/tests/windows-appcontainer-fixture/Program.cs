@@ -222,9 +222,10 @@ internal static class Program {
             // no host config, helper executable, credentials or install changes.
             string sourceBin=Path.GetDirectoryName(args[3])!;
             NoReparse(sourceBin);
-            string prefix=Path.GetFileName(Path.GetDirectoryName(sourceBin)!);
-            Require(prefix=="mingw64"||prefix=="clangarm64","Unexpected native Git distribution layout");
-            Require(Path.GetFileName(sourceBin)=="bin","Unexpected Git binary directory");
+            string prefix=Path.GetFileName(Path.GetDirectoryName(sourceBin)!).ToLowerInvariant();
+            Require(new[]{"mingw64","clangarm64","ucrt64","clang64"}.Contains(prefix),"Unexpected native Git distribution layout");
+            Require(Path.GetFileName(sourceBin).Equals("bin",StringComparison.OrdinalIgnoreCase),"Unexpected Git binary directory");
+            Console.WriteLine("STAGED_GIT_DISTRIBUTION_PREFIX "+prefix);
             string gitBin=Path.Combine(root,"tool","git-dist",prefix,"bin");
             Directory.CreateDirectory(gitBin);
             Directory.CreateDirectory(Path.Combine(root,"tool","empty-hooks"));

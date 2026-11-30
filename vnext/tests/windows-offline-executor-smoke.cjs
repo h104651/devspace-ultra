@@ -64,8 +64,8 @@ async function main() {
   const repo=path.join(work,'git-repo');
   fs.mkdirSync(repo);
   const canon=p=>fs.realpathSync(p);
-  const prefix=path.basename(path.dirname(path.dirname(hostGit)));
-  assert.ok(['mingw64','clangarm64'].includes(prefix),'Unexpected hosted Git prefix');
+  const prefix=path.basename(path.dirname(path.dirname(hostGit))).toLowerCase();
+  assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
   const executable=canon(path.join(root,'tool','git-dist',prefix,'bin','git.exe'));
   const image=fs.readFileSync(executable);
   assert.equal(image.readUInt16LE(0),0x5a4d);
