@@ -68,9 +68,7 @@ async function main() {
   // Real Git-for-Windows through the same zero-capability native runner.
   // Host Git is used only to provision and independently inspect the synthetic repo.
   require('ts-node/register');
-  const {createNativeStagedGitAdapter}=require('../scripts/native-staged-git-adapter');
-  const {runGitBranchMutation}=require('../scripts/execute-git-branch-mutations');
-  const {runGitIndexMutation}=require('../scripts/execute-git-index-mutations');
+  const {createStagedGitWriteBinding}=require('../scripts/staged-git-write-binding');
   const {buildGitReadArgs}=require('../dist/local-agent/git-read-plan');
   const {execFileSync}=require('node:child_process');
   const repo=path.join(work,'git-repo');
@@ -145,22 +143,40 @@ async function main() {
   const read=await actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{});
   assert.ok(read.stdout.includes(head));
   assert.ok(!read.stdout.includes('NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED'));
-  const adapter=createNativeStagedGitAdapter(actual,policy);
+  // Real local task dispatch via a separate trusted binding, not a direct
+  // call to the branch/index candidate. Generic writers remain disabled.
+  const writer=new TaskExecutor({projects:[{projectId:policy.projectId,root:policy.root,
+    permissions:{read:true,hostExecution:true,write:false,test:false,build:false}}],
+    windowsJobRunnerPath:host,windowsAppContainerSid:sid,stagedGitWriteBinding:createStagedGitWriteBinding(policy)});
+  await assert.rejects(()=>writer.executeTask({capability:'local:run_tests',payload:{projectId:policy.projectId}},()=>{}),/LOCAL_STAGED_GIT_EXCLUSIVE/);
+  const writeTask=payload=>writer.executeTask({backend:'local',capability:'local:git_write',requiredScope:'local:git:write',payload},()=>{});
+  await assert.rejects(()=>writer.executeTask({backend:'local',capability:'local:git_write',requiredScope:'local:git:read',payload:{projectId:policy.projectId}},()=>{}),/ADMISSION_DENIED/);
+  // Keep the exact same bounded synthetic diagnostics for the writer.
+  const writerRun=writer.executeProcessWithoutShell.bind(writer);
+  writer.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly)=>{
+    const diagnostics=[];let size=0;
+    try {return await writerRun(exe,args,cwd,extra,line=>{
+      if(line.startsWith('[STDERR]')&&size<4096) {const part=line.slice(0,4096-size);diagnostics.push(part);size+=part.length;}
+      onLog(line);
+    },timeout,signal,stdoutOnly);}
+    catch(error){console.error('STAGED_GIT_WRITE_TASK FAIL',diagnostics.join('\n'));throw error;}
+  };
   const create={projectId:policy.projectId,operation:'git_branch_create',expectedBranch:'main',expectedHead:head,branch:'feat/native-fixture'};
-  await runGitBranchMutation(create,adapter);
+  await writeTask(create);
   assert.equal(git(['rev-parse','refs/heads/feat/native-fixture']).trim(),head);
-  await runGitBranchMutation({...create,operation:'git_switch',expectedTargetHead:head},adapter);
+  await writeTask({...create,operation:'git_switch',expectedTargetHead:head});
   assert.equal(git(['symbolic-ref','--short','HEAD']).trim(),'feat/native-fixture');
   fs.writeFileSync(path.join(repo,'fixture.txt'),'after\n');
-  const stage=await runGitIndexMutation({projectId:policy.projectId,operation:'git_stage',branch:create.branch,expectedHead:head,
-    files:[{path:'fixture.txt',sha256:crypto.createHash('sha256').update('after\n').digest('hex')}]},adapter);
-  const commit=await runGitIndexMutation({projectId:policy.projectId,operation:'git_commit',branch:create.branch,expectedHead:head,
-    paths:['fixture.txt'],expectedTree:stage.tree,message:'native fixture update'},adapter);
+  const stage=await writeTask({projectId:policy.projectId,operation:'git_stage',branch:create.branch,expectedHead:head,
+    files:[{path:'fixture.txt',sha256:crypto.createHash('sha256').update('after\n').digest('hex')}]});
+  const commit=await writeTask({projectId:policy.projectId,operation:'git_commit',branch:create.branch,expectedHead:head,
+    paths:['fixture.txt'],expectedTree:stage.tree,message:'native fixture update'});
   assert.equal(git(['rev-parse','HEAD']).trim(),commit.head);
   assert.equal(git(['rev-parse','HEAD^']).trim(),head);
   assert.equal(git(['show','HEAD:fixture.txt']),'after\n');
   assert.equal(git(['status','--porcelain']),'');
   assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
+  console.log('STAGED_GIT_WRITE_TASK_DISPATCH PASS',process.arch);
   console.log('APPCONTAINER_REAL_GIT_MUTATION PASS',process.arch);
   });
   await verify('STAGED_TOOLCHAIN_FIXTURE',async()=>{

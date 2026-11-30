@@ -1,3 +1,4 @@
+import { createStagedGitWriteBinding } from '../../scripts/staged-git-write-binding';
 import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
 import { collectStagedArtifactManifest } from '../../scripts/staged-artifact-manifest';
 import { executeGitNetworkIntent, GitNetworkBroker } from '../../scripts/execute-git-network';
@@ -519,5 +520,23 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     await assert.rejects(()=>executeStagedToolchainProfile(req,policy,new TaskExecutor({projects:[],hostExecutionBlocked:true})),/LOCAL_EXECUTION_RUNTIME_BLOCKED/);
     passed++;
   } catch(err) {failed++;console.error('Staged fixed profile dispatch regression:',err);}
+  try {
+    const payload={projectId:'fixture',operation:'git_branch_create',expectedBranch:'main',expectedHead:'a'.repeat(40),branch:'feat/fixture'};
+    const task={backend:'local',capability:'local:git_write',requiredScope:'local:git:write',payload} as any;
+    const unbound=new TaskExecutor({projects:[]});
+    await assert.rejects(()=>unbound.executeTask(task,()=>{}),/LOCAL_GIT_ACTIVATION_HELD/);
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-writer-binding-'));
+    try {
+      const binding=createStagedGitWriteBinding({projectId:'fixture',root,executable:path.join(root,'git.exe'),
+        emptyHooksDirectory:root,protectedFenceDirectory:root,approvedTargets:['feat/fixture'],approvedPaths:[],timeoutMs:1000});
+      const held=new TaskExecutor({projects:[],hostExecutionBlocked:true,stagedGitWriteBinding:binding});
+      await assert.rejects(()=>held.executeTask(task,()=>{}),/LOCAL_GIT_ACTIVATION_HELD/);
+      await assert.rejects(()=>held.executeTask({...task,capability:'local:write_file'},()=>{}),/LOCAL_STAGED_GIT_EXCLUSIVE/);
+      await assert.rejects(()=>binding.execute(held,{...payload,operation:'git_push'}),/INTENT_DENIED/);
+      await assert.rejects(()=>binding.execute(held,{...payload,projectId:'other'}),/POLICY_DENIED/);
+      await assert.rejects(()=>binding.execute(held,{...payload,extraArgs:['--force']}),/FIELDS/);
+      passed++;
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  } catch(err) {failed++;console.error('Dedicated Git write dispatch regression:',err);}
   return {passed,failed};
 }

@@ -49,6 +49,7 @@ class TaskExecutor {
     hostExecutionBlocked;
     windowsJobRunnerPath;
     windowsAppContainerSid;
+    stagedGitWriteBinding;
     executionQuarantined = false;
     fileLocks = new Map();
     constructor(config) {
@@ -56,6 +57,7 @@ class TaskExecutor {
         this.hostExecutionBlocked = config.hostExecutionBlocked === true;
         this.windowsJobRunnerPath = config.windowsJobRunnerPath;
         this.windowsAppContainerSid = config.windowsAppContainerSid;
+        this.stagedGitWriteBinding = config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined;
         if (config.projectRegistry) {
             this.projectRegistry = config.projectRegistry;
         }
@@ -111,7 +113,30 @@ class TaskExecutor {
     }
     async executeTask(task, onLog, signal) {
         onLog(`[EXECUTOR] Starting capability: ${task.capability}`);
+        // A dedicated staged Git executor must not execute other project writers,
+        // host Git status, raw shells or generic test/build paths.
+        if (this.stagedGitWriteBinding && task.capability !== 'local:git_write') {
+            throw new Error('LOCAL_STAGED_GIT_EXCLUSIVE: Dedicated Git executor cannot dispatch other capabilities.');
+        }
         switch (task.capability) {
+            case 'local:git_write': {
+                const binding = this.stagedGitWriteBinding;
+                if (!binding || this.isHostExecutionBlocked() || this.allowRawShell || process.platform !== 'win32' ||
+                    !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+                    throw new Error('LOCAL_GIT_ACTIVATION_HELD: Dedicated staged Git identity and local binding required.');
+                }
+                if (task.backend !== 'local' || task.requiredScope !== 'local:git:write' ||
+                    !task.payload || task.payload.projectId !== binding.projectId) {
+                    throw new Error('LOCAL_GIT_WRITE_ADMISSION_DENIED');
+                }
+                const { project } = this.resolveProjectForTask({ projectId: binding.projectId });
+                if (this.projectRegistry.listProjects().length !== 1 || !project.permissions.read ||
+                    !project.permissions.hostExecution || project.permissions.write || project.permissions.test ||
+                    project.permissions.build || path.relative(project.canonicalRoot, binding.root) !== '') {
+                    throw new Error('LOCAL_GIT_WRITE_POLICY_DENIED');
+                }
+                return binding.execute(this, task.payload, signal);
+            }
             case 'local:list_projects': {
                 const projects = this.projectRegistry.listProjects();
                 return {
