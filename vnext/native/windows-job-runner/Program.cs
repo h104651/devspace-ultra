@@ -88,7 +88,7 @@ internal static class Program
         string home=DirectDirectory(Path.Combine(cache,"home"));
         var env=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
             ["APPDATA"]=home,["LOCALAPPDATA"]=home,["USERPROFILE"]=home,["HOME"]=home,
-            ["TEMP"]=temp,["TMP"]=temp,["PATH"]=string.Join(";",directories),
+            ["TEMP"]=temp,["TMP"]=temp,["TMPDIR"]=temp,["PATH"]=string.Join(";",directories),
             ["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_NO_LAZY_FETCH"]="1",["GIT_OPTIONAL_LOCKS"]="0",["GIT_TERMINAL_PROMPT"]="0",
             ["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),["WINDIR"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             ["PUB_CACHE"]=DirectDirectory(Path.Combine(cache,"pub")),["GRADLE_USER_HOME"]=DirectDirectory(Path.Combine(cache,"gradle")),
@@ -216,8 +216,8 @@ internal static class Program
                 var block = string.Join('\0', new[] {
                     "APPDATA=" + plan.Cwd, "GIT_CONFIG_GLOBAL=NUL", "GIT_CONFIG_NOSYSTEM=1",
                     "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0",
-                    "LOCALAPPDATA=" + plan.Cwd, "PATH=" + tool + ";" + Environment.SystemDirectory,
-                    "SystemRoot=" + windows, "TEMP=" + plan.Cwd, "TMP=" + plan.Cwd,
+                    "HOME=" + plan.Cwd, "LOCALAPPDATA=" + plan.Cwd, "PATH=" + tool + ";" + Environment.SystemDirectory,
+                    "SystemRoot=" + windows, "TEMP=" + plan.Cwd, "TMP=" + plan.Cwd, "TMPDIR=" + plan.Cwd,
                     "USERPROFILE=" + plan.Cwd, "WINDIR=" + windows
                 }) + "\0\0";
                 if(plan.StagedContext!=null) {

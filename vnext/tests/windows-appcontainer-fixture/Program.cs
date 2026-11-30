@@ -227,6 +227,7 @@ internal static class Program {
             foreach(var item in new[]{"java","android","flutter"}) Directory.CreateDirectory(Path.Combine(offline,"sdk",item));
             File.WriteAllText(Path.Combine(offline,"sdk","android","sentinel.txt"),"sdk-fixture");
             File.Copy(args[0],Path.Combine(offline,"tools","node.exe"));
+            File.Copy(Path.Combine(AppContext.BaseDirectory,"StagedToolchainProbe.cjs"),Path.Combine(offline,"tools","StagedToolchainProbe.cjs"));
             File.Copy(args[0],node);
             File.Copy(Path.Combine(AppContext.BaseDirectory,"Probe.cjs"),script);
             // Preserve Git-for-Windows' installation-relative prefix layout.

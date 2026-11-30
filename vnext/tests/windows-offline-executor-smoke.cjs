@@ -52,6 +52,19 @@ async function main() {
   const noRead=new TaskExecutor({projects:[gitProject],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
   await assert.rejects(()=>noRead.executeTask(gitTask,()=>{}),/LOCAL_PROJECT_PERMISSION_DENIED/);
   fs.unlinkSync(stagedGit);
+  const canon=p=>fs.realpathSync(p);
+  const crypto=require('node:crypto');
+  const failures=[];
+  async function verify(label,fn) {
+    try {await fn();console.log(label+' PASS');}
+    catch(error) {
+      console.error(label+' FAIL',error);
+      // Do not start another child if the process tree is not proven drained.
+      if(error?.code==='LOCAL_PROCESS_TREE_UNCERTAIN'||String(error?.message).includes('LOCAL_PROCESS_TREE_UNCERTAIN')) throw error;
+      failures.push(label);
+    }
+  }
+  await verify('NATIVE_GIT_FIXTURE',async()=>{
   // Real Git-for-Windows through the same zero-capability native runner.
   // Host Git is used only to provision and independently inspect the synthetic repo.
   require('ts-node/register');
@@ -60,10 +73,8 @@ async function main() {
   const {runGitIndexMutation}=require('../scripts/execute-git-index-mutations');
   const {buildGitReadArgs}=require('../dist/local-agent/git-read-plan');
   const {execFileSync}=require('node:child_process');
-  const crypto=require('node:crypto');
   const repo=path.join(work,'git-repo');
   fs.mkdirSync(repo);
-  const canon=p=>fs.realpathSync(p);
   const prefix=path.basename(path.dirname(path.dirname(hostGit))).toLowerCase();
   assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
   const executable=canon(path.join(root,'tool','git-dist',prefix,'bin','git.exe'));
@@ -124,7 +135,7 @@ async function main() {
   // this host-side probe is only the fixed --version command on hosted CI.
   const minimal={SystemRoot:process.env.SystemRoot||process.env.SYSTEMROOT,WINDIR:process.env.WINDIR,
     PATH:path.dirname(executable)+';'+path.join(process.env.SystemRoot||process.env.SYSTEMROOT,'System32'),
-    USERPROFILE:repo,APPDATA:repo,LOCALAPPDATA:repo,TEMP:repo,TMP:repo,
+    HOME:repo,USERPROFILE:repo,APPDATA:repo,LOCALAPPDATA:repo,TEMP:repo,TMP:repo,TMPDIR:repo,
     GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'};
   const relocatedVersion=execFileSync(executable,['--version'],{cwd:repo,env:minimal,encoding:'utf8',timeout:10000,maxBuffer:262144});
   assert.match(relocatedVersion,/^git version /);
@@ -151,37 +162,34 @@ async function main() {
   assert.equal(git(['status','--porcelain']),'');
   assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
   console.log('APPCONTAINER_REAL_GIT_MUTATION PASS',process.arch);
+  });
+  await verify('STAGED_TOOLCHAIN_FIXTURE',async()=>{
   const offline=canon(path.join(root,'offline-context'));
   const context={root:offline,toolDirectories:[canon(path.join(offline,'tools'))]};
   const tool=canon(path.join(offline,'tools','node.exe')), workspace=canon(path.join(offline,'work'));
-  const probe=String.raw`const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),net=require('node:net');
-    const root=process.argv[1], port=Number(process.argv[2]);
-    assert.equal(process.env.ANDROID_HOME,path.join(root,'sdk','android'));
-    assert.equal(process.env.ANDROID_SDK_ROOT,process.env.ANDROID_HOME);
-    assert.equal(process.env.JAVA_HOME,path.join(root,'sdk','java'));
-    assert.equal(process.env.FLUTTER_ROOT,path.join(root,'sdk','flutter'));
-    assert.equal(process.env.PUB_CACHE,path.join(root,'cache','pub'));
-    assert.equal(process.env.GRADLE_USER_HOME,path.join(root,'cache','gradle'));
-    assert.equal(process.env.NPM_CONFIG_CACHE,path.join(root,'cache','npm'));
-    assert.equal(process.env.PIP_CACHE_DIR,path.join(root,'cache','pip'));
-    assert.equal(process.env.TEMP,path.join(root,'temp'));
-    assert.equal(process.env.USERPROFILE,path.join(root,'cache','home'));
-    assert.equal(process.env.DSU_SYNTHETIC_PRIVATE_ENV,undefined);
-    assert.equal(process.env.NPM_CONFIG_OFFLINE,'true');
-    assert.equal(process.env.PIP_NO_INDEX,'1');
-    assert.equal(fs.readFileSync(path.join(process.env.ANDROID_HOME,'sentinel.txt'),'utf8'),'sdk-fixture');
-    assert.throws(()=>fs.writeFileSync(path.join(process.env.ANDROID_HOME,'sentinel.txt'),'bad'));
-    assert.throws(()=>fs.writeFileSync(path.join(root,'tools','denied.txt'),'bad'));
-    fs.writeFileSync(path.join(process.env.PUB_CACHE,'cache.txt'),'cache-fixture');
-    fs.writeFileSync(path.join(process.env.TEMP,'temp.txt'),'temp-fixture');
-    fs.writeFileSync(path.join(process.cwd(),'result.txt'),'artifact-fixture');
-    const socket=net.connect({host:'127.0.0.1',port});
-    socket.setTimeout(3000);
-    socket.on('connect',()=>{socket.destroy();process.exitCode=9;});
-    socket.on('timeout',()=>{socket.destroy();process.exitCode=8;});
-    socket.on('error',()=>{console.log('STAGED_TOOLCHAIN_ENV PASS');});`;
+  const probe=canon(path.join(offline,'tools','StagedToolchainProbe.cjs'));
   const toolchainExecutor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
-  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,['-e',probe,offline,port],workspace,10000,context);
+  const originalToolchainRun=toolchainExecutor.executeProcessWithoutShell.bind(toolchainExecutor);
+  let runNumber=0;
+  toolchainExecutor.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
+    const n=++runNumber;
+    const diagnostics=[];let size=0;
+    console.log('STAGED_TOOLCHAIN_STEP BEGIN',n);
+    try {
+      const result=await originalToolchainRun(exe,args,cwd,extra,line=>{
+        if(line.startsWith('[STDERR]')&&size<4096) {
+          const part=line.slice(0,4096-size);diagnostics.push(part);size+=part.length;
+        }
+        onLog(line);
+      },timeout,signal,stdoutOnly,stagedContext);
+      console.log('STAGED_TOOLCHAIN_STEP PASS',n);
+      return result;
+    } catch(error) {
+      console.error('STAGED_TOOLCHAIN_STEP FAIL',n,diagnostics.join('\n'));
+      throw error;
+    }
+  };
+  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,[probe,offline,port],workspace,10000,context);
   assert.match(toolchain.stdout,/STAGED_TOOLCHAIN_ENV PASS/);
   assert.equal(fs.readFileSync(path.join(offline,'cache','pub','cache.txt'),'utf8'),'cache-fixture');
   await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(tool,['--version'],workspace,10000,
@@ -196,6 +204,8 @@ async function main() {
   assert.equal(manifest[0].sizeBytes,Buffer.byteLength('artifact-fixture'));
   assert.equal(manifest[0].sha256,crypto.createHash('sha256').update('artifact-fixture').digest('hex'));
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
+  });
+  assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

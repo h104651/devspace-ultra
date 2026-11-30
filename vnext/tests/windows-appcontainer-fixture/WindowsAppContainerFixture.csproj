@@ -9,5 +9,6 @@
     <Compile Include="../../native/windows-job-runner/JobNative.cs" Link="JobNative.cs" />
     <Compile Include="../../native/windows-job-runner/AppContainerNative.cs" Link="AppContainerNative.cs" />
     <None Update="Probe.cjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="StagedToolchainProbe.cjs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
