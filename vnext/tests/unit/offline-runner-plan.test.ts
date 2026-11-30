@@ -1,3 +1,4 @@
+import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
 import { collectStagedArtifactManifest } from '../../scripts/staged-artifact-manifest';
 import { executeGitNetworkIntent, GitNetworkBroker } from '../../scripts/execute-git-network';
 import { authorizeGitNetworkIntent, parseGitNetworkIntent, validateGitNetworkEndpoint } from '../../scripts/plan-git-network';
@@ -501,5 +502,22 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Staged artifact policy regression:',err);}
+  try {
+    const policy={projectId:'fixture',root:'C:\\Stage',toolDirectories:['C:\\Stage\\tools'],
+      planner:{tools:{node:'C:\\Stage\\tools\\node.exe',npm:'C:\\Stage\\tools\\npm.cmd'},profiles:['node_version','npm_build']},
+      approvedArtifacts:{npm_build:['dist/result.txt']}};
+    const req={projectId:'fixture',profileId:'node_version'};
+    const selected=selectStagedToolchainProfile(req,policy);
+    assert.deepStrictEqual(selected.command.args,['--version']);
+    assert.strictEqual(selected.chosen.group,'test');
+    assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:'npm_build'},policy).artifacts,['dist/result.txt']);
+    for(const extra of [{args:['-e','bad']},{env:{}},{root:'C:\\Other'},{artifacts:['secret.txt']}])
+      assert.throws(()=>selectStagedToolchainProfile({...req,...extra},policy),/INTENT_DENIED/);
+    for(const profileId of ['git_log','npm_ci_offline','constructor','unknown'])
+      assert.throws(()=>selectStagedToolchainProfile({...req,profileId},policy),/POLICY_DENIED/);
+    assert.throws(()=>selectStagedToolchainProfile({...req,projectId:'other'},policy),/POLICY_DENIED/);
+    await assert.rejects(()=>executeStagedToolchainProfile(req,policy,new TaskExecutor({projects:[],hostExecutionBlocked:true})),/LOCAL_EXECUTION_RUNTIME_BLOCKED/);
+    passed++;
+  } catch(err) {failed++;console.error('Staged fixed profile dispatch regression:',err);}
   return {passed,failed};
 }

@@ -1,0 +1,66 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { TaskExecutor } from '../src/local-agent/task-executor';
+import { planOfflineRunners } from './plan-offline-runners';
+import { collectStagedArtifactManifest } from './staged-artifact-manifest';
+
+// Locally supplied, protected provisioning policy. This dispatcher is not
+// registered as an MCP capability or reachable from an Agent task payload.
+// The owner must ensure exclusive workspace use, ACLs and trusted tool
+// distribution before activation. No caller-controlled roots, args or env.
+export interface StagedToolchainPolicy {
+  projectId:string;
+  root:string;
+  toolDirectories:readonly string[];
+  planner:unknown;
+  approvedArtifacts:Readonly<Record<string,readonly string[]>>;
+}
+export interface StagedToolchainIntent {
+  projectId:string;
+  profileId:string;
+}
+export function parseStagedToolchainIntent(value:unknown):StagedToolchainIntent {
+  if(!value||typeof value!=='object'||Array.isArray(value)||
+     (Object.getPrototypeOf(value)!==Object.prototype&&Object.getPrototypeOf(value)!==null))
+    throw new Error('STAGED_TOOLCHAIN_INTENT_DENIED');
+  const p=value as Record<string,unknown>;
+  if(Object.keys(p).length!==2||!Object.prototype.hasOwnProperty.call(p,'projectId')||
+     !Object.prototype.hasOwnProperty.call(p,'profileId')||typeof p.projectId!=='string'||
+     !/^[a-z0-9_.-]{1,128}$/.test(p.projectId)||typeof p.profileId!=='string'||
+     !/^[a-z][a-z0-9_]{1,63}$/.test(p.profileId)) throw new Error('STAGED_TOOLCHAIN_INTENT_DENIED');
+  return {projectId:p.projectId,profileId:p.profileId};
+}
+export function selectStagedToolchainProfile(payload:unknown,policy:StagedToolchainPolicy) {
+  const intent=parseStagedToolchainIntent(payload);
+  if(intent.projectId!==policy.projectId||intent.profileId.startsWith('git_'))
+    throw new Error('STAGED_TOOLCHAIN_POLICY_DENIED');
+  const plan=planOfflineRunners(policy.planner);
+  const chosen=plan.selections.find(item=>item.id===intent.profileId);
+  if(!chosen) throw new Error('STAGED_TOOLCHAIN_POLICY_DENIED');
+  const command=plan.commands[chosen.group]![chosen.id];
+  const approved=Object.prototype.hasOwnProperty.call(policy.approvedArtifacts,chosen.id)?policy.approvedArtifacts[chosen.id]:[];
+  if(!Array.isArray(approved)||approved.length>32) throw new Error('STAGED_ARTIFACT_POLICY_DENIED');
+  return {intent,chosen,command,artifacts:[...approved]};
+}
+function directDirectory(dir:string):string {
+  if(!path.isAbsolute(dir)||fs.lstatSync(dir).isSymbolicLink()||!fs.lstatSync(dir).isDirectory()||
+    path.relative(path.resolve(dir),fs.realpathSync(dir))!=='') throw new Error('STAGED_TOOLCHAIN_ROOT_DENIED');
+  return fs.realpathSync(dir);
+}
+export async function executeStagedToolchainProfile(payload:unknown,policy:StagedToolchainPolicy,executor:TaskExecutor,signal?:AbortSignal) {
+  const selected=selectStagedToolchainProfile(payload,policy);
+  if(process.platform!=='win32'||executor.isHostExecutionBlocked()) throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged toolchain required.');
+  const root=directDirectory(policy.root), work=directDirectory(path.join(root,'work'));
+  const cwd=directDirectory(path.resolve(work,selected.command.workingRelativePath||'.'));
+  const rel=path.relative(work,cwd);
+  if(rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel)) throw new Error('STAGED_TOOLCHAIN_ROOT_DENIED');
+  const toolDirectories=policy.toolDirectories.map(directDirectory);
+  const result=await executor.runStagedToolchainCandidate(selected.command.executable,selected.command.args,cwd,selected.command.timeoutMs!,
+    {root,toolDirectories},signal);
+  if(result.exitCode!==0||result.outputTruncated) throw new Error('STAGED_TOOLCHAIN_RESULT_UNCERTAIN');
+  // The native runner has confirmed process-tree drain before returning.
+  // A receipt is not upload authorization or a substitute for an artifact store.
+  const artifacts=selected.artifacts.length?collectStagedArtifactManifest(work,selected.artifacts,selected.artifacts):[];
+  return {projectId:selected.intent.projectId,profileId:selected.intent.profileId,group:selected.chosen.group,
+    exitCode:result.exitCode,stdout:result.stdout,artifacts};
+}
