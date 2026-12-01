@@ -19,10 +19,12 @@ export interface GitNetworkBroker {
 // All operations are fenced. Only a successful, verified outcome releases
 // after execution begins. The transport receives resolved local policy data,
 // not arbitrary caller URL, refspec, credentials or command arguments.
-export async function executeGitNetworkIntent(payload:unknown, broker:GitNetworkBroker):Promise<{
+export async function executeGitNetworkIntent(payload:unknown, broker:GitNetworkBroker,signal?:AbortSignal):Promise<{
   operation:GitNetworkIntent['operation']; localHead:string; remoteHead:string
 }> {
   const intent=parseGitNetworkIntent(payload);
+  const check=()=>{if(signal?.aborted)throw new Error('GIT_NETWORK_CANCELLED');};
+  check();
   const lease=await broker.acquire(intent.projectId);
   let disposition:'release'|'quarantine'='quarantine';
   try {
@@ -37,6 +39,7 @@ export async function executeGitNetworkIntent(payload:unknown, broker:GitNetwork
     const ref='refs/heads/'+intent.branch;
     const before=await lease.observe(intent,endpoint,ref);
     disposition='release';
+    check();
     if(intent.operation==='git_pull_ff') {
       // The remote object may not exist locally yet. Check pinned identity and
       // clean state before fetching; prove ancestry only after pinned fetch.
@@ -47,16 +50,20 @@ export async function executeGitNetworkIntent(payload:unknown, broker:GitNetwork
     disposition='quarantine';
     if(intent.operation==='git_fetch' || intent.operation==='git_pull_ff') {
       await lease.fetchPinned(endpoint,ref,intent.expectedRemoteHead);
+      check();
       if(!await lease.hasFetchedObject(intent.expectedRemoteHead)) throw new Error('GIT_NETWORK_FETCH_UNCERTAIN');
       if(intent.operation==='git_pull_ff') {
         const fetched=await lease.observe(intent,endpoint,ref);
         authorizeGitNetworkIntent(intent,lease.policy,fetched);
+        check();
         await lease.fastForward(intent.expectedLocalHead,intent.expectedRemoteHead);
       }
     } else {
       await lease.pushFastForwardCas(endpoint,ref,intent.expectedRemoteHead,intent.expectedLocalHead);
     }
+    check();
     const after=await lease.observe(intent,endpoint,ref);
+    check();
     const localHead=intent.operation==='git_pull_ff'?intent.expectedRemoteHead:intent.expectedLocalHead;
     const remoteHead=intent.operation==='git_push'?intent.expectedLocalHead:intent.expectedRemoteHead;
     if(after.currentBranch!==intent.branch || after.localHead!==localHead ||

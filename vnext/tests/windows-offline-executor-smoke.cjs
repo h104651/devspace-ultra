@@ -196,6 +196,59 @@ async function main() {
   assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
   console.log('STAGED_GIT_WRITE_TASK_DISPATCH PASS',process.arch);
   console.log('APPCONTAINER_REAL_GIT_MUTATION PASS',process.arch);
+  const {bindStagedGitNetworkBroker}=require('../scripts/native-staged-git-network');
+  const {createNativeStagedGitAdapter}=require('../scripts/native-staged-git-adapter');
+  const {executeGitNetworkIntent}=require('../scripts/execute-git-network');
+  const {createPinnedGitHttpsTransport}=require('../scripts/git-https-transport');
+  const {makePinnedFetchRequest,parsePinnedFetchResponse,makeCasPushRequest,verifyCasPushResponse}=require('../scripts/git-smart-http');
+  // Host Git only provisions the synthetic remote and serves stateless RPC.
+  // Every local pack/index/merge/bundle command uses the native AppContainer.
+  const remote=path.join(root,'protected','network-fixture.git'),producer=path.join(work,'network-producer');
+  const server=(args,input)=>execFileSync(hostGit,args,{cwd:work,env,input,timeout:15000,maxBuffer:32*1024*1024});
+  const producerGit=(args)=>execFileSync(hostGit,args,{cwd:producer,env,encoding:'utf8',timeout:15000,maxBuffer:262144});
+  const ref='refs/heads/'+create.branch;
+  server(['init','--bare','-q','--object-format=sha1','--template=',remote]);
+  git(['-c','protocol.file.allow=always','push',remote,ref+':'+ref]);
+  fs.mkdirSync(producer);
+  producerGit(['init','-q','-b',create.branch,'--object-format=sha1','--template=']);
+  producerGit(['config','user.name','Synthetic Fixture']);producerGit(['config','user.email','fixture@example.invalid']);
+  producerGit(['-c','protocol.file.allow=always','fetch','--no-tags',remote,ref]);
+  producerGit(['reset','--hard','FETCH_HEAD']);
+  fs.writeFileSync(path.join(producer,'fixture.txt'),'network second\n');
+  producerGit(['add','fixture.txt']);producerGit(['commit','-qm','network second']);
+  const next=producerGit(['rev-parse','HEAD']).trim();
+  producerGit(['-c','protocol.file.allow=always','push',remote,ref+':'+ref]);
+  const networkPolicy={projectId:policy.projectId,remotes:[{id:'fixture',url:'https://git.example.com/org/repo.git',
+    approvedBranches:[create.branch],operations:['git_fetch','git_pull_ff','git_push']}]};
+  const remoteHead=()=>server(['--git-dir='+remote,'rev-parse',ref]).toString().trim();
+  const credentialDenied={async getCredential(){throw new Error('fixture must not access HTTPS');}};
+  const networkBinding={projectId:policy.projectId,root:policy.root,async execute(executor,intent,signal){
+    const transport=createPinnedGitHttpsTransport(intent,networkPolicy,credentialDenied,signal);
+    const fixture=Object.freeze({...transport,async observe(){return remoteHead();},
+      async fetchPinned(){return parsePinnedFetchResponse(server(['upload-pack','--stateless-rpc',remote],makePinnedFetchRequest(intent.expectedRemoteHead)));},
+      async pushCas(pack){verifyCasPushResponse(server(['receive-pack','--stateless-rpc',remote],makeCasPushRequest(ref,intent.expectedRemoteHead,intent.expectedLocalHead,pack)),ref);}});
+    return executeGitNetworkIntent(intent,bindStagedGitNetworkBroker(intent,networkPolicy,createNativeStagedGitAdapter(executor,policy,signal),fixture),signal);
+  }};
+  const network=new TaskExecutor({projects:[{projectId:policy.projectId,root:policy.root,
+    permissions:{read:true,hostExecution:true,write:false,test:false,build:false}}],
+    windowsJobRunnerPath:host,windowsAppContainerSid:sid,stagedGitNetworkBinding:networkBinding});
+  const networkTask={backend:'local',capability:'local:git_network',requiredScope:'local:git:network'};
+  const pull={projectId:policy.projectId,operation:'git_pull_ff',remoteId:'fixture',branch:create.branch,
+    expectedLocalHead:commit.head,expectedRemoteHead:next};
+  await assert.rejects(()=>network.executeTask({...networkTask,requiredScope:'local:git:write',payload:pull},()=>{}),/ADMISSION_DENIED/);
+  await assert.rejects(()=>network.executeTask({...networkTask,capability:'local:git_write',payload:pull},()=>{}),/EXCLUSIVE/);
+  const cancelled=new AbortController();cancelled.abort();
+  await assert.rejects(()=>network.executeTask({...networkTask,payload:pull},()=>{},cancelled.signal),/CANCELLED/);
+  const pulled=await network.executeTask({...networkTask,payload:pull},()=>{});
+  assert.equal(pulled.localHead,next);assert.equal(git(['rev-parse','HEAD']).trim(),next);
+  assert.equal(git(['show','HEAD:fixture.txt']),'network second\n');
+  fs.writeFileSync(path.join(repo,'fixture.txt'),'network third\n');
+  git(['add','fixture.txt']);git(['commit','-qm','network third']);
+  const third=git(['rev-parse','HEAD']).trim();
+  const pushed=await network.executeTask({...networkTask,payload:{...pull,operation:'git_push',expectedLocalHead:third,expectedRemoteHead:next}},()=>{});
+  assert.equal(pushed.remoteHead,third);assert.equal(remoteHead(),third);
+  assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
+  console.log('STAGED_GIT_NETWORK_NATIVE_TASK PASS',process.arch);
   });
   await verify('STAGED_TOOLCHAIN_FIXTURE',async()=>{
   const offline=canon(path.join(root,'offline-context'));

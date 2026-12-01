@@ -1,3 +1,4 @@
+import { createStagedGitNetworkBinding } from '../../scripts/staged-git-network-binding';
 import { preflightGitPackExpansion } from '../../scripts/git-smart-http';
 import { bindStagedGitNetworkBroker } from '../../scripts/native-staged-git-network';
 import { gitPacket,parseSmartGitAdvertisement,makePinnedFetchRequest,parsePinnedFetchResponse,makeCasPushRequest,verifyCasPushResponse } from '../../scripts/git-smart-http';
@@ -647,6 +648,28 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       await assert.rejects(()=>transport.pushCas(pack),/OPERATION_DENIED/);
       assert.equal(credentialRequests,0);
       assert.equal(transport.endpoint,'https://git.example.com/org/repo.git');
+      const abort=new AbortController();abort.abort();
+      const cancelled=createPinnedGitHttpsTransport(intent,policy,credentials,abort.signal);
+      await assert.rejects(()=>cancelled.observe(),/CANCELLED/);
+      assert.equal(credentialRequests,0);
+      const during=new AbortController();
+      const waiting=createPinnedGitHttpsTransport(intent,policy,{async getCredential(){during.abort();return new Promise(()=>{});}},during.signal);
+      await assert.rejects(()=>waiting.observe(),/CANCELLED/);
+      let acquired=0;
+      await assert.rejects(()=>executeGitNetworkIntent(intent,{async acquire(){acquired++;throw new Error('unexpected');}},abort.signal),/CANCELLED/);
+      assert.equal(acquired,0);
+      const staged={projectId:'fixture',root:work,executable:path.join(root,'git.exe'),emptyHooksDirectory:root,
+        protectedFenceDirectory:root,approvedTargets:['feat/fixture'],approvedPaths:[],timeoutMs:1000};
+      const networkBinding=createStagedGitNetworkBinding(staged,policy,credentials);
+      const task={backend:'local',capability:'local:git_network',requiredScope:'local:git:network',payload:intent} as any;
+      await assert.rejects(()=>new TaskExecutor({projects:[]}).executeTask(task,()=>{}),/ACTIVATION_HELD/);
+      const heldNetwork=new TaskExecutor({projects:[],hostExecutionBlocked:true,stagedGitNetworkBinding:networkBinding});
+      await assert.rejects(()=>heldNetwork.executeTask(task,()=>{}),/ACTIVATION_HELD/);
+      await assert.rejects(()=>heldNetwork.executeTask({...task,capability:'local:git_write'},()=>{}),/EXCLUSIVE/);
+      await assert.rejects(()=>networkBinding.execute(heldNetwork,intent,abort.signal),/CANCELLED/);
+      await assert.rejects(()=>networkBinding.execute(heldNetwork,{...intent,credential:'secret'}),/INTENT_DENIED/);
+      assert.throws(()=>new TaskExecutor({projects:[],stagedGitNetworkBinding:networkBinding,stagedGitWriteBinding:createStagedGitWriteBinding(staged)}),/BINDING_CONFLICT/);
+      assert.throws(()=>createStagedGitNetworkBinding(staged,{...policy,projectId:'other'},credentials),/POLICY_DENIED/);
       const fullPolicy={projectId:'fixture',remotes:[{id:'origin',url:transport.endpoint,approvedBranches:['feat/fixture'],
         operations:['git_fetch','git_pull_ff','git_push'] as const}]};
       const localAdapter=(workspace:string)=>withDurableGitFence(locks,{async acquire(){

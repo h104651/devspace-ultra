@@ -50,6 +50,7 @@ class TaskExecutor {
     windowsJobRunnerPath;
     windowsAppContainerSid;
     stagedGitWriteBinding;
+    stagedGitNetworkBinding;
     executionQuarantined = false;
     fileLocks = new Map();
     constructor(config) {
@@ -58,6 +59,9 @@ class TaskExecutor {
         this.windowsJobRunnerPath = config.windowsJobRunnerPath;
         this.windowsAppContainerSid = config.windowsAppContainerSid;
         this.stagedGitWriteBinding = config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined;
+        this.stagedGitNetworkBinding = config.stagedGitNetworkBinding ? Object.freeze({ ...config.stagedGitNetworkBinding }) : undefined;
+        if (this.stagedGitWriteBinding && this.stagedGitNetworkBinding)
+            throw new Error('LOCAL_STAGED_GIT_BINDING_CONFLICT');
         if (config.projectRegistry) {
             this.projectRegistry = config.projectRegistry;
         }
@@ -115,7 +119,8 @@ class TaskExecutor {
         onLog(`[EXECUTOR] Starting capability: ${task.capability}`);
         // A dedicated staged Git executor must not execute other project writers,
         // host Git status, raw shells or generic test/build paths.
-        if (this.stagedGitWriteBinding && task.capability !== 'local:git_write') {
+        if ((this.stagedGitWriteBinding && task.capability !== 'local:git_write') ||
+            (this.stagedGitNetworkBinding && task.capability !== 'local:git_network')) {
             throw new Error('LOCAL_STAGED_GIT_EXCLUSIVE: Dedicated Git executor cannot dispatch other capabilities.');
         }
         switch (task.capability) {
@@ -135,6 +140,26 @@ class TaskExecutor {
                     project.permissions.build || path.relative(project.canonicalRoot, binding.root) !== '') {
                     throw new Error('LOCAL_GIT_WRITE_POLICY_DENIED');
                 }
+                return binding.execute(this, task.payload, signal);
+            }
+            case 'local:git_network': {
+                const binding = this.stagedGitNetworkBinding;
+                if (!binding || this.isHostExecutionBlocked() || this.allowRawShell || process.platform !== 'win32' ||
+                    !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+                    throw new Error('LOCAL_GIT_ACTIVATION_HELD: Dedicated staged Git identity and network binding required.');
+                }
+                if (task.backend !== 'local' || task.requiredScope !== 'local:git:network' ||
+                    !task.payload || task.payload.projectId !== binding.projectId) {
+                    throw new Error('LOCAL_GIT_NETWORK_ADMISSION_DENIED');
+                }
+                const { project } = this.resolveProjectForTask({ projectId: binding.projectId });
+                if (this.projectRegistry.listProjects().length !== 1 || !project.permissions.read ||
+                    !project.permissions.hostExecution || project.permissions.write || project.permissions.test ||
+                    project.permissions.build || path.relative(project.canonicalRoot, binding.root) !== '') {
+                    throw new Error('LOCAL_GIT_NETWORK_POLICY_DENIED');
+                }
+                if (signal?.aborted)
+                    throw new Error('GIT_NETWORK_CANCELLED');
                 return binding.execute(this, task.payload, signal);
             }
             case 'local:list_projects': {

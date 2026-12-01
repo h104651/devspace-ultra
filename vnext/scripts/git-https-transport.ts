@@ -17,11 +17,17 @@ export function publicBrokerIPv4(address:string):boolean {
     a===169&&b===254||a===172&&b>=16&&b<=31||a===192&&(b===168||b===0&&(c===0||c===2)||b===88&&c===99)||
     a===198&&(b===18||b===19||b===51&&c===100)||a===203&&b===0&&c===113);
 }
-async function pinHost(host:string):Promise<string> {
+function checkCancelled(signal?:AbortSignal):void {if(signal?.aborted)throw new Error('GIT_NETWORK_CANCELLED');}
+async function pinHost(host:string,signal?:AbortSignal):Promise<string> {
+  checkCancelled(signal);
   const resolver=new Resolver({timeout:2500,tries:2});
   let addresses:string[];
+  const cancel=()=>resolver.cancel();
+  signal?.addEventListener('abort',cancel,{once:true});
   try {addresses=await resolver.resolve4(host);}
-  catch {throw new Error('GIT_HTTPS_DNS_FAILED');}
+  catch {checkCancelled(signal);throw new Error('GIT_HTTPS_DNS_FAILED');}
+  finally {signal?.removeEventListener('abort',cancel);}
+  checkCancelled(signal);
   if(!addresses.length||addresses.length>16||addresses.some(ip=>!publicBrokerIPv4(ip)))throw new Error('GIT_HTTPS_DNS_DENIED');
   return addresses[0];
 }
@@ -31,9 +37,10 @@ function basicAuth(credential:ProtectedGitCredential):string {
     throw new Error('GIT_HTTPS_CREDENTIAL_DENIED');
   return 'Basic '+Buffer.from(credential.username+':'+credential.token,'utf8').toString('base64');
 }
-async function request(endpoint:string,service:SmartGitService,credential:ProtectedGitCredential,body?:Buffer):Promise<Buffer> {
+async function request(endpoint:string,service:SmartGitService,credential:ProtectedGitCredential,body?:Buffer,signal?:AbortSignal):Promise<Buffer> {
   const url=new URL(validateGitNetworkEndpoint(endpoint));
-  const address=await pinHost(url.hostname),isPost=body!==undefined;
+  const address=await pinHost(url.hostname,signal),isPost=body!==undefined;
+  checkCancelled(signal);
   const limit=isPost&&service==='git-upload-pack'?32*1024*1024+65536:2*1024*1024;
   const mime='application/x-'+service+'-'+(isPost?'result':'advertisement');
   const path=url.pathname+(isPost?'/'+service:'/info/refs?service='+service);
@@ -45,6 +52,7 @@ async function request(endpoint:string,service:SmartGitService,credential:Protec
       const finish=(err?:Error,data?:Buffer)=>{
         if(completed)return;
         completed=true;if(timer)clearTimeout(timer);
+        signal?.removeEventListener('abort',cancel);
         if(err)reject(err);else resolve(data!);
       };
       const req=https.request({
@@ -80,14 +88,16 @@ async function request(endpoint:string,service:SmartGitService,credential:Protec
       });
       req.once('error',()=>finish(new Error('GIT_HTTPS_REQUEST_FAILED')));
       timer=setTimeout(()=>{finish(new Error('GIT_HTTPS_DEADLINE'));req.destroy();},30000);
-      req.end(body);
+      const cancel=()=>{finish(new Error('GIT_NETWORK_CANCELLED'));req.destroy();};
+      signal?.addEventListener('abort',cancel,{once:true});
+      if(signal?.aborted)cancel();else req.end(body);
     });
   } finally {agent.destroy();}
 }
 // Bound to one approved immutable intent; not a general HTTP client.
 // No redirects, proxy, arbitrary URL/credential, raw shell or auto retry.
 // Local pack validation and FF proof are still required before activation.
-export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider) {
+export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider,signal?:AbortSignal) {
   const intent=Object.freeze(parseGitNetworkIntent(payload));
   const matches=policy.remotes.filter(r=>r.id===intent.remoteId);
   if(policy.projectId!==intent.projectId||matches.length!==1||
@@ -96,13 +106,18 @@ export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkP
   const endpoint=validateGitNetworkEndpoint(matches[0].url),ref='refs/heads/'+intent.branch;
   const service:SmartGitService=intent.operation==='git_push'?'git-receive-pack':'git-upload-pack';
   const ask=async(body?:Buffer)=>{
+    checkCancelled(signal);
     let credential:ProtectedGitCredential,timer:ReturnType<typeof setTimeout>|undefined;
+    let cancel:()=>void=()=>{};
     try {
       credential=await Promise.race([credentials.getCredential(intent.projectId,intent.remoteId,endpoint,service),
-        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('credential deadline')),10000);})]);
-    } catch {throw new Error('GIT_HTTPS_CREDENTIAL_UNAVAILABLE');}
-    finally {if(timer)clearTimeout(timer);}
-    return request(endpoint,service,credential,body);
+        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('credential deadline')),10000);
+          cancel=()=>reject(new Error('GIT_NETWORK_CANCELLED'));signal?.addEventListener('abort',cancel,{once:true});
+          if(signal?.aborted)cancel();})]);
+    } catch {checkCancelled(signal);throw new Error('GIT_HTTPS_CREDENTIAL_UNAVAILABLE');}
+    finally {if(timer)clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
+    checkCancelled(signal);
+    return request(endpoint,service,credential,body,signal);
   };
   const observe=async()=>parseSmartGitAdvertisement(await ask(),service,ref).head;
   return Object.freeze({

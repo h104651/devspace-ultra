@@ -206,5 +206,5 @@ export function createNativeHttpsGitNetworkBroker(payload:unknown,policy:GitNetw
   if(staged.projectId!==intent.projectId||!staged.approvedTargets.includes(intent.branch))throw new Error('GIT_NETWORK_LOCAL_POLICY_DENIED');
   const fixed=frozenPolicy(policy);
   return bindStagedGitNetworkBroker(intent,fixed,createNativeStagedGitAdapter(executor,staged,signal),
-    createPinnedGitHttpsTransport(intent,fixed,credentials));
+    createPinnedGitHttpsTransport(intent,fixed,credentials,signal));
 }
