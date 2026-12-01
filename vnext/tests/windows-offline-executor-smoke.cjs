@@ -5,7 +5,8 @@ const { TaskExecutor } = require('../dist/local-agent/task-executor');
 async function main() {
   assert.equal(process.env.GITHUB_ACTIONS,'true');
   assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  const [host,root,sid,port,hostGit] = process.argv.slice(2);
+  const [host,root,sid,port,hostGit,packageName] = process.argv.slice(2);
+  assert.match(packageName,/^DevSpace\.CI\.[a-f0-9]{32}$/);
   const work=path.join(root,'work');
   const projects=[{projectId:'fixture',root:work,permissions:{read:true,test:true,hostExecution:true},commands:{test:{offline:{
     executable:path.join(root,'tool','node.exe'),
@@ -212,9 +213,24 @@ async function main() {
   assert.match(receipt.stdout,/^v[0-9]+\./);
   assert.equal(receipt.exitCode,0);
   console.log('STAGED_FIXED_NODE_PROFILE PASS',process.arch);
-  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,['--preserve-symlinks-main',probe,offline,port],workspace,10000,context);
+  const toolchain=await toolchainExecutor.runStagedToolchainCandidate(tool,['--preserve-symlinks-main',probe,offline,port,packageName],workspace,10000,context);
   assert.match(toolchain.stdout,/STAGED_TOOLCHAIN_ENV PASS/);
   assert.equal(fs.readFileSync(path.join(offline,'cache','pub','cache.txt'),'utf8'),'cache-fixture');
+  // Independent trusted host proof after job drain. No caller-controlled path
+  // reads: only exact expected private temp locations and fixed filenames.
+  const proof=JSON.parse(fs.readFileSync(path.join(workspace,'temp-proof.json'),'utf8'));
+  assert.deepEqual(proof.map(p=>p.key),['TEMP','TMP','TMPDIR']);
+  const known=[path.join(offline,'temp'),path.join(offline,'cache','home','Packages',packageName,'AC','Temp')];
+  for(const entry of proof) {
+    const dir=known.find(p=>p.toLowerCase()===path.normalize(entry.path).toLowerCase());
+    assert.ok(dir,'Unexpected redirected temp root');
+    assert.equal(canon(dir).toLowerCase(),dir.toLowerCase());
+    const file=path.join(dir,'temp-'+entry.key+'.txt');
+    assert.ok(fs.lstatSync(file).isFile()&&!fs.lstatSync(file).isSymbolicLink()&&fs.lstatSync(file).nlink===1);
+    assert.equal(canon(file).toLowerCase(),file.toLowerCase());
+    assert.equal(fs.readFileSync(file,'utf8'),'temp-fixture');
+  }
+  console.log('STAGED_PRIVATE_TEMP_REDIRECTION PASS',process.arch);
   await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(tool,['--version'],workspace,10000,
     {...context,toolDirectories:[root]}),/LOCAL_RUNNER_REJECTED/);
   // A fixed batch wrapper outside the protected layout is still rejected.

@@ -201,12 +201,16 @@ internal static class Program {
         IntPtr sid=IntPtr.Zero;
         bool profileCreated=false,safeToRemove=true;
         var server=new TcpListener(IPAddress.Loopback,0);
+        FixtureNulLease? nulLease=null;
         try {
             NoReparse(root);
             int hr=CreateAppContainerProfile(name,name,"Disposable security fixture",IntPtr.Zero,0,out sid);
             if(hr<0)Marshal.ThrowExceptionForHR(hr);
             profileCreated=true;Require(sid!=IntPtr.Zero,"Missing package SID");
             var package=new SecurityIdentifier(sid);
+            // x64 hosted images have demonstrated NUL open denial. Use only
+            // this short-lived fixture SID; never alter the production runner.
+            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) nulLease=FixtureNulLease.Acquire(package);
             Protect(root,owner,package,FileSystemRights.ReadAndExecute,false);
             foreach(var item in new[]{"protected","sibling","tool","work"}) {
                 string dir=Path.Combine(root,item);
@@ -224,6 +228,10 @@ internal static class Program {
                 if(writable) LowIntegrity(location);
             }
             foreach(var item in new[]{"home","pub","gradle","npm","pip"}) Directory.CreateDirectory(Path.Combine(offline,"cache",item));
+            // Windows may redirect TEMP/TMP into the exact package's AC/Temp.
+            string redirectedTemp=Path.Combine(offline,"cache","home","Packages",name,"AC","Temp");
+            Directory.CreateDirectory(redirectedTemp);
+            NoReparse(redirectedTemp);
             foreach(var item in new[]{"java","android","flutter"}) Directory.CreateDirectory(Path.Combine(offline,"sdk",item));
             File.WriteAllText(Path.Combine(offline,"sdk","android","sentinel.txt"),"sdk-fixture");
             File.Copy(args[0],Path.Combine(offline,"tools","node.exe"));
@@ -257,7 +265,7 @@ internal static class Program {
             safeToRemove=false;
             var psi=new ProcessStartInfo(args[0]) { UseShellExecute=false, CreateNoWindow=true,
                 RedirectStandardOutput=true, RedirectStandardError=true };
-            foreach(var arg in new[]{args[2],args[1],root,package.Value,((IPEndPoint)server.LocalEndpoint).Port.ToString(),args[3]})
+            foreach(var arg in new[]{args[2],args[1],root,package.Value,((IPEndPoint)server.LocalEndpoint).Port.ToString(),args[3],name})
                 psi.ArgumentList.Add(arg);
             using(var integration=Process.Start(psi) ?? throw new InvalidOperationException("Integration start")) {
                 var output=integration.StandardOutput.ReadToEndAsync();
@@ -287,7 +295,7 @@ internal static class Program {
         } finally {
             server.Stop();
             Environment.SetEnvironmentVariable("DSU_SYNTHETIC_PRIVATE_ENV",null);
-            if(sid!=IntPtr.Zero)FreeSid(sid);
+            try {nulLease?.Dispose();} finally {if(sid!=IntPtr.Zero)FreeSid(sid);}
             if(!safeToRemove)throw new InvalidOperationException("Job drain uncertain; retain fixture root/profile for runner disposal.");
             if(profileCreated) {
                 int hr=DeleteAppContainerProfile(name);
