@@ -3,7 +3,8 @@ import * as path from 'path';
 import { TaskExecutor } from '../src/local-agent/task-executor';
 import { planOfflineRunners } from './plan-offline-runners';
 import { acquireDurableStagedFence } from './git-mutation-fence';
-import { publishStagedArtifacts } from './staged-artifact-spool';
+import { publishStagedArtifacts, readPublishedStagedArtifact } from './staged-artifact-spool';
+import { StagedArtifactAgentBinding } from '../src/local-agent/artifact-uploader';
 
 // Locally supplied, protected provisioning policy. This dispatcher is not
 // registered as an MCP capability or reachable from an Agent task payload.
@@ -78,4 +79,39 @@ export async function executeStagedToolchainProfile(payload:unknown,policy:Stage
     return {projectId:selected.intent.projectId,profileId:selected.intent.profileId,group:selected.chosen.group,
       exitCode:result.exitCode,stdout:result.stdout,artifacts,artifactReceipt};
   } finally {await fence.finish(disposition);}
+}
+
+// Trusted local injection only; not a CLI option or an MCP-controlled root.
+// The fixed local profile determines the actual output paths and protected spool.
+export function createStagedArtifactAgentBinding(policy: StagedToolchainPolicy): StagedArtifactAgentBinding {
+  const frozen=Object.freeze({...policy,toolDirectories:Object.freeze([...policy.toolDirectories]),
+    planner:structuredClone(policy.planner),approvedArtifacts:Object.freeze(Object.fromEntries(
+      Object.entries(policy.approvedArtifacts).map(([key,files])=>[key,Object.freeze([...files])])) )});
+  return Object.freeze({async execute(executor,task,signal) {
+    const selected=selectStagedToolchainProfile(task.payload,frozen);
+    const approved=task.metadata?.artifactTransfer?.approved;
+    const names=selected.artifacts.map(item=>path.posix.basename(item));
+    const group=selected.chosen.group;
+    const expected=group==='build'?'local:build_project':group==='test'?'local:run_tests':undefined;
+    if(!expected||task.capability!==expected||task.backend!=='local'||
+       task.requiredScope!==(group==='build'?'local:execute:build':'local:execute:test')||
+       !frozen.protectedArtifactDirectory||!names.length||!Array.isArray(approved)||
+       JSON.stringify(names)!==JSON.stringify(approved)||new Set(names.map(n=>n.toLowerCase())).size!==names.length)
+      throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
+    const projects=executor.getRegistry().listProjects();
+    const project=projects.length===1?executor.getRegistry().getProject(frozen.projectId):undefined;
+    if(!project||!project.enabled||!project.permissions.hostExecution||!project.permissions.read||
+       project.permissions.write||path.relative(project.canonicalRoot,frozen.root)!=='')
+      throw new Error('STAGED_ARTIFACT_AGENT_POLICY_DENIED');
+    if(signal?.aborted)throw new Error('ARTIFACT_ATTEMPT_FENCED');
+    const result=await executeStagedToolchainProfile(task.payload,frozen,executor,signal);
+    const receipt=result.artifactReceipt;
+    if(!receipt||receipt.projectId!==selected.intent.projectId||receipt.profileId!==selected.intent.profileId||
+       JSON.stringify(receipt.files.map(file=>file.path))!==JSON.stringify(selected.artifacts))
+      throw new Error('ARTIFACT_SPOOL_RECEIPT_MISMATCH');
+    return {batchId:receipt.batchId,files:receipt.files.map((file,index)=>({
+      name:names[index],sizeBytes:file.sizeBytes,sha256:file.sha256,
+      bytes:readPublishedStagedArtifact(frozen.protectedArtifactDirectory!,receipt,index)
+    }))};
+  }});
 }

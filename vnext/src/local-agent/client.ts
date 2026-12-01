@@ -7,8 +7,10 @@ import { ProjectRegistry, LocalProjectDefinition } from './project-registry';
 import { isSideEffectCapability } from './capabilities';
 import { DurableTask } from '../types/task';
 import { GatewayMessage } from '../types/gateway';
+import { StagedArtifactAgentBinding, uploadStagedArtifactBatch, exchangeArtifactRequest } from './artifact-uploader';
 
 export interface LocalAgentClientConfig {
+  stagedArtifactBinding?: StagedArtifactAgentBinding;
   gatewayUrl: string; // e.g. "ws://localhost:4000/ws/agent"
   deviceId: string;
   token: string;
@@ -46,6 +48,8 @@ export class LocalAgentClient {
   private legacyRetryAvailable = false;
   private registeredSocket?: WebSocket;
   private registeredSessionId?: string;
+  private stagedArtifactBinding?: StagedArtifactAgentBinding;
+  private artifactTransferNegotiated = false;
   private executionPolicyFingerprint?: string;
   private executionPolicyRevision?: string;
   private taskSockets = new Map<string, WebSocket>();
@@ -59,6 +63,7 @@ export class LocalAgentClient {
       heartbeatIntervalMs: config.heartbeatIntervalMs || 10000,
       pollIntervalMs: config.pollIntervalMs || 3000
     };
+    this.stagedArtifactBinding = config.stagedArtifactBinding ? Object.freeze({ execute: config.stagedArtifactBinding.execute.bind(config.stagedArtifactBinding) }) : undefined;
     this.executorConfig = {
       allowedWorkspaces: config.allowedWorkspaces,
       projects: config.projects,
@@ -349,6 +354,7 @@ export class LocalAgentClient {
 
   private registerWithGateway(probe: ReturnType<typeof EnvironmentProbe.probe>): void {
     this.registeredSessionId = undefined;
+    this.artifactTransferNegotiated = false;
     this.executionPolicyFingerprint = this.computeExecutionPolicyFingerprint();
     this.executionPolicyRevision = this.executionPolicyFingerprint ? crypto.randomBytes(16).toString('hex') : undefined;
     this.send({
@@ -362,6 +368,7 @@ export class LocalAgentClient {
       executionPolicyRevision: this.executionPolicyRevision,
       token: this.config.token,
       supportsAttemptFencing: true,
+      supportsArtifactTransfer: !!this.stagedArtifactBinding && !!this.executionPolicyRevision,
       supportsExecutionCancellation: process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
       reconnectProof: this.reconnectProof,
       reconnectSequence: ++this.reconnectSequence
@@ -417,6 +424,7 @@ export class LocalAgentClient {
       if (msg.deviceId === this.config.deviceId) {
         this.registeredSocket = socket;
         this.registeredSessionId = msg.sessionId;
+        this.artifactTransferNegotiated = msg.supportsArtifactTransfer === true && !!this.stagedArtifactBinding;
         if (this.registrationTimer) clearTimeout(this.registrationTimer);
         this.registrationTimer = undefined;
         this.reconnectAttempts = 0;
@@ -507,6 +515,22 @@ export class LocalAgentClient {
           throw new Error('EXECUTION_POLICY_CHANGED: Local execution policy is unavailable or no longer permits this capability.');
         }
       }
+      if (task.metadata?.artifactTransfer) {
+          const binding = this.stagedArtifactBinding;
+          const allowed = () => !!socket && socket === this.ws && socket === this.registeredSocket &&
+              socket.readyState === WebSocket.OPEN && this.artifactTransferNegotiated &&
+              this.activeTasks.get(task.taskId) === task && this.taskSockets.get(task.taskId) === socket &&
+              task.targetDeviceId === this.config.deviceId && task.lease?.claimedSessionId === this.registeredSessionId &&
+              task.metadata?.executionAdmission?.policyRevision === this.currentExecutionPolicyRevision() &&
+              !control?.controller.signal.aborted;
+          if (!binding || !allowed() || !['local:build_project', 'local:run_tests'].includes(task.capability))
+              throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
+          const batch = await binding.execute(this.executor, task, control?.controller.signal);
+          await uploadStagedArtifactBatch(task, batch, request => exchangeArtifactRequest(socket, request, allowed, control?.controller.signal), allowed);
+          return;
+      }
+      if (this.stagedArtifactBinding && ['local:build_project', 'local:run_tests'].includes(task.capability))
+          throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
       const result = await this.executor.executeTask(task, (line) => {
         logBuffer.push(line);
         if (logBuffer.length >= 5) {
@@ -533,7 +557,7 @@ export class LocalAgentClient {
         });
         return;
       }
-      if (errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && isSideEffectCapability(task.capability)) {
+      if ((errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && isSideEffectCapability(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED)$/.test(errCode))) {
         // Leave the attempt in flight for lease-expiry recovery. Never advertise
         // normal failure/completion or release the local agent lock.
         retainTaskForAudit = true;
@@ -544,7 +568,7 @@ export class LocalAgentClient {
         if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
         this.registeredSocket = undefined;
         try { this.ws?.terminate(); } catch {}
-        this.notifyPolicyRejected('LOCAL_PROCESS_TREE_UNCERTAIN: Manual task and process-tree reconciliation required.');
+        this.notifyPolicyRejected(errCode + ': Manual task and artifact/process reconciliation required.');
         return;
       }
       sendForAttempt({
