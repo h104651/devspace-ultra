@@ -569,7 +569,7 @@ class LocalAgentClient {
                 });
                 return;
             }
-            if ((errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED)$/.test(errCode))) {
+            if ((errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED|ARTIFACT_LOCAL_CLEANUP_UNCERTAIN)$/.test(errCode))) {
                 // Leave the attempt in flight for lease-expiry recovery. Never advertise
                 // normal failure/completion or release the local agent lock.
                 retainTaskForAudit = true;

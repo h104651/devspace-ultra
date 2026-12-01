@@ -375,6 +375,10 @@ async function main() {
     assert.equal(gateway.artifactStore.getArtifactContent(completed.task.artifacts[0].id).toString(),'artifact-fixture');
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
     assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
+    const ackDeadline=Date.now()+5000;
+    while(agent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
+    assert.equal(agent.hasInFlightTasks(),false,'Agent terminal ACK and cleanup must complete');
+    assert.deepEqual(fs.readdirSync(spoolRoot),[]);
     console.log('STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS',process.arch);
   } finally {
     await agent?.stop({timeoutMs:3000});

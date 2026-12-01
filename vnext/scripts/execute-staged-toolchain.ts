@@ -3,7 +3,7 @@ import * as path from 'path';
 import { TaskExecutor } from '../src/local-agent/task-executor';
 import { planOfflineRunners } from './plan-offline-runners';
 import { acquireDurableStagedFence } from './git-mutation-fence';
-import { publishStagedArtifacts, readPublishedStagedArtifact } from './staged-artifact-spool';
+import { publishStagedArtifacts, readPublishedStagedArtifact, releasePublishedStagedArtifact } from './staged-artifact-spool';
 import { StagedArtifactAgentBinding } from '../src/local-agent/artifact-uploader';
 
 // Locally supplied, protected provisioning policy. This dispatcher is not
@@ -116,7 +116,12 @@ export function createStagedArtifactAgentBinding(policy: StagedToolchainPolicy):
     if(!receipt||receipt.projectId!==selected.intent.projectId||receipt.profileId!==selected.intent.profileId||
        JSON.stringify(receipt.files.map(file=>file.path))!==JSON.stringify(selected.artifacts))
       throw new Error('ARTIFACT_SPOOL_RECEIPT_MISMATCH');
-    return {batchId:receipt.batchId,files:receipt.files.map((file,index)=>({
+    return {batchId:receipt.batchId,onCommitted:ack=>{
+      releasePublishedStagedArtifact(frozen.protectedArtifactDirectory!,receipt,{
+        taskId:task.taskId,deviceId:task.targetDeviceId!,sessionId:task.lease!.claimedSessionId!,attemptId:task.activeAttemptId!,
+        key:ack.key!,artifactIds:ack.artifactIds!
+      });
+    },files:receipt.files.map((file,index)=>({
       name:names[index],sizeBytes:file.sizeBytes,sha256:file.sha256,
       bytes:readPublishedStagedArtifact(frozen.protectedArtifactDirectory!,receipt,index)
     }))};

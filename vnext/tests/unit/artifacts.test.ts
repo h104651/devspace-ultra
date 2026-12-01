@@ -10,7 +10,7 @@ import { exchangeArtifactRequest, uploadStagedArtifactBatch } from '../../src/lo
 import { GatewayServer } from '../../src/gateway/server';
 import { WebSocket } from 'ws';
 import { ArtifactTransferRequest } from '../../src/types/gateway';
-import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
+import { publishStagedArtifacts, readPublishedStagedArtifact, releasePublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
   let passed = 0;
@@ -244,6 +244,11 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
       const invalid=await send({...finish!,attemptId:'other'} as ArtifactTransferRequest);
       assert.equal(invalid.ok,false);
       assert.equal(gateway.artifactStore.getTaskArtifacts(claimed.taskId).length,1);
+      const proof={taskId:claimed.taskId,deviceId:dev.deviceId,sessionId:session.sessionId,attemptId:claimed.activeAttemptId,key:final.key!,artifactIds:final.artifactIds!};
+      assert.throws(()=>releasePublishedStagedArtifact(require('path').resolve(spool),spoolReceipt,{...proof,key:'0'.repeat(64)}),/ACK_DENIED/);
+      assert.equal(fs.existsSync(spool+'/'+spoolReceipt.batchId),true);
+      releasePublishedStagedArtifact(require('path').resolve(spool),spoolReceipt,proof);
+      assert.equal(fs.existsSync(spool+'/'+spoolReceipt.batchId),false);
       console.log('STAGED_ARTIFACT_NODE_WEBSOCKET PASS');
       passed++;
     } finally {

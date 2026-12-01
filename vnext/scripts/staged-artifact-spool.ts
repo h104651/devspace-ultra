@@ -61,7 +61,7 @@ function checkQuota(spool:string,incoming:number):void {
         while((item=files.readSync())!==null) {
           const file=path.join(dir,item.name), stat=fs.lstatSync(file);
           if(++count>34||!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||
-             !/^(?:blob-[0-9]{2}|receipt\.json(?:\.tmp)?)$/.test(item.name))
+             !/^(?:blob-[0-9]{2}|receipt\.json(?:\.tmp)?|ack\.json)$/.test(item.name))
             throw new Error('ARTIFACT_SPOOL_QUOTA_OR_LAYOUT_DENIED');
           total+=stat.size;
           if(total+incoming>256*1024*1024) throw new Error('ARTIFACT_SPOOL_QUOTA_EXCEEDED');
@@ -120,4 +120,38 @@ export function readPublishedStagedArtifact(spoolRoot:string,receipt:StagedArtif
   const bytes=directRegular(path.join(batch,blob),16*1024*1024);
   if(bytes.length!==item.sizeBytes||digest(bytes)!==item.sha256) throw new Error('ARTIFACT_SPOOL_COPY_MISMATCH');
   return bytes;
+}
+
+// Only the trusted host invokes this after the uploader validates the
+// authenticated terminal ACK. No server-supplied path is ever used.
+// Preserve a fsynced ACK marker before deleting bytes. If cleanup is
+// interrupted, leave the protected batch for explicit reconciliation.
+export function releasePublishedStagedArtifact(spoolRoot:string,receipt:StagedArtifactReceipt,proof:{
+  taskId:string;deviceId:string;sessionId:string;attemptId:string;key:string;artifactIds:readonly string[]
+}):void {
+  const tuple=[proof?.taskId,proof?.deviceId,proof?.sessionId,proof?.attemptId];
+  if(!tuple.every(id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(id))||
+     !receipt||!/^batch-[a-f0-9]{32}$/.test(receipt.batchId)||!Array.isArray(receipt.files)||
+     receipt.files.length<1||receipt.files.length>32) throw new Error('ARTIFACT_SPOOL_ACK_DENIED');
+  const key=digest(Buffer.from(JSON.stringify([...tuple,receipt.batchId])));
+  if(proof.key!==key||!Array.isArray(proof.artifactIds)||proof.artifactIds.length!==receipt.files.length||
+     !proof.artifactIds.every((id,i)=>id==='art-staged-'+key+'-'+String(i).padStart(2,'0')))
+    throw new Error('ARTIFACT_SPOOL_ACK_DENIED');
+  const spool=directDirectory(spoolRoot),batch=directDirectory(path.join(spool,receipt.batchId));
+  for(let i=0;i<receipt.files.length;i++)readPublishedStagedArtifact(spool,receipt,i);
+  const expected=new Set(['receipt.json',...receipt.files.map(file=>file.blob),'ack.json']);
+  const entries=fs.readdirSync(batch);
+  if(entries.some(name=>!expected.has(name))||entries.length<expected.size-1||entries.length>expected.size)
+    throw new Error('ARTIFACT_SPOOL_LAYOUT_DENIED');
+  const ackPath=path.join(batch,'ack.json');
+  const encoded=Buffer.from(JSON.stringify({taskId:proof.taskId,deviceId:proof.deviceId,sessionId:proof.sessionId,
+    attemptId:proof.attemptId,key,artifactIds:proof.artifactIds}),'utf8');
+  if(!entries.includes('ack.json'))writeNew(ackPath,encoded);
+  if(!directRegular(ackPath,65536).equals(encoded))throw new Error('ARTIFACT_SPOOL_ACK_DENIED');
+  // All data and the marker were independently checked inside the protected root.
+  // Remove the marker last; do not recursively follow untrusted entries.
+  for(const item of receipt.files)fs.unlinkSync(path.join(batch,item.blob));
+  fs.unlinkSync(path.join(batch,'receipt.json'));
+  fs.unlinkSync(ackPath);
+  fs.rmdirSync(batch);
 }

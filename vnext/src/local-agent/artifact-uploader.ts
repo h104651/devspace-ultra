@@ -5,6 +5,7 @@ import type { TaskExecutor } from './task-executor';
 
 export interface StagedArtifactUploadBatch {
     batchId: string;
+    onCommitted?: (ack: ArtifactTransferAck) => void;
     files: readonly { name: string; sizeBytes: number; sha256: string; bytes: Uint8Array }[];
 }
 export interface StagedArtifactAgentBinding {
@@ -24,6 +25,10 @@ export async function uploadStagedArtifactBatch(task: DurableTask, batch: Staged
     if (!task.activeAttemptId || !Array.isArray(approved) || !batch || !/^batch-[a-f0-9]{32}$/.test(batch.batchId) ||
         !Array.isArray(batch.files) || batch.files.length !== approved.length || batch.files.length < 1 || batch.files.length > 32)
         throw new Error('ARTIFACT_UPLOAD_DENIED');
+    const identity = [task.taskId, task.targetDeviceId, task.lease?.claimedSessionId, task.activeAttemptId];
+    if (!identity.every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)))
+        throw new Error('ARTIFACT_UPLOAD_DENIED');
+    const expectedKey = crypto.createHash('sha256').update(JSON.stringify([...identity, batch.batchId])).digest('hex');
     let total = 0;
     // Snapshot and validate all bytes before the first network message.
     const files = batch.files.map((file, index) => {
@@ -49,6 +54,8 @@ export async function uploadStagedArtifactBatch(task: DurableTask, batch: Staged
     const begun = await send({ ...common(), type: 'ARTIFACT_BEGIN', batchId: batch.batchId,
         files: files.map(({ bytes, ...file }) => file) });
     const key = begun.key;
+    if (key !== expectedKey)
+        throw new Error('ARTIFACT_ACK_DENIED');
     for (let fileIndex = 0; fileIndex < files.length; fileIndex++) {
         const bytes = files[fileIndex].bytes;
         for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
@@ -60,6 +67,14 @@ export async function uploadStagedArtifactBatch(task: DurableTask, batch: Staged
     if (!Array.isArray(done.artifactIds) || done.artifactIds.length !== files.length ||
         !done.artifactIds.every((id, index) => id === 'art-staged-' + key + '-' + String(index).padStart(2, '0')))
         throw new Error('ARTIFACT_TERMINAL_ACK_DENIED');
+    if (batch.onCommitted) {
+        try {
+            batch.onCommitted(done);
+        }
+        catch {
+            throw new Error('ARTIFACT_LOCAL_CLEANUP_UNCERTAIN');
+        }
+    }
     return done;
 }
 // Stop-and-wait with bounded same-request retries. A changed session or policy
