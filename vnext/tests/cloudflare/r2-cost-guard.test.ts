@@ -350,6 +350,12 @@ export async function runR2CostGuardTests(): Promise<{ passed: number; failed: n
     const hashBuffer = await crypto.subtle.digest('SHA-256', retrievedBytes);
     const sha256 = Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
     assert.strictEqual(sha256, art.metadata.sha256, 'Retrieved payload SHA-256 must match original');
+    const corrupt = new Uint8Array(originalData);
+    corrupt[0] ^= 1;
+    mockR2.objects.set(r2Storage.objectKey(art.metadata), corrupt);
+    await assert.rejects(() => r2Storage.getArtifact(art.metadata), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
+    mockR2.objects.set(r2Storage.objectKey(art.metadata), new Uint8Array(0));
+    await assert.rejects(() => r2Storage.getArtifact(art.metadata), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
     passed++;
   } catch (err) {
     console.error('Test 14 failed:', err);

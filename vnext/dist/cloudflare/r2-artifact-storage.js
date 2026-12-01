@@ -82,7 +82,15 @@ class CloudflareR2ArtifactStorage {
         return obj.arrayBuffer();
     }
     async getArtifact(metadata) {
-        return this.getArtifactContent(this.objectKey(metadata));
+        const content = await this.getArtifactContent(this.objectKey(metadata));
+        if (content === null)
+            return null;
+        const digest = await crypto.subtle.digest('SHA-256', content);
+        const sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+        if (content.byteLength !== metadata.sizeBytes || sha256 !== metadata.sha256) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+        return content;
     }
     async deleteArtifact(r2Key, sizeBytes) {
         if (!this.r2)

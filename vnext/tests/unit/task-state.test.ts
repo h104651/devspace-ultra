@@ -253,6 +253,30 @@ export async function runTaskStateUnitTests(): Promise<{ passed: number; failed:
       passed++;
     }
 
+    // Git write/network are never dispatched with stale admission or legacy
+    // unfenced clients; generic cancellation cannot hide a possible mutation.
+    for (const capability of ['local:git_write', 'local:git_network']) {
+      const deviceId='device-git-admission',session='git-session',revision='b'.repeat(32);
+      const options={backend:'local' as const,capability,targetDeviceId:deviceId,payload:{projectId:'fixture'},
+        metadata:{executionAdmission:{sessionId:session,policyRevision:revision}}};
+      const queued=store.createTask(options);
+      assert.equal(store.cancelTask(queued.taskId,'not dispatched'),true);
+      const task=store.createTask(options);
+      assert.equal(store.claimTaskById(task.taskId,deviceId,1000,session,'c'.repeat(32)),undefined);
+      assert.equal(store.claimTaskById(task.taskId,'wrong-device',1000,session,revision),undefined);
+      assert.equal(store.claimTask(deviceId,[capability],1000,session,false,revision),undefined);
+      assert.equal(store.getTask(task.taskId)?.status,'queued');
+      assert.ok(store.claimTask(deviceId,[capability],1000,session,true,revision));
+      assert.equal(store.cancelTask(task.taskId,'no drain proof'),false);
+      assert.ok(store.acknowledgeTask(task.taskId,deviceId,session));
+      assert.ok(store.startTask(task.taskId,deviceId,session));
+      assert.equal(store.cancelTask(task.taskId,'no drain proof'),false);
+      assert.equal(store.getTask(task.taskId)?.status,'running');
+      assert.equal(store.failTasksForSupersededSession(deviceId,session),1);
+      assert.equal(store.getTask(task.taskId)?.status,'stale');
+      passed++;
+    }
+
     // Test 13: Event-driven wait resolves on task change and reports bounded timeout without polling.
     const task8 = store.createTask({
       backend: 'local',

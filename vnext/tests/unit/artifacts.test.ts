@@ -34,6 +34,15 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.strictEqual(taskArts.length, 2);
     passed++;
 
+    // Existing download path rejects corrupted bytes, including same-size tampering.
+    const corrupted = Buffer.from(content!);
+    corrupted[0] ^= 1;
+    fs.writeFileSync(art1.storedPath!, corrupted);
+    assert.throws(() => store.readArtifactContent(art1.id), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
+    fs.writeFileSync(art1.storedPath!, Buffer.alloc(0));
+    assert.throws(() => store.getArtifactContent(art1.id), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
+    passed++;
+
     // Test 4: Oversized artifact rejection
     const bigBuffer = Buffer.alloc(2 * 1024 * 1024); // 2MB
     assert.throws(() => {

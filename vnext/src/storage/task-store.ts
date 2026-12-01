@@ -491,7 +491,7 @@ export class TaskStore {
   }
 
   private executionAdmissionMatches(task: DurableTask, sessionId?: string, policyRevision?: string): boolean {
-    if (task.backend !== 'local' || (task.capability !== 'local:run_tests' && task.capability !== 'local:build_project' && task.capability !== 'local:git_read')) return true;
+    if (task.backend !== 'local' || (task.capability !== 'local:run_tests' && task.capability !== 'local:build_project' && task.capability !== 'local:git_read' && task.capability !== 'local:git_write' && task.capability !== 'local:git_network')) return true;
     const admission = task.metadata?.executionAdmission;
     return !!sessionId && !!policyRevision && admission?.sessionId === sessionId && admission?.policyRevision === policyRevision;
   }
@@ -521,7 +521,7 @@ export class TaskStore {
         if (t.backend === 'local') {
           if (!t.targetDeviceId || t.targetDeviceId !== deviceId) return false;
           // Legacy wire clients cannot distinguish multiple executions of one task.
-          if (!supportsAttemptFencing && (t.attempts?.length || 0) > 0) return false;
+          if (!supportsAttemptFencing && ((t.attempts?.length || 0) > 0 || t.capability === 'local:git_write' || t.capability === 'local:git_network')) return false;
         }
         return true;
       })
@@ -930,7 +930,7 @@ export class TaskStore {
 
     // Generic cancellation has no agent acknowledgement or process-tree drain proof.
     // Queued execution can be cancelled; dispatched execution must remain auditable.
-    if (task.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read') &&
+    if (task.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read' || task.capability === 'local:git_write' || task.capability === 'local:git_network') &&
       (task.status === 'claimed' || task.status === 'acknowledged' || task.status === 'running')) {
       return false;
     }

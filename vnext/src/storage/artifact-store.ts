@@ -178,7 +178,11 @@ export class ArtifactStore {
     if (!meta?.storedPath || !fs.existsSync(meta.storedPath)) {
       return undefined;
     }
-    return fs.readFileSync(meta.storedPath);
+    const bytes = fs.readFileSync(meta.storedPath);
+    if (bytes.length !== meta.sizeBytes || crypto.createHash('sha256').update(bytes).digest('hex') !== meta.sha256) {
+      throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    return bytes;
   }
 
   // Compatibility alias retained for the legacy/local Express gateway. The
