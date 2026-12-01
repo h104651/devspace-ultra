@@ -1,4 +1,7 @@
 import * as assert from 'assert';
+import * as crypto from 'crypto';
+import { uploadStagedArtifactBatch } from '../../src/local-agent/artifact-uploader';
+import { ArtifactTransferRequest, ArtifactTransferAck } from '../../src/types/gateway';
 import { CloudflareSqliteStorageAdapter, SqlStorage } from '../../src/cloudflare/sqlite-storage-adapter';
 import { CloudflareR2ArtifactStorage, R2Bucket } from '../../src/cloudflare/r2-artifact-storage';
 import { CloudflareKaggleHttpClient } from '../../src/kaggle/http-client';
@@ -431,6 +434,84 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
     const clearKsRes = await durableObject.fetch(clearKsReq);
     assert.strictEqual(clearKsRes.status, 200);
     passed++;
+
+    // Opted-in DO message handler with real SQLite, guarded fake R2, and cold-start receipt replay.
+    if (Number(process.versions.node.split('.')[0]) >= 22) {
+      const { DatabaseSync }=require('node:sqlite');
+      const db=new DatabaseSync(':memory:');
+      const sqlite={exec(query:string,...params:any[]){
+        let rows:any[]=[];
+        if(params.length===0 && /^(CREATE|ALTER)/i.test(query.trim()))db.exec(query);
+        else rows=db.prepare(query).all(...params);
+        return {toArray:()=>rows,one:()=>rows[0],raw:()=>rows};
+      }};
+      const authority=new Map<string,any>(), sent:any[]=[];
+      let attachment:any;
+      const sock={readyState:1,serializeAttachment(value:any){attachment=structuredClone(value);},
+        deserializeAttachment(){return attachment?structuredClone(attachment):null;},
+        send(value:string){sent.push(JSON.parse(value));},close(){this.readyState=3;}};
+      const context=()=>({storage:{sql:sqlite,get:async(key:string)=>authority.get(key),
+        put:async(key:string,value:any)=>{authority.set(key,structuredClone(value));},
+        setAlarm:async()=>{},deleteAlarm:async()=>{}},getWebSockets:()=>[sock],
+        blockConcurrencyWhile:async(fn:()=>Promise<void>)=>{await fn();}});
+      const bucket=new MockR2Bucket();
+      const environment={GATEWAY_DO:{},MASTER_SECRET:testMasterSecret,ARTIFACTS_R2:bucket,STAGED_ARTIFACT_TRANSFER_ENABLED:'true'};
+      try {
+        let target=new GatewayDurableObject(context(),environment);
+        await (target as any).ready;
+        const deviceId='artifact-do-fixture', policyRevision='c'.repeat(32);
+        const token=(target as any).authManager.registerDevice('Artifact DO Fixture','windows',['local:execute:build'],deviceId).token;
+        const call=async(value:any)=>{
+          sent.length=0;
+          await target.webSocketMessage(sock as any,JSON.stringify(value));
+          return sent[sent.length-1];
+        };
+        const registration=await call({type:'AGENT_REGISTER',messageId:'register',timestamp:Date.now(),deviceId,name:'fixture',
+          platform:'windows',capabilities:['local:build_project'],token,supportsAttemptFencing:true,
+          supportsArtifactTransfer:true,executionPolicyRevision:policyRevision});
+        assert.equal(registration.type,'AGENT_REGISTERED');
+        assert.equal(registration.supportsArtifactTransfer,true);
+        const tasks=(target as any).taskStore;
+        const task=tasks.createTask({backend:'local',capability:'local:build_project',targetDeviceId:deviceId,
+          payload:{projectId:'fixture',profileId:'npm_build'},metadata:{executionAdmission:{sessionId:registration.sessionId,policyRevision}}});
+        tasks.configureArtifactTransfer(task.taskId,['result.bin']);
+        const assignment=await call({type:'TASK_CLAIM_POLL',messageId:'poll',timestamp:Date.now(),deviceId,
+          supportedCapabilities:['local:build_project'],executionPolicyRevision:policyRevision});
+        assert.equal(assignment.type,'TASK_ASSIGNED');
+        const claimed=assignment.task, common={taskId:claimed.taskId,attemptId:claimed.activeAttemptId};
+        await call({type:'TASK_ACK',messageId:'ack',timestamp:Date.now(),deviceId,...common});
+        await call({type:'TASK_PROGRESS',messageId:'progress',timestamp:Date.now(),deviceId,stage:'RUNNING',...common});
+        const early=await call({type:'TASK_COMPLETE',messageId:'early',timestamp:Date.now(),deviceId,...common,result:{}});
+        assert.equal(early.error,'TASK_COMPLETION_DENIED');
+        const bytes=Buffer.alloc(65537,23);
+        const batch={batchId:'batch-'+'d'.repeat(32),files:[{name:'result.bin',sizeBytes:bytes.length,
+          sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes}]};
+        let finish:ArtifactTransferRequest;
+        const done=await uploadStagedArtifactBatch(claimed,batch,async request=>{
+          if(request.type==='ARTIFACT_FINISH')finish=request;
+          const ack=await call(request) as ArtifactTransferAck;
+          if(request.type==='ARTIFACT_CHUNK'&&request.chunkIndex===0){
+            // Hibernation retains authenticated attachment and durable session authority.
+            target=new GatewayDurableObject(context(),environment);
+            await (target as any).ready;
+            const retry=await call(request);
+            assert.deepStrictEqual(retry,ack);
+          }
+          return ack;
+        },()=>sock.readyState===1);
+        assert.equal((target as any).taskStore.getTask(claimed.taskId).status,'succeeded');
+        assert.equal(bucket.objects.size,1);
+        const meta=(target as any).artifactStore.getArtifactMetadata(done.artifactIds![0]);
+        assert.deepStrictEqual(Buffer.from(await (target as any).r2Storage.getArtifact(meta)),bytes);
+        target=new GatewayDurableObject(context(),environment);
+        await (target as any).ready;
+        const replay=await call(finish!);
+        assert.equal(replay.ok,true);assert.deepStrictEqual(replay.artifactIds,done.artifactIds);
+        assert.equal(bucket.objects.size,1);
+        console.log('STAGED_ARTIFACT_DO_SQLITE_WIRE PASS');
+        passed++;
+      } finally { db.close(); }
+    }
 
     // 9. Fail-Closed Hydration & Persistence Failure Tests
     // (a) Hydration storage failure -> fails closed
