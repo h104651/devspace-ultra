@@ -247,3 +247,6 @@ Added DO message-path fixture using native Node SQLite, fake guarded R2, authent
 
 ### Phase 2 native Agent fixture
 Require registry test/build permission and exact registered command/profile match in the trusted staged Agent binding; deny configured environment overrides. Added hosted x64/ARM64 fixture: a real AppContainer probe produces the approved artifact, the actual LocalAgentClient runs the fixed native node_version profile, reads the protected spool, uploads through a real local GatewayServer WebSocket, and checks the persisted artifact bytes and attempt receipt. This does not prove that node_version generates the artifact, nor validate npm/Flutter builds; the output comes from the earlier native probe. No production opt-in. Pending CI.
+
+### Phase 2 terminal ACK cleanup and memory concurrency bound
+Baseline 3899719 CI 46705941323: 709/709, Node WebSocket and DO SQLite wire markers PASS, dist equality and both Windows runners/identity PASS; production skipped. Terminal replay now checks exact durable reservation identity and retries cleanup if necessary; absence means prior cleanup succeeded. Serialize batch assembly/publication per coordinator to avoid concurrent full-batch buffering; maximum per-batch memory under actual Cloudflare runtime still requires measurement before activation. Native Agent fixture and these refinements are pending CI.

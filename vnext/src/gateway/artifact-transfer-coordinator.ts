@@ -54,10 +54,26 @@ export class ArtifactTransferCoordinator {
         if (!socketAllowed() || !this.sessionAllowed(identity))
             throw new Error('ARTIFACT_ATTEMPT_FENCED');
         const replay = this.tasks.getVerifiedArtifactReceipt(identity, key);
-        if (replay)
-            return { receipt: replay, cleanupPending: true };
+        if (replay) {
+            // The durable receipt authorizes cleanup of only the exact original
+            // reservation. An absent reservation is a successful prior cleanup.
+            let cleanupPending = false;
+            try {
+                if (this.chunks.has(key)) {
+                    const expected = this.tasks.getTask(identity.taskId)?.metadata?.artifactTransfer?.manifest;
+                    if (!expected || JSON.stringify(this.chunks.manifest(key)) !== JSON.stringify(expected))
+                        throw new Error('ARTIFACT_TRANSFER_CONFLICT');
+                    this.chunks.release(key);
+                }
+            }
+            catch {
+                cleanupPending = true;
+            }
+            return { receipt: replay, cleanupPending };
+        }
         const manifest = this.bound(identity, key);
-        if (this.finishing.has(key))
+        // One in-flight batch assembly per gateway bounds concurrent memory use.
+        if (this.finishing.size > 0)
             throw new Error('ARTIFACT_TRANSFER_BUSY');
         this.finishing.add(key);
         try {

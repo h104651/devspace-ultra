@@ -10,6 +10,7 @@ export interface ArtifactTransferManifest {
     files: readonly { name: string; sizeBytes: number; sha256: string }[];
 }
 export interface ArtifactChunkStore {
+    has(key: string): boolean;
     manifest(key: string): ArtifactTransferManifest;
     reserve(input: ArtifactTransferManifest): string;
     put(key: string, fileIndex: number, chunkIndex: number, bytes: Uint8Array): void;
@@ -83,6 +84,21 @@ export class FileArtifactChunkStore implements ArtifactChunkStore {
         const dir = path.join(this.root, key);
         directory(dir);
         return dir;
+    }
+    has(key: string): boolean {
+        if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))
+            denied();
+        directory(this.root);
+        try {
+            fs.lstatSync(path.join(this.root, key));
+        }
+        catch (error: any) {
+            if (error?.code === 'ENOENT')
+                return false;
+            throw error;
+        }
+        this.manifest(key);
+        return true;
     }
     manifest(key: string): ArtifactTransferManifest {
         const dir = this.transferDir(key);
@@ -171,6 +187,11 @@ export class SqliteArtifactChunkStore implements ArtifactChunkStore {
         sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_transfers (transferKey TEXT PRIMARY KEY, manifestJson TEXT NOT NULL, reservedBytes INTEGER NOT NULL CHECK(reservedBytes >= 0 AND reservedBytes <= 33554432))');
         sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_chunks (transferKey TEXT NOT NULL, fileIndex INTEGER NOT NULL, chunkIndex INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (transferKey, fileIndex, chunkIndex))');
         sql.exec('CREATE TRIGGER IF NOT EXISTS staged_artifact_transfer_cleanup AFTER DELETE ON staged_artifact_transfers BEGIN DELETE FROM staged_artifact_chunks WHERE transferKey = OLD.transferKey; END');
+    }
+    has(key: string): boolean {
+        if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))
+            denied();
+        return !!this.sql.exec('SELECT transferKey FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
     }
     manifest(key: string): ArtifactTransferManifest {
         if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))

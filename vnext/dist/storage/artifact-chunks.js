@@ -68,6 +68,21 @@ class FileArtifactChunkStore {
         directory(dir);
         return dir;
     }
+    has(key) {
+        if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))
+            denied();
+        directory(this.root);
+        try {
+            fs.lstatSync(path.join(this.root, key));
+        }
+        catch (error) {
+            if (error?.code === 'ENOENT')
+                return false;
+            throw error;
+        }
+        this.manifest(key);
+        return true;
+    }
     manifest(key) {
         const dir = this.transferDir(key);
         const value = normalizeArtifactTransferManifest(JSON.parse(readRegular(path.join(dir, 'manifest.json'), CHUNK_BYTES).toString('utf8')));
@@ -156,6 +171,11 @@ class SqliteArtifactChunkStore {
         sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_transfers (transferKey TEXT PRIMARY KEY, manifestJson TEXT NOT NULL, reservedBytes INTEGER NOT NULL CHECK(reservedBytes >= 0 AND reservedBytes <= 33554432))');
         sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_chunks (transferKey TEXT NOT NULL, fileIndex INTEGER NOT NULL, chunkIndex INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (transferKey, fileIndex, chunkIndex))');
         sql.exec('CREATE TRIGGER IF NOT EXISTS staged_artifact_transfer_cleanup AFTER DELETE ON staged_artifact_transfers BEGIN DELETE FROM staged_artifact_chunks WHERE transferKey = OLD.transferKey; END');
+    }
+    has(key) {
+        if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))
+            denied();
+        return !!this.sql.exec('SELECT transferKey FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
     }
     manifest(key) {
         if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))

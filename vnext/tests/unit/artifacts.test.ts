@@ -181,6 +181,7 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.equal(tasks.isArtifactVisible(task.taskId,provisional[0].id),true);
     assert.equal(tasks.isArtifactVisible(task.taskId,'art-staged-'+'d'.repeat(64)+'-00'),false);
     assert.equal(done.cleanupPending,false);
+    assert.equal((await coordinator.finish(identity,transfer)).cleanupPending,false);
     assert.equal(tasks.getTask(task.taskId)?.status,'succeeded');
     assert.deepStrictEqual(artifactStorage.getArtifactContent(done.receipt.artifactIds[0]),large);
     assert.equal(new TaskStore(coordRoot).getTask(task.taskId)?.metadata?.artifactTransfer.receipt.key,transfer);
@@ -239,6 +240,7 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
       assert.deepStrictEqual(gateway.artifactStore.getArtifactContent(final.artifactIds![0]),large);
       const repeated=await send(finish!);
       assert.equal(repeated.ok,true);assert.deepStrictEqual(repeated.artifactIds,final.artifactIds);
+      assert.equal(repeated.cleanupPending,false);
       const invalid=await send({...finish!,attemptId:'other'} as ArtifactTransferRequest);
       assert.equal(invalid.ok,false);
       assert.equal(gateway.artifactStore.getTaskArtifacts(claimed.taskId).length,1);
