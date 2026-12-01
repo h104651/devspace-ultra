@@ -6,7 +6,7 @@ import { authorizeGitNetworkIntent, parseGitNetworkIntent, validateGitNetworkEnd
 import { createNativeStagedGitAdapter } from '../../scripts/native-staged-git-adapter';
 import { parseGitIndexIntent, runGitIndexMutation } from '../../scripts/execute-git-index-mutations';
 import { collectGitBranchSnapshot } from '../../scripts/git-branch-snapshot';
-import { withDurableGitFence } from '../../scripts/git-mutation-fence';
+import { withDurableGitFence, acquireDurableStagedFence } from '../../scripts/git-mutation-fence';
 import { GitBranchAdapter, runGitBranchMutation } from '../../scripts/execute-git-branch-mutations';
 import { parseGitBranchIntent, checkGitBranchPreflight } from '../../scripts/plan-git-branch-mutations';
 import * as assert from 'assert';
@@ -504,7 +504,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Staged artifact policy regression:',err);}
   try {
-    const policy={projectId:'fixture',root:'C:\\Stage',toolDirectories:['C:\\Stage\\tools'],
+    const policy={projectId:'fixture',root:'C:\\Stage',protectedFenceDirectory:'C:\\Protected',toolDirectories:['C:\\Stage\\tools'],
       planner:{tools:{node:'C:\\Stage\\tools\\node.exe',npm:'C:\\Stage\\tools\\npm.cmd'},profiles:['node_version','npm_build']},
       approvedArtifacts:{npm_build:['dist/result.txt']}};
     const req={projectId:'fixture',profileId:'node_version'};
@@ -538,5 +538,22 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Dedicated Git write dispatch regression:',err);}
+  try {
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-shared-writer-fence-'));
+    try {
+      let entered=0;
+      const git=withDurableGitFence(root,{async acquire(){entered++;throw new Error('UNEXPECTED_INNER');}});
+      const toolchain=acquireDurableStagedFence(root,'fixture','toolchain');
+      await assert.rejects(()=>git.acquire('alias'),/FENCE_HELD/);
+      assert.equal(entered,0);
+      await toolchain.finish('release');
+      const second=acquireDurableStagedFence(root,'alias','git');
+      assert.throws(()=>acquireDurableStagedFence(root,'fixture','toolchain'),/FENCE_HELD/);
+      await second.finish('quarantine');
+      assert.throws(()=>acquireDurableStagedFence(root,'fixture','toolchain'),/FENCE_HELD/);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(root,'git-mutation.lock'),'utf8')).kind,'git');
+      passed++;
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  } catch(err) {failed++;console.error('Shared staged writer fence regression:',err);}
   return {passed,failed};
 }

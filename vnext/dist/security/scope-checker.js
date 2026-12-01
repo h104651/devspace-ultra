@@ -24,6 +24,11 @@ class ScopeChecker {
             return true;
         if (!grantedScopes || grantedScopes.length === 0)
             return false;
+        // These reserved high-impact capabilities require explicit independent
+        // grants. A legacy admin token or wildcard must not silently gain them.
+        if (requiredScope === 'local:git:write' || requiredScope === 'local:git:network') {
+            return grantedScopes.includes(requiredScope);
+        }
         if (grantedScopes.includes('admin') || grantedScopes.includes('admin:*'))
             return true;
         if (grantedScopes.includes(requiredScope))

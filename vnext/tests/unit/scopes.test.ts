@@ -6,7 +6,7 @@ export async function runScopesUnitTests(): Promise<{ passed: number; failed: nu
   let failed = 0;
 
   try {
-    // Test 1: Admin has all scopes
+    // Test 1: Admin retains existing legacy scopes
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'kaggle:submit'), true);
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'local:write'), true);
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'raw_shell:run'), true);
@@ -54,6 +54,13 @@ export async function runScopesUnitTests(): Promise<{ passed: number; failed: nu
     }
     assert.strictEqual(ScopeChecker.hasScope(['local:git:write'], 'local:git:network'), false);
     assert.strictEqual(ScopeChecker.hasScope(['local:git:network'], 'local:git:write'), false);
+    for (const legacy of ['admin','admin:*','local:*','local:git:*','tasks:submit']) {
+      assert.strictEqual(ScopeChecker.hasScope([legacy], 'local:git:write'), false);
+      assert.strictEqual(ScopeChecker.hasScope([legacy], 'local:git:network'), false);
+    }
+    assert.strictEqual(ScopeChecker.hasScope(['admin','local:git:write'], 'local:git:write'), true);
+    assert.strictEqual(ScopeChecker.hasScope(['admin','local:git:write'], 'local:git:network'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:network'], 'local:git:network'), true);
     passed++;
   } catch (err: any) {
     console.error('Scopes test failed:', err);
