@@ -55,7 +55,7 @@ class ArtifactTransferCoordinator {
             throw new Error('ARTIFACT_ATTEMPT_FENCED');
         const replay = this.tasks.getVerifiedArtifactReceipt(identity, key);
         if (replay)
-            return { receipt: replay, cleanupPending: false };
+            return { receipt: replay, cleanupPending: true };
         const manifest = this.bound(identity, key);
         if (this.finishing.has(key))
             throw new Error('ARTIFACT_TRANSFER_BUSY');

@@ -5,6 +5,12 @@ import { FileArtifactChunkStore, SqliteArtifactChunkStore } from '../../src/stor
 import { ArtifactStore } from '../../src/storage/artifact-store';
 import { TaskStore } from '../../src/storage/task-store';
 import { ArtifactTransferCoordinator } from '../../src/gateway/artifact-transfer-coordinator';
+import { handleArtifactTransferMessage } from '../../src/gateway/artifact-transfer-protocol';
+import { exchangeArtifactRequest, uploadStagedArtifactBatch } from '../../src/local-agent/artifact-uploader';
+import { GatewayServer } from '../../src/gateway/server';
+import { WebSocket } from 'ws';
+import { ArtifactTransferRequest } from '../../src/types/gateway';
+import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
   let passed = 0;
@@ -181,6 +187,67 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.throws(()=>coordinator.begin(identity,manifest.batchId,files),/ATTEMPT_FENCED/);
     console.log('STAGED_ARTIFACT_COORDINATOR PASS');
     passed++;
+
+    // Real Node WebSocket route, durable coordinator, protected spool and uploader.
+    const wireRoot=testDir+'/wire';
+    const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:wireRoot,masterSecret:'artifact-test-secret',kaggleMockMode:true,enableStagedArtifactTransfer:true});
+    let socket: WebSocket | undefined;
+    try {
+      await gateway.start();
+      const dev=gateway.authManager.registerDevice('Artifact Wire Fixture','windows',['local:execute:build'],'artifact-wire-device');
+      const work=wireRoot+'/work',spool=wireRoot+'/spool';
+      fs.mkdirSync(work,{recursive:true});fs.mkdirSync(spool,{recursive:true});
+      fs.writeFileSync(work+'/result.bin',large);
+      const spoolReceipt=publishStagedArtifacts(require('path').resolve(work),require('path').resolve(spool),'fixture','npm_build',['result.bin'],['result.bin']);
+      const upload={batchId:spoolReceipt.batchId,files:spoolReceipt.files.map((file,index)=>({name:file.path,sizeBytes:file.sizeBytes,sha256:file.sha256,
+        bytes:readPublishedStagedArtifact(require('path').resolve(spool),spoolReceipt,index)}))};
+      socket=new WebSocket('ws://127.0.0.1:'+(gateway.httpServer.address() as any).port+'/ws/agent');
+      await new Promise<void>((resolve,reject)=>{socket!.once('open',resolve);socket!.once('error',reject);});
+      const message=async (value:any,type:string):Promise<any>=>new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>{socket!.off('message',listener);reject(new Error('wire fixture timeout '+type));},5000);
+        const listener=(data:any)=>{const reply=JSON.parse(data.toString());if(reply.type!==type)return;
+          clearTimeout(timeout);socket!.off('message',listener);resolve(reply);};
+        socket!.on('message',listener);socket!.send(JSON.stringify(value));
+      });
+      const session=await message({type:'AGENT_REGISTER',messageId:'register',timestamp:Date.now(),deviceId:dev.deviceId,name:'fixture',
+        platform:'windows',capabilities:['local:build_project'],token:dev.token,supportsAttemptFencing:true,supportsArtifactTransfer:true,
+        executionPolicyRevision:policyRevision},'AGENT_REGISTERED');
+      assert.equal(session.supportsArtifactTransfer,true);
+      const wireTask=gateway.taskStore.createTask({backend:'local',capability:'local:build_project',targetDeviceId:dev.deviceId,
+        payload:{projectId:'fixture',profileId:'npm_build'},metadata:{executionAdmission:{sessionId:session.sessionId,policyRevision}}});
+      gateway.taskStore.configureArtifactTransfer(wireTask.taskId,['result.bin']);
+      const assigned=await message({type:'TASK_CLAIM_POLL',messageId:'poll',timestamp:Date.now(),deviceId:dev.deviceId,
+        supportedCapabilities:['local:build_project'],executionPolicyRevision:policyRevision},'TASK_ASSIGNED');
+      const claimed=assigned.task;
+      assert.equal(claimed.taskId,wireTask.taskId);
+      const common={taskId:claimed.taskId,attemptId:claimed.activeAttemptId};
+      socket.send(JSON.stringify({type:'TASK_ACK',messageId:'ack',timestamp:Date.now(),deviceId:dev.deviceId,...common}));
+      socket.send(JSON.stringify({type:'TASK_PROGRESS',messageId:'progress',timestamp:Date.now(),deviceId:dev.deviceId,stage:'RUNNING',...common}));
+      const denied=await message({type:'TASK_COMPLETE',messageId:'premature',timestamp:Date.now(),deviceId:dev.deviceId,result:{exitCode:0},...common},'ERROR');
+      assert.equal(denied.error,'TASK_COMPLETION_DENIED');
+      const send=(request:ArtifactTransferRequest)=>exchangeArtifactRequest(socket!,request,()=>socket!.readyState===WebSocket.OPEN,undefined,2000);
+      const spoof=await send({type:'ARTIFACT_BEGIN',messageId:'spoof',...common,batchId:upload.batchId,files,deviceId:'other'} as any);
+      assert.equal(spoof.ok,false);
+      let finish:ArtifactTransferRequest|undefined;
+      const final=await uploadStagedArtifactBatch(claimed,upload,async request=>{
+        if(request.type==='ARTIFACT_FINISH')finish=request;
+        const ack=await send(request);
+        if(request.type==='ARTIFACT_CHUNK')assert.deepStrictEqual(await send(request),ack);
+        return ack;
+      },()=>socket!.readyState===WebSocket.OPEN);
+      assert.equal(gateway.taskStore.getTask(claimed.taskId)?.status,'succeeded');
+      assert.deepStrictEqual(gateway.artifactStore.getArtifactContent(final.artifactIds![0]),large);
+      const repeated=await send(finish!);
+      assert.equal(repeated.ok,true);assert.deepStrictEqual(repeated.artifactIds,final.artifactIds);
+      const invalid=await send({...finish!,attemptId:'other'} as ArtifactTransferRequest);
+      assert.equal(invalid.ok,false);
+      assert.equal(gateway.artifactStore.getTaskArtifacts(claimed.taskId).length,1);
+      console.log('STAGED_ARTIFACT_NODE_WEBSOCKET PASS');
+      passed++;
+    } finally {
+      socket?.terminate();
+      await gateway.stop();
+    }
 
     // Test 4: Oversized artifact rejection
     const bigBuffer = Buffer.alloc(2 * 1024 * 1024); // 2MB
