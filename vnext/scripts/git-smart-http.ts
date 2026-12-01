@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { inflateSync } from 'zlib';
 
 export type SmartGitService='git-upload-pack'|'git-receive-pack';
 const MAX_PACK=32*1024*1024;
@@ -66,6 +67,65 @@ export function verifyGitPack(pack:Buffer):void {
      pack.toString('latin1',0,4)!=='PACK'||![2,3].includes(pack.readUInt32BE(4))||
      pack.readUInt32BE(8)>100000)throw new Error('GIT_HTTP_PACK_DENIED');
   if(!crypto.createHash('sha1').update(pack.subarray(0,-20)).digest().equals(pack.subarray(-20)))throw new Error('GIT_HTTP_PACK_CHECKSUM');
+}
+// Bound compressed input before invoking native index-pack. The entry header
+// describes the inflated representation; for delta entries the second
+// embedded varint describes the reconstructed object size. Both budgets
+// matter. index-pack remains responsible for object identity and delta bases.
+export function preflightGitPackExpansion(pack:Buffer):void {
+  verifyGitPack(pack);
+  const maxObject=16*1024*1024,maxTotal=128*1024*1024;
+  const count=pack.readUInt32BE(8),end=pack.length-20;
+  if(count>10000)throw new Error('GIT_NETWORK_PACK_EXPANSION_LIMIT');
+  let pos=12,inflatedTotal=0,resultTotal=0;
+  const invalid=()=>new Error('GIT_NETWORK_PACK_ENCODING_DENIED');
+  const limit=()=>new Error('GIT_NETWORK_PACK_EXPANSION_LIMIT');
+  const byte=()=>{if(pos>=end)throw invalid();return pack[pos++];};
+  for(let i=0;i<count;i++) {
+    const start=pos;
+    let b=byte(),type=(b>>4)&7,size=b&15,shift=4;
+    while(b&128) {
+      if(shift>25)throw limit();
+      b=byte();size+=(b&127)*2**shift;shift+=7;
+      if(size>maxObject)throw limit();
+    }
+    inflatedTotal+=size;
+    if(size>maxObject||inflatedTotal>maxTotal)throw limit();
+    if(type===6) {
+      // OFS_DELTA: variable-length backwards distance, never outside pack.
+      b=byte();let distance=b&127;
+      while(b&128){b=byte();distance=(distance+1)*128+(b&127);if(distance>start-12)throw invalid();}
+      if(distance===0||distance>start-12)throw invalid();
+    } else if(type===7) {
+      if(pos+20>end)throw invalid();
+      pos+=20;
+    } else if(type<1||type>4)throw invalid();
+    let out:{buffer:Buffer;engine:{bytesWritten:number}};
+    try {
+      out=inflateSync(pack.subarray(pos,end),{info:true,maxOutputLength:Math.max(1,size)}) as unknown as typeof out;
+    } catch {throw invalid();}
+    if(!Buffer.isBuffer(out.buffer)||out.buffer.length!==size||!Number.isSafeInteger(out.engine.bytesWritten)||
+       out.engine.bytesWritten<=0||pos+out.engine.bytesWritten>end)throw invalid();
+    pos+=out.engine.bytesWritten;
+    let reconstructed=size;
+    if(type===6||type===7) {
+      let p=0;
+      const deltaSize=()=>{
+        let result=0,bits=0,c:number;
+        do {
+          if(p>=out.buffer.length||bits>28)throw invalid();
+          c=out.buffer[p++];result+=(c&127)*2**bits;bits+=7;
+          if(result>maxObject)throw limit();
+        } while(c&128);
+        return result;
+      };
+      deltaSize(); // declared base size
+      reconstructed=deltaSize();
+    }
+    resultTotal+=reconstructed;
+    if(resultTotal>maxTotal)throw limit();
+  }
+  if(pos!==end)throw invalid();
 }
 export function parsePinnedFetchResponse(body:Buffer):Buffer {
   const first=packet(body,0);

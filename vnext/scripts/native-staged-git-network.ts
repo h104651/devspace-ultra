@@ -4,7 +4,7 @@ import { GitBranchAdapter,GitBranchLease } from './execute-git-branch-mutations'
 import { GitNetworkBroker,GitNetworkLease } from './execute-git-network';
 import { GitNetworkIntent,GitNetworkPolicy,parseGitNetworkIntent,validateGitNetworkEndpoint,authorizeGitNetworkIntent } from './plan-git-network';
 import { createPinnedGitHttpsTransport,ProtectedGitCredentialProvider } from './git-https-transport';
-import { verifyGitPack } from './git-smart-http';
+import { verifyGitPack,preflightGitPackExpansion } from './git-smart-http';
 import { collectStagedGitSnapshot,validateCommitTree } from './git-branch-snapshot';
 import { createNativeStagedGitAdapter,StagedGitPolicy } from './native-staged-git-adapter';
 import { TaskExecutor } from '../src/local-agent/task-executor';
@@ -65,7 +65,9 @@ export function bindStagedGitNetworkBroker(payload:unknown,inputPolicy:GitNetwor
     if(!lease.indexWorkspace||!lease.query||!lease.approvedTargets.includes(intent.branch)) {
       await lease.finish('quarantine');throw new Error('GIT_NETWORK_LOCAL_POLICY_DENIED');
     }
-    const root=dir(lease.indexWorkspace.root),gitDir=dir(path.join(root,'.git'));
+    let root:string,gitDir:string;
+    try {root=dir(lease.indexWorkspace.root);gitDir=dir(path.join(root,'.git'));}
+    catch(error){await lease.finish('quarantine');throw error;}
     let closed=false;
     const check=()=>{if(closed)throw new Error('GIT_NETWORK_LEASE_CLOSED');};
     const common=['--no-pager','--no-replace-objects','--literal-pathspecs','--git-dir=.git','--work-tree=.',
@@ -105,14 +107,14 @@ export function bindStagedGitNetworkBroker(payload:unknown,inputPolicy:GitNetwor
         throw new Error('GIT_NETWORK_BINDING_DENIED');
     };
     const importPack=async(pack:Buffer,head:string)=>{
-      verifyGitPack(pack);exactOid(head);
+      preflightGitPackExpansion(pack);exactOid(head);
       // Import in a new directory inside the staged .git, under the common
       // writer fence. No helper, arbitrary filename, ref update or network.
       const staging=fs.mkdtempSync(path.join(gitDir,'dsu-network-'));
       const source=path.join(staging,'incoming.pack'),index=path.join(staging,'incoming.idx');
       writeNew(source,pack);
       const hash=pack.subarray(-20).toString('hex');
-      if((await query(['index-pack','--strict',source])).trim()!==hash)throw new Error('GIT_NETWORK_PACK_INDEX_MISMATCH');
+      if((await query(['index-pack','--strict','--threads=1',source])).trim()!==hash)throw new Error('GIT_NETWORK_PACK_INDEX_MISMATCH');
       regular(index,MAX_PACK);
       const report=await query(['verify-pack','-v',index]);
       const ids=new Set<string>();

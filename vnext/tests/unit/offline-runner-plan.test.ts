@@ -1,3 +1,4 @@
+import { preflightGitPackExpansion } from '../../scripts/git-smart-http';
 import { bindStagedGitNetworkBroker } from '../../scripts/native-staged-git-network';
 import { gitPacket,parseSmartGitAdvertisement,makePinnedFetchRequest,parsePinnedFetchResponse,makeCasPushRequest,verifyCasPushResponse } from '../../scripts/git-smart-http';
 import { publicBrokerIPv4,createPinnedGitHttpsTransport } from '../../scripts/git-https-transport';
@@ -612,6 +613,19 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       assert.equal(git(['rev-parse','HEAD'],consumer).toString().trim(),old);
       const downloaded=parsePinnedFetchResponse(git(['upload-pack','--stateless-rpc',remote],root,makePinnedFetchRequest(old)));
       assert.equal(downloaded.toString('ascii',0,4),'PACK');
+      preflightGitPackExpansion(downloaded);
+      const signedPack=(entries:Buffer,count=1)=>{
+        const header=Buffer.alloc(12);header.write('PACK');header.writeUInt32BE(2,4);header.writeUInt32BE(count,8);
+        const bytes=Buffer.concat([header,entries]);
+        return Buffer.concat([bytes,require('crypto').createHash('sha1').update(bytes).digest()]);
+      };
+      const deflate=(bytes:Buffer):Buffer=>require('zlib').deflateSync(bytes);
+      preflightGitPackExpansion(signedPack(Buffer.concat([Buffer.from([0x30]),deflate(Buffer.alloc(0))])));
+      assert.throws(()=>preflightGitPackExpansion(signedPack(Buffer.from([0xb0,0x80,0x80,0x80,0x01]))),/EXPANSION_LIMIT/);
+      assert.throws(()=>preflightGitPackExpansion(signedPack(Buffer.alloc(0),10001)),/EXPANSION_LIMIT/);
+      assert.throws(()=>preflightGitPackExpansion(signedPack(Buffer.concat([Buffer.from([0x31]),deflate(Buffer.from('two'))]))),/ENCODING_DENIED/);
+      assert.throws(()=>preflightGitPackExpansion(signedPack(Buffer.concat([Buffer.from([0x76]),Buffer.alloc(20,1),deflate(Buffer.from([1,0x81,0x80,0x80,0x08,0]))]))),/EXPANSION_LIMIT/);
+      assert.throws(()=>preflightGitPackExpansion(signedPack(Buffer.concat([Buffer.from([0x30]),deflate(Buffer.alloc(0)),Buffer.from([0])]))),/ENCODING_DENIED/);
       const corrupted=Buffer.from(downloaded);corrupted[corrupted.length-1]^=1;
       assert.throws(()=>parsePinnedFetchResponse(Buffer.concat([gitPacket('NAK\n'),corrupted])),/CHECKSUM/);
       assert.equal(parseSmartGitAdvertisement(adv('git-receive-pack'),'git-receive-pack',ref).head,old);
@@ -650,6 +664,14 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
         });
       };
       const pull=parseGitNetworkIntent({...intent,operation:'git_pull_ff',expectedLocalHead:old,expectedRemoteHead:next});
+      let invalidDisposition:string|undefined;
+      const invalidAdapter={async acquire(){
+        return {approvedTargets:['feat/fixture'],emptyHooksDirectory:hooks,indexWorkspace:{root:path.join(root,'missing'),approvedPaths:[]},
+          async snapshot(){throw new Error('not used');},async query(){throw new Error('not used');},
+          async run(){throw new Error('not used');},async finish(disposition:'release'|'quarantine'){invalidDisposition=disposition;}};
+      }};
+      await assert.rejects(()=>bindStagedGitNetworkBroker(pull,fullPolicy,invalidAdapter,fixtureTransport(pull)).acquire('fixture'));
+      assert.equal(invalidDisposition,'quarantine');
       const pulled=await executeGitNetworkIntent(pull,bindStagedGitNetworkBroker(pull,fullPolicy,localAdapter(consumer),fixtureTransport(pull)));
       assert.equal(pulled.localHead,next);
       assert.equal(git(['rev-parse','HEAD'],consumer).toString().trim(),next);
