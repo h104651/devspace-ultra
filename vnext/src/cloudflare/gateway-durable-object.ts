@@ -1146,7 +1146,7 @@ export class GatewayDurableObject {
         }
         const taskId = decodeURIComponent(url.pathname.slice('/api/tasks/'.length));
         const task = this.taskStore.getTask(taskId);
-        if (task?.capability === 'local:git_read' && !ScopeChecker.hasScope(auth.payload!.scopes, 'local:git:read')) {
+        if (!ScopeChecker.canAccessGitTask(auth.payload!.scopes, task?.capability)) {
           return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
         }
         return task ? Response.json(task) : Response.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
@@ -1161,6 +1161,10 @@ export class GatewayDurableObject {
         const artifactId = decodeURIComponent(url.pathname.slice('/api/artifacts/'.length));
         const meta = this.artifactStore.getArtifactMetadata(artifactId) || await this.storage.getArtifactMetadata(artifactId);
         if (!meta) return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
+        const parentTask = this.taskStore.getTask(meta.taskId);
+        if (!ScopeChecker.canAccessGitTask(auth.payload!.scopes, parentTask?.capability)) {
+          return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+        }
         const content = await this.r2Storage.getArtifact(meta);
         if (content) {
           return new Response(content, {

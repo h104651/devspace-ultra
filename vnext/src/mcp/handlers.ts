@@ -138,7 +138,8 @@ export class McpHandlers {
     this.requireScope(auth, 'tasks:read');
     const task = this.gateway.taskStore.getTask(args.taskId);
     if (!task) throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
-    if (task.capability === 'local:git_read') this.requireScope(auth, 'local:git:read');
+    const protectedGitScope = ScopeChecker.getProtectedGitTaskScope(task?.capability);
+    if (protectedGitScope) this.requireScope(auth, protectedGitScope);
 
     return {
       taskId: task.taskId,
@@ -166,7 +167,8 @@ export class McpHandlers {
     this.requireScope(auth, 'tasks:read');
     const task = this.gateway.taskStore.getTask(args.taskId);
     if (!task) throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
-    if (task.capability === 'local:git_read') this.requireScope(auth, 'local:git:read');
+    const protectedGitScope = ScopeChecker.getProtectedGitTaskScope(task?.capability);
+    if (protectedGitScope) this.requireScope(auth, protectedGitScope);
     const limit = args.limit || 100;
     return {
       taskId: task.taskId,
@@ -179,7 +181,8 @@ export class McpHandlers {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'artifacts:read', 'tasks:read');
     const task = this.gateway.taskStore.getTask(args.taskId);
-    if (task?.capability === 'local:git_read') this.requireScope(auth, 'local:git:read');
+    const protectedGitScope = ScopeChecker.getProtectedGitTaskScope(task?.capability);
+    if (protectedGitScope) this.requireScope(auth, protectedGitScope);
     const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId);
     return {
       taskId: args.taskId,
@@ -200,7 +203,8 @@ export class McpHandlers {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'tasks:submit');
     const task = this.gateway.taskStore.getTask(args.taskId);
-    if (task?.capability === 'local:git_read') this.requireScope(auth, 'local:git:read');
+    const protectedGitScope = ScopeChecker.getProtectedGitTaskScope(task?.capability);
+    if (protectedGitScope) this.requireScope(auth, protectedGitScope);
     if (task?.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project')) {
       this.requireScope(auth, ScopeChecker.getRequiredScopeForCapability(task.capability));
       if (['claimed', 'acknowledged', 'running'].includes(task.status)) {

@@ -238,6 +238,9 @@ class TaskRouter {
         const task = this.taskStore.getTask(taskId);
         if (!task)
             throw new Error(`TASK_NOT_FOUND: ${taskId}`);
+        if (!scope_checker_1.ScopeChecker.canAccessGitTask(callerScopes, task.capability)) {
+            throw new Error('AUTH_FORBIDDEN: Explicit Git task scope required.');
+        }
         const cancelled = this.taskStore.cancelTask(taskId, reason);
         const current = this.taskStore.getTask(taskId) || task;
         this.auditLogger.log({

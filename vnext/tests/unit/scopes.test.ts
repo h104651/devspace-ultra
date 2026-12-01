@@ -62,6 +62,19 @@ export async function runScopesUnitTests(): Promise<{ passed: number; failed: nu
     assert.strictEqual(ScopeChecker.hasScope(['admin','local:git:write'], 'local:git:network'), false);
     assert.strictEqual(ScopeChecker.hasScope(['local:git:network'], 'local:git:network'), true);
     passed++;
+
+    // Data and cancellation admission must not be bypassed with generic task,
+    // artifact, or legacy admin grants, including direct artifact downloads.
+    for (const cap of ['local:git_read','local:git_write','local:git_network']) {
+      const scope = ScopeChecker.getRequiredScopeForCapability(cap);
+      assert.strictEqual(ScopeChecker.getProtectedGitTaskScope(cap), scope);
+      assert.strictEqual(ScopeChecker.canAccessGitTask(['tasks:read','artifacts:read','tasks:cancel'], cap), false);
+      assert.strictEqual(ScopeChecker.canAccessGitTask([scope], cap), true);
+    }
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['admin'], 'local:git_write'), false);
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['local:git:write'], 'local:git_network'), false);
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['tasks:read'], 'local:run_tests'), true);
+    passed++;
   } catch (err: any) {
     console.error('Scopes test failed:', err);
     failed++;

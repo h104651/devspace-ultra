@@ -48,6 +48,19 @@ export class ScopeChecker {
     return false;
   }
 
+  /** Task data must be protected by the capability scope, not only tasks:read. */
+  static getProtectedGitTaskScope(capability?: string): StandardScope | undefined {
+    if (capability === 'local:git_read') return 'local:git:read';
+    if (capability === 'local:git_write') return 'local:git:write';
+    if (capability === 'local:git_network') return 'local:git:network';
+    return undefined;
+  }
+
+  static canAccessGitTask(grantedScopes: string[], capability?: string): boolean {
+    const scope = this.getProtectedGitTaskScope(capability);
+    return !scope || this.hasScope(grantedScopes, scope);
+  }
+
   static getRequiredScopeForCapability(capability: string): StandardScope {
     if (capability.startsWith('kaggle:')) {
       if (capability.includes('status') || capability.includes('logs') || capability.includes('result') || capability.includes('artifacts') || capability.includes('read')) {
