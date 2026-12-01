@@ -99,7 +99,11 @@ export class ArtifactStore {
               return metadata;
           });
           const previous = metadata.map(item => this.getArtifactMetadata(item.id));
-          const replay = previous.some(Boolean);
+          const prefix = metadata[0].id.slice(0, -2);
+          const existingBatch = this.getTaskArtifacts(batch.taskId).filter(item => item.id.startsWith(prefix));
+          const replay = previous.some(Boolean) || existingBatch.length > 0;
+          if (replay && existingBatch.length !== metadata.length)
+              throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
           if (replay && !previous.every((item, i) => item && sameVerifiedArtifact(metadata[i], item)))
               throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
           for (const entry of entries) {

@@ -1,6 +1,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
+import { FileArtifactChunkStore } from '../../src/storage/artifact-chunks';
 import { ArtifactStore } from '../../src/storage/artifact-store';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
@@ -57,12 +58,39 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     const committed=await restarted.publishVerifiedBatch(batch,()=>true);
     assert.equal(committed.length,2);
     assert.deepStrictEqual(await restarted.publishVerifiedBatch(batch,()=>true),committed);
+    await assert.rejects(()=>restarted.publishVerifiedBatch({...batch,files:[batch.files[0]]},()=>true),/PUBLICATION_CONFLICT/);
     const reloaded=new ArtifactStore(testDir,1024*1024);
     assert.equal(reloaded.getTaskArtifacts(batch.taskId).length,2);
     assert.deepStrictEqual(reloaded.getArtifactContent(committed[0].id),bytes);
     await assert.rejects(()=>reloaded.publishVerifiedBatch({...batch,files:[{...batch.files[0],name:'other.bin'},batch.files[1]]},()=>true),/PUBLICATION_CONFLICT/);
     await assert.rejects(()=>reloaded.publishVerifiedBatch({...batch,files:[{...batch.files[0],name:'../unsafe'}]},()=>true),/FILE_DENIED/);
     await assert.rejects(()=>new ArtifactStore(':memory:').publishVerifiedBatch(batch,()=>true),/DURABILITY_UNAVAILABLE/);
+    passed++;
+
+    // Durable transfer reservation and restart, exact chunk sizing, immutable retries and final verification.
+    const transferRoot=testDir+'/chunks';
+    const large=Buffer.alloc(65537, 42);
+    const manifest={...batch,batchId:'batch-'+'b'.repeat(32),files:[{name:'chunked.bin',sizeBytes:large.length,sha256:crypto.createHash('sha256').update(large).digest('hex')}]};
+    const chunks=new FileArtifactChunkStore(transferRoot);
+    const key=chunks.reserve(manifest);
+    assert.equal(chunks.reserve(manifest),key);
+    assert.throws(()=>chunks.reserve({...manifest,createdAt:124}),/TRANSFER_CONFLICT/);
+    assert.throws(()=>chunks.put(key,0,0,large),/TRANSFER_DENIED/);
+    chunks.put(key,0,0,large.subarray(0,65536));
+    const resumed=new FileArtifactChunkStore(transferRoot);
+    assert.throws(()=>resumed.assemble(key),/TRANSFER_INCOMPLETE/);
+    resumed.put(key,0,0,large.subarray(0,65536));
+    assert.throws(()=>resumed.put(key,0,0,Buffer.alloc(65536,43)),/CHUNK_CONFLICT/);
+    resumed.put(key,0,1,large.subarray(65536));
+    const assembled=resumed.assemble(key);
+    assert.deepStrictEqual(assembled.files[0].bytes,large);
+    fs.writeFileSync(transferRoot+'/'+key+'/chunk-0-1.bin',Buffer.from([43]));
+    assert.throws(()=>resumed.assemble(key),/PAYLOAD_INTEGRITY_FAILED/);
+    fs.writeFileSync(transferRoot+'/'+key+'/chunk-0-1.bin',Buffer.from([42]));
+    const published=await restarted.publishVerifiedBatch(resumed.assemble(key),()=>true);
+    assert.equal(published.length,1);
+    resumed.release(key);
+    assert.ok(!fs.existsSync(transferRoot+'/'+key));
     passed++;
 
     // Test 4: Oversized artifact rejection
