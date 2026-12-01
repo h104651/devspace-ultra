@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FileArtifactChunkStore = void 0;
+exports.SqliteArtifactChunkStore = exports.FileArtifactChunkStore = void 0;
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -145,3 +145,96 @@ class FileArtifactChunkStore {
     }
 }
 exports.FileArtifactChunkStore = FileArtifactChunkStore;
+// Durable Object SQLite backend; statements execute synchronously under one DO owner.
+// Reserve quota before accepting chunks; never expose arbitrary filesystem or R2 keys.
+class SqliteArtifactChunkStore {
+    sql;
+    constructor(sql) {
+        this.sql = sql;
+        sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_transfers (transferKey TEXT PRIMARY KEY, manifestJson TEXT NOT NULL, reservedBytes INTEGER NOT NULL CHECK(reservedBytes >= 0 AND reservedBytes <= 33554432))');
+        sql.exec('CREATE TABLE IF NOT EXISTS staged_artifact_chunks (transferKey TEXT NOT NULL, fileIndex INTEGER NOT NULL, chunkIndex INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (transferKey, fileIndex, chunkIndex))');
+        sql.exec('CREATE TRIGGER IF NOT EXISTS staged_artifact_transfer_cleanup AFTER DELETE ON staged_artifact_transfers BEGIN DELETE FROM staged_artifact_chunks WHERE transferKey = OLD.transferKey; END');
+    }
+    manifest(key) {
+        if (typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key))
+            denied();
+        const row = this.sql.exec('SELECT manifestJson, reservedBytes FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
+        if (!row || typeof row.manifestJson !== 'string' || Buffer.byteLength(row.manifestJson) > CHUNK_BYTES)
+            denied();
+        const value = normalize(JSON.parse(row.manifestJson));
+        if (keyFor(value) !== key || value.files.reduce((sum, file) => sum + file.sizeBytes, 0) !== row.reservedBytes)
+            denied();
+        return value;
+    }
+    reserve(input) {
+        const manifest = normalize(input);
+        const key = keyFor(manifest);
+        const encoded = JSON.stringify(manifest);
+        const bytes = manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0);
+        const previous = this.sql.exec('SELECT transferKey FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
+        if (!previous) {
+            this.sql.exec('INSERT INTO staged_artifact_transfers (transferKey, manifestJson, reservedBytes) SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM staged_artifact_transfers) < 128 AND (SELECT COALESCE(SUM(reservedBytes), 0) FROM staged_artifact_transfers) + ? <= ?', key, encoded, bytes, bytes, MAX_PENDING);
+            if (!this.sql.exec('SELECT transferKey FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0])
+                throw new Error('ARTIFACT_TRANSFER_QUOTA');
+        }
+        if (JSON.stringify(this.manifest(key)) !== encoded)
+            throw new Error('ARTIFACT_TRANSFER_CONFLICT');
+        return key;
+    }
+    size(key, fileIndex, chunkIndex) {
+        const manifest = this.manifest(key);
+        if (!Number.isSafeInteger(fileIndex) || fileIndex < 0 || fileIndex >= manifest.files.length ||
+            !Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= Math.ceil(manifest.files[fileIndex].sizeBytes / CHUNK_BYTES))
+            denied();
+        return Math.min(CHUNK_BYTES, manifest.files[fileIndex].sizeBytes - chunkIndex * CHUNK_BYTES);
+    }
+    read(key, fileIndex, chunkIndex) {
+        const size = this.size(key, fileIndex, chunkIndex);
+        const row = this.sql.exec('SELECT payload FROM staged_artifact_chunks WHERE transferKey = ? AND fileIndex = ? AND chunkIndex = ?', key, fileIndex, chunkIndex).toArray()[0];
+        if (!row)
+            return undefined;
+        if (typeof row.payload !== 'string' || row.payload.length !== Math.ceil(size / 3) * 4)
+            denied();
+        const bytes = Buffer.from(row.payload, 'base64');
+        if (bytes.length !== size || bytes.toString('base64') !== row.payload)
+            denied();
+        return bytes;
+    }
+    put(key, fileIndex, chunkIndex, bytes) {
+        const size = this.size(key, fileIndex, chunkIndex);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== size)
+            denied();
+        const buffer = Buffer.from(bytes);
+        const previous = this.read(key, fileIndex, chunkIndex);
+        if (previous) {
+            if (!previous.equals(buffer))
+                throw new Error('ARTIFACT_CHUNK_CONFLICT');
+            return;
+        }
+        this.sql.exec('INSERT INTO staged_artifact_chunks (transferKey, fileIndex, chunkIndex, payload) VALUES (?, ?, ?, ?)', key, fileIndex, chunkIndex, buffer.toString('base64'));
+        if (!this.read(key, fileIndex, chunkIndex)?.equals(buffer))
+            throw new Error('ARTIFACT_CHUNK_INTEGRITY_FAILED');
+    }
+    assemble(key) {
+        const manifest = this.manifest(key);
+        const files = manifest.files.map((file, fileIndex) => {
+            const bytes = Buffer.alloc(file.sizeBytes);
+            for (let i = 0; i < Math.ceil(file.sizeBytes / CHUNK_BYTES); i++) {
+                const chunk = this.read(key, fileIndex, i);
+                if (!chunk)
+                    throw new Error('ARTIFACT_TRANSFER_INCOMPLETE');
+                chunk.copy(bytes, i * CHUNK_BYTES);
+            }
+            if (crypto.createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+                throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+            return { ...file, bytes };
+        });
+        return { ...manifest, files };
+    }
+    // The trigger releases reservation and all chunks in the same SQLite statement.
+    release(key) {
+        this.manifest(key);
+        this.sql.exec('DELETE FROM staged_artifact_transfers WHERE transferKey = ?', key);
+    }
+}
+exports.SqliteArtifactChunkStore = SqliteArtifactChunkStore;

@@ -1,7 +1,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
-import { FileArtifactChunkStore } from '../../src/storage/artifact-chunks';
+import { FileArtifactChunkStore, SqliteArtifactChunkStore } from '../../src/storage/artifact-chunks';
 import { ArtifactStore } from '../../src/storage/artifact-store';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
@@ -92,6 +92,41 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     resumed.release(key);
     assert.ok(!fs.existsSync(transferRoot+'/'+key));
     passed++;
+
+    // Native SQLite exercises the same persistent contract (required in Node 22+ CI).
+    if (Number(process.versions.node.split('.')[0]) >= 22) {
+      const { DatabaseSync } = require('node:sqlite');
+      const dbPath=testDir+'/transfers.sqlite';
+      let db=new DatabaseSync(dbPath);
+      const sql={exec(query: string,...params: any[]) {
+        const statement=db.prepare(query);
+        return {toArray:()=>statement.all(...params)};
+      }};
+      // SQLite adapter executes each statement eagerly, matching DO SQL semantics.
+      const eager={exec(query: string,...params: any[]) {
+        const rows=sql.exec(query,...params).toArray();
+        return {toArray:()=>rows};
+      }};
+      try {
+        const a=new SqliteArtifactChunkStore(eager);
+        const k=a.reserve(manifest);
+        assert.equal(a.reserve(manifest),k);
+        a.put(k,0,0,large.subarray(0,65536));
+        db.close();
+        db=new DatabaseSync(dbPath);
+        const b=new SqliteArtifactChunkStore(eager);
+        assert.throws(()=>b.assemble(k),/TRANSFER_INCOMPLETE/);
+        assert.throws(()=>b.reserve({...manifest,createdAt:124}),/TRANSFER_CONFLICT/);
+        assert.throws(()=>b.put(k,0,0,Buffer.alloc(65536,43)),/CHUNK_CONFLICT/);
+        b.put(k,0,1,large.subarray(65536));
+        assert.deepStrictEqual(b.assemble(k).files[0].bytes,large);
+        b.release(k);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM staged_artifact_chunks').get().n,0);
+        assert.equal(db.prepare('SELECT COUNT(*) AS n FROM staged_artifact_transfers').get().n,0);
+        console.log('STAGED_ARTIFACT_NATIVE_SQLITE PASS');
+        passed++;
+      } finally { db.close(); }
+    }
 
     // Test 4: Oversized artifact rejection
     const bigBuffer = Buffer.alloc(2 * 1024 * 1024); // 2MB
