@@ -1,3 +1,5 @@
+import { gitPacket,parseSmartGitAdvertisement,makePinnedFetchRequest,parsePinnedFetchResponse,makeCasPushRequest,verifyCasPushResponse } from '../../scripts/git-smart-http';
+import { publicBrokerIPv4,createPinnedGitHttpsTransport } from '../../scripts/git-https-transport';
 import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 import { createStagedGitWriteBinding } from '../../scripts/staged-git-write-binding';
 import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
@@ -574,5 +576,56 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Staged artifact spool regression:',err);}
+  try {
+    for(const bad of ['127.0.0.1','10.1.2.3','100.64.1.2','169.254.169.254','172.16.0.1','192.168.0.1',
+      '192.0.2.1','198.18.0.1','198.51.100.1','203.0.113.1','224.0.0.1','255.255.255.255','::1','::ffff:8.8.8.8'])
+      assert.equal(publicBrokerIPv4(bad),false,bad);
+    assert.equal(publicBrokerIPv4('8.8.8.8'),true);
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-smart-git-'));
+    try {
+      const work=path.join(root,'work'),remote=path.join(root,'remote.git');
+      fs.mkdirSync(work);
+      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_TERMINAL_PROMPT:'0'};
+      for(const key of Object.keys(env))if(key.startsWith('GIT_')&&!['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_TERMINAL_PROMPT'].includes(key))delete env[key];
+      const git=(args:string[],cwd=work,input?:Buffer)=>execFileSync('git',args,{cwd,env,input,timeout:15000,maxBuffer:32*1024*1024});
+      git(['init','-q','-b','feat/fixture','--object-format=sha1','--template=']);
+      git(['config','user.name','Fixture']);git(['config','user.email','fixture@example.invalid']);
+      git(['config','commit.gpgsign','false']);
+      fs.writeFileSync(path.join(work,'result.txt'),'first\n');git(['add','result.txt']);git(['commit','-qm','first']);
+      const old=git(['rev-parse','HEAD']).toString().trim(),ref='refs/heads/feat/fixture';
+      git(['init','--bare','-q','--object-format=sha1','--template=',remote],root);
+      git(['-c','protocol.file.allow=always','push',remote,ref+':'+ref]);
+      fs.writeFileSync(path.join(work,'result.txt'),'second\n');git(['add','result.txt']);git(['commit','-qm','second']);
+      const next=git(['rev-parse','HEAD']).toString().trim();
+      const adv=(service:'git-upload-pack'|'git-receive-pack')=>Buffer.concat([
+        gitPacket('# service='+service+'\n'),Buffer.from('0000'),git([service.slice(4),'--stateless-rpc','--advertise-refs',remote],root)
+      ]);
+      assert.equal(parseSmartGitAdvertisement(adv('git-upload-pack'),'git-upload-pack',ref).head,old);
+      const downloaded=parsePinnedFetchResponse(git(['upload-pack','--stateless-rpc',remote],root,makePinnedFetchRequest(old)));
+      assert.equal(downloaded.toString('ascii',0,4),'PACK');
+      const corrupted=Buffer.from(downloaded);corrupted[corrupted.length-1]^=1;
+      assert.throws(()=>parsePinnedFetchResponse(Buffer.concat([gitPacket('NAK\n'),corrupted])),/CHECKSUM/);
+      assert.equal(parseSmartGitAdvertisement(adv('git-receive-pack'),'git-receive-pack',ref).head,old);
+      const pack=git(['pack-objects','--stdout','--revs'],work,Buffer.from(next+'\n^'+old+'\n'));
+      const push=makeCasPushRequest(ref,old,next,pack);
+      verifyCasPushResponse(git(['receive-pack','--stateless-rpc',remote],root,push),ref);
+      assert.equal(git(['--git-dir='+remote,'rev-parse',ref],root).toString().trim(),next);
+      let replay:Buffer;
+      try {replay=git(['receive-pack','--stateless-rpc',remote],root,push);}
+      catch(error:any) {replay=Buffer.from(error.stdout||'');}
+      assert.throws(()=>verifyCasPushResponse(replay,ref),/GIT_HTTP_PUSH_/);
+      assert.equal(git(['--git-dir='+remote,'rev-parse',ref],root).toString().trim(),next);
+      const intent={projectId:'fixture',operation:'git_fetch',remoteId:'origin',branch:'feat/fixture',expectedLocalHead:next,expectedRemoteHead:old};
+      const policy={projectId:'fixture',remotes:[{id:'origin',url:'https://git.example.com/org/repo.git',approvedBranches:['feat/fixture'],operations:['git_fetch' as const]}]};
+      let credentialRequests=0;
+      const credentials={async getCredential(){credentialRequests++;throw new Error('not connected');}};
+      assert.throws(()=>createPinnedGitHttpsTransport({...intent,remoteId:'other'},policy,credentials),/POLICY_DENIED/);
+      const transport=createPinnedGitHttpsTransport(intent,policy,credentials);
+      await assert.rejects(()=>transport.pushCas(pack),/OPERATION_DENIED/);
+      assert.equal(credentialRequests,0);
+      assert.equal(transport.endpoint,'https://git.example.com/org/repo.git');
+      passed++;
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  } catch(err) {failed++;console.error('Smart HTTP pinned Git protocol regression:',err);}
   return {passed,failed};
 }
