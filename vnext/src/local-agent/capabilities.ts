@@ -24,6 +24,8 @@ export const SIDE_EFFECT_CAPABILITIES = [
   'local:patch_file',
   'local:create_directory',
   'local:git_read',
+  'local:git_write',
+  'local:git_network',
   'local:run_tests',
   'local:build_project',
   'local:raw_shell'
