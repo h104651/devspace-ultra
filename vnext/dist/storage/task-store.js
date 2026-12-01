@@ -893,6 +893,17 @@ class TaskStore {
         this.saveTask(task);
         return receipt;
     }
+    // A staged blob can exist after publication but before durable task receipt.
+    // Never expose that intermediate state through public artifact read paths.
+    isArtifactVisible(taskId, artifactId) {
+        if (!artifactId.startsWith('art-staged-'))
+            return true;
+        const task = this.getTask(taskId);
+        const state = task?.metadata?.artifactTransfer;
+        return task?.status === 'succeeded' && !!state?.receipt &&
+            Array.isArray(state.receipt.artifactIds) && state.receipt.artifactIds.includes(artifactId) &&
+            task.artifacts.some(item => item.id === artifactId);
+    }
     completeTask(taskId, result, deviceId, sessionId) {
         const task = this.tasks.get(taskId);
         if (task?.metadata?.artifactTransfer)

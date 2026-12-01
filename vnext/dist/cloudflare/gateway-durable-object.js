@@ -1123,7 +1123,7 @@ class GatewayDurableObject {
                 }
                 const artifactId = decodeURIComponent(url.pathname.slice('/api/artifacts/'.length));
                 const meta = this.artifactStore.getArtifactMetadata(artifactId) || await this.storage.getArtifactMetadata(artifactId);
-                if (!meta)
+                if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id))
                     return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
                 const parentTask = this.taskStore.getTask(meta.taskId);
                 if (!scope_checker_1.ScopeChecker.canAccessGitTask(auth.payload.scopes, parentTask?.capability)) {
@@ -1410,7 +1410,9 @@ class GatewayDurableObject {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
                     return;
                 }
-                this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId);
+                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
+                    ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
+                }
                 return;
             }
             if (msg.type === 'TASK_CANCEL_CONFIRMED') {

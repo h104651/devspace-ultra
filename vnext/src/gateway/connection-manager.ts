@@ -372,7 +372,10 @@ export class ConnectionManager {
         }));
         return;
       }
-      this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId);
+      if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId)) {
+        socket.send(JSON.stringify({ type: 'ERROR', requestId: msg.taskId, error: 'TASK_COMPLETION_DENIED' }));
+        return;
+      }
       this.auditLogger.log({
         actor: authenticatedDeviceId,
         actorType: 'device',

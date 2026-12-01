@@ -434,12 +434,12 @@ export class GatewayServer {
       const task = this.taskStore.getTask(req.params.taskId);
       if (!task) return res.status(404).json({ error: 'TASK_NOT_FOUND' });
       if (!ScopeChecker.canAccessGitTask((req as any).auth.scopes, task.capability)) return res.status(403).json({ error: 'FORBIDDEN' });
-      res.json({ taskId: task.taskId, artifacts: task.artifacts.map(id => this.artifactStore.getArtifactMetadata(id)).filter(Boolean) });
+      res.json({ taskId: task.taskId, artifacts: task.artifacts.filter(item => this.taskStore.isArtifactVisible(task.taskId, item.id)).map(id => this.artifactStore.getArtifactMetadata(id)).filter(Boolean) });
     });
 
     this.app.get('/api/artifacts/:artifactId', this.authenticate('artifacts:read'), (req, res) => {
       const meta = this.artifactStore.getArtifactMetadata(req.params.artifactId);
-      if (!meta) return res.status(404).json({ error: 'ARTIFACT_NOT_FOUND' });
+      if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id)) return res.status(404).json({ error: 'ARTIFACT_NOT_FOUND' });
       const parentTask = this.taskStore.getTask(meta.taskId);
       if (!ScopeChecker.canAccessGitTask((req as any).auth.scopes, parentTask?.capability)) return res.status(403).json({ error: 'FORBIDDEN' });
       const content = this.artifactStore.getArtifactContent(req.params.artifactId);

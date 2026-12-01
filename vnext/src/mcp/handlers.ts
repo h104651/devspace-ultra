@@ -183,7 +183,7 @@ export class McpHandlers {
     const task = this.gateway.taskStore.getTask(args.taskId);
     const protectedGitScope = ScopeChecker.getProtectedGitTaskScope(task?.capability);
     if (protectedGitScope) this.requireScope(auth, protectedGitScope);
-    const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId);
+    const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId).filter(a => this.gateway.taskStore.isArtifactVisible(args.taskId, a.id));
     return {
       taskId: args.taskId,
       artifactsCount: artifacts.length,

@@ -1161,7 +1161,7 @@ export class GatewayDurableObject {
         }
         const artifactId = decodeURIComponent(url.pathname.slice('/api/artifacts/'.length));
         const meta = this.artifactStore.getArtifactMetadata(artifactId) || await this.storage.getArtifactMetadata(artifactId);
-        if (!meta) return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
+        if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id)) return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
         const parentTask = this.taskStore.getTask(meta.taskId);
         if (!ScopeChecker.canAccessGitTask(auth.payload!.scopes, parentTask?.capability)) {
           return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
@@ -1451,7 +1451,9 @@ export class GatewayDurableObject {
           ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
           return;
         }
-        this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId);
+        if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
+          ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
+        }
         return;
       }
 
