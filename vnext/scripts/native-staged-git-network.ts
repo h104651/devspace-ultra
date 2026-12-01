@@ -116,9 +116,16 @@ export function bindStagedGitNetworkBroker(payload:unknown,inputPolicy:GitNetwor
       regular(index,MAX_PACK);
       const report=await query(['verify-pack','-v',index]);
       const ids=new Set<string>();
+      let expandedBytes=0;
       for(const line of report.split(/\r?\n/).filter(Boolean)) {
-        const m=/^([a-f0-9]{40}) +(commit|tree|blob|tag) +[0-9]+ +[0-9]+ +[0-9]+(?: +[0-9]+ +[a-f0-9]{40})?$/.exec(line);
-        if(m){if(ids.has(m[1]))throw new Error('GIT_NETWORK_PACK_DUPLICATE');ids.add(m[1]);continue;}
+        const m=/^([a-f0-9]{40}) +(commit|tree|blob|tag) +([0-9]+) +[0-9]+ +[0-9]+(?: +[0-9]+ +[a-f0-9]{40})?$/.exec(line);
+        if(m){
+          if(ids.has(m[1]))throw new Error('GIT_NETWORK_PACK_DUPLICATE');
+          const size=Number(m[3]);expandedBytes+=size;
+          if(!Number.isSafeInteger(size)||size>16*1024*1024||expandedBytes>128*1024*1024||ids.size>=10000)
+            throw new Error('GIT_NETWORK_PACK_EXPANSION_LIMIT');
+          ids.add(m[1]);continue;
+        }
         if(/^(?:non delta: [0-9]+ objects?|chain length = [0-9]+: [0-9]+ objects?)$/.test(line)||line.endsWith(': ok'))continue;
         throw new Error('GIT_NETWORK_PACK_REPORT_INVALID');
       }

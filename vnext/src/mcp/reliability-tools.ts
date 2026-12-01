@@ -41,13 +41,13 @@ export async function handleRemoteTaskWait(
   }
   const timeoutMs = Math.floor(rawTimeout);
 
-  if (taskStore.getTask(args.taskId)?.capability === 'local:git_read' && !ScopeChecker.hasScope(callerScopes, 'local:git:read')) {
-    throw new Error("AUTH_FORBIDDEN: Required scope 'local:git:read' not granted");
+  if (!ScopeChecker.canAccessGitTask(callerScopes, taskStore.getTask(args.taskId)?.capability)) {
+    throw new Error('AUTH_FORBIDDEN: Required Git task scope not granted');
   }
   const waited = await taskStore.waitForTask(args.taskId, { timeoutMs });
   const task = waited.task;
-  if (task.capability === 'local:git_read' && !ScopeChecker.hasScope(callerScopes, 'local:git:read')) {
-    throw new Error("AUTH_FORBIDDEN: Required scope 'local:git:read' not granted");
+  if (!ScopeChecker.canAccessGitTask(callerScopes, task.capability)) {
+    throw new Error('AUTH_FORBIDDEN: Required Git task scope not granted');
   }
   return {
     taskId: task.taskId,

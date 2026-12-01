@@ -286,6 +286,13 @@ export async function runRemoteMcpHttpTests(): Promise<{ passed: number; failed:
         const denied=await request(route,generic);assert.strictEqual(denied.status,403,cap+' generic '+route);await denied.text();
         const permitted=await request(route,allowed);assert.strictEqual(permitted.status,200,cap+' explicit '+route);await permitted.text();
       }
+      const waitCall=(token:string)=>makeMcpRequest('/mcp',{method:'tools/call',params:{name:'remote_task_wait',arguments:{taskId:task.taskId,timeoutMs:0}}},token);
+      const deniedWait=await waitCall(generic);
+      assert.ok(deniedWait.statusCode===403||deniedWait.body?.result?.isError===true||deniedWait.body?.error,'generic wait must be denied');
+      const allowedWait=await waitCall(allowed);
+      assert.strictEqual(allowedWait.statusCode,200);
+      assert.notStrictEqual(allowedWait.body?.result?.isError,true);
+      assert.strictEqual(JSON.parse(allowedWait.body.result.content[0].text).taskId,task.taskId);
       const deniedCancel=await request('/api/tasks/'+task.taskId+'/cancel',generic,'POST');
       assert.strictEqual(deniedCancel.status,403);await deniedCancel.text();
       assert.strictEqual(server.taskStore.getTask(task.taskId)?.status,'queued');

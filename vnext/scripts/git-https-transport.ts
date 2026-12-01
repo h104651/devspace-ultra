@@ -49,7 +49,7 @@ async function request(endpoint:string,service:SmartGitService,credential:Protec
       };
       const req=https.request({
         hostname:url.hostname,port:443,servername:url.hostname,path,method:isPost?'POST':'GET',
-        agent,family:4,autoSelectFamily:false,rejectUnauthorized:true,minVersion:'TLSv1.2',maxHeaderSize:16384,
+        agent,family:4,rejectUnauthorized:true,minVersion:'TLSv1.2',maxHeaderSize:16384,
         lookup:(host:string,options:any,cb:any)=>{
           if(host!==url.hostname){cb(new Error('GIT_HTTPS_HOST_MISMATCH'));return;}
           if(options?.all)cb(null,[{address,family:4}]);else cb(null,address,4);
