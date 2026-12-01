@@ -2,8 +2,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TaskExecutor } from '../src/local-agent/task-executor';
 import { planOfflineRunners } from './plan-offline-runners';
-import { collectStagedArtifactManifest } from './staged-artifact-manifest';
 import { acquireDurableStagedFence } from './git-mutation-fence';
+import { publishStagedArtifacts } from './staged-artifact-spool';
 
 // Locally supplied, protected provisioning policy. This dispatcher is not
 // registered as an MCP capability or reachable from an Agent task payload.
@@ -13,6 +13,7 @@ export interface StagedToolchainPolicy {
   projectId:string;
   root:string;
   protectedFenceDirectory:string;
+  protectedArtifactDirectory?:string;
   toolDirectories:readonly string[];
   planner:unknown;
   approvedArtifacts:Readonly<Record<string,readonly string[]>>;
@@ -60,6 +61,10 @@ export async function executeStagedToolchainProfile(payload:unknown,policy:Stage
   const fenceDirectory=directDirectory(policy.protectedFenceDirectory);
   const within=(parent:string,child:string)=>{const r=path.relative(parent,child);return r===''||(!path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep));};
   if(within(root,fenceDirectory)||within(fenceDirectory,root)) throw new Error('STAGED_TOOLCHAIN_FENCE_DENIED');
+  const spool=policy.protectedArtifactDirectory?directDirectory(policy.protectedArtifactDirectory):undefined;
+  if(spool&&(within(root,spool)||within(spool,root)||within(fenceDirectory,spool)||within(spool,fenceDirectory)))
+    throw new Error('STAGED_TOOLCHAIN_ARTIFACT_ROOT_DENIED');
+  if(selected.artifacts.length&&!spool) throw new Error('STAGED_TOOLCHAIN_ARTIFACT_ROOT_REQUIRED');
   const fence=acquireDurableStagedFence(fenceDirectory,selected.intent.projectId,'toolchain');
   let disposition:'release'|'quarantine'='quarantine';
   try {
@@ -67,9 +72,10 @@ export async function executeStagedToolchainProfile(payload:unknown,policy:Stage
       {root,toolDirectories},signal);
     if(result.exitCode!==0||result.outputTruncated) throw new Error('STAGED_TOOLCHAIN_RESULT_UNCERTAIN');
     // Hold the shared writer fence through the post-drain artifact receipt.
-    const artifacts=selected.artifacts.length?collectStagedArtifactManifest(work,selected.artifacts,selected.artifacts):[];
+    const artifactReceipt=selected.artifacts.length?publishStagedArtifacts(work,spool!,selected.intent.projectId,selected.intent.profileId,selected.artifacts,selected.artifacts):undefined;
+    const artifacts=artifactReceipt?.files.map(({blob,...entry})=>entry)||[];
     disposition='release';
     return {projectId:selected.intent.projectId,profileId:selected.intent.profileId,group:selected.chosen.group,
-      exitCode:result.exitCode,stdout:result.stdout,artifacts};
+      exitCode:result.exitCode,stdout:result.stdout,artifacts,artifactReceipt};
   } finally {await fence.finish(disposition);}
 }

@@ -136,6 +136,8 @@ jobs:
         timeout-minutes: 6
         shell: pwsh
         run: |
+          $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Host ('APPCONTAINER_HOST_OS_BUILD ' + $osVersion.CurrentBuild + '.' + $osVersion.UBR)
           $node = (Get-Command node.exe -ErrorAction Stop).Source
           $hostPath = (Resolve-Path native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe).Path
           $integration = (Resolve-Path tests/windows-offline-executor-smoke.cjs).Path

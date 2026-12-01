@@ -139,6 +139,13 @@ async function main() {
   const relocatedVersion=execFileSync(executable,['--version'],{cwd:repo,env:minimal,encoding:'utf8',timeout:10000,maxBuffer:262144});
   assert.match(relocatedVersion,/^git version /);
   console.log('STAGED_GIT_HOST_RELOCATION PASS',process.arch);
+  // Read-only path diagnostics: compare native DOS canonicalization against
+  // the ordinary Node path resolver inside the exact same package and cwd.
+  // No filesystem ACL grants, namespace changes or alternate host fallback.
+  const pathProbe=await originalRun(path.join(root,'tool','node.exe'),
+    ['-e',"const fs=require('fs');const result={cwdReadable:false,jsRealpath:'unknown',nativeRealpath:'unknown'};try{result.cwdReadable=fs.statSync('.').isDirectory()}catch(e){result.cwdError=e.code};for(const [key,fn] of [['jsRealpath',fs.realpathSync],['nativeRealpath',fs.realpathSync.native]]){try{fn('.');result[key]='ok'}catch(e){result[key]=e.code||'unknown'}};console.log(JSON.stringify(result))"],
+    policy.root,undefined,()=>{},10000,undefined,true);
+  console.log('APPCONTAINER_PATH_API_PROBE',process.arch,pathProbe.stdout.trim());
   const version=await actual.runStagedGitCandidate(executable,['--version'],policy.root,10000);
   assert.match(version,/^git version /);
   const read=await actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{});
@@ -243,6 +250,22 @@ async function main() {
   const manifest=collectStagedArtifactManifest(workspace,['result.txt'],['result.txt']);
   assert.equal(manifest[0].sizeBytes,Buffer.byteLength('artifact-fixture'));
   assert.equal(manifest[0].sha256,crypto.createHash('sha256').update('artifact-fixture').digest('hex'));
+  // Transfer the actual bytes from the drained workspace to a host-only
+  // protected spool, and independently verify that the exported bytes survive
+  // a later change to the working copy.
+  const {publishStagedArtifacts,readPublishedStagedArtifact}=require('../scripts/staged-artifact-spool');
+  const protectedSpool=path.join(root,'protected','artifact-spool');
+  fs.mkdirSync(protectedSpool);
+  const {acquireDurableStagedFence}=require('../scripts/git-mutation-fence');
+  const transferFence=acquireDurableStagedFence(canon(path.join(root,'protected')),'fixture','toolchain');
+  let transferred=false;
+  try {
+    const exported=publishStagedArtifacts(workspace,protectedSpool,'fixture','node_version',['result.txt'],['result.txt']);
+    fs.writeFileSync(path.join(workspace,'result.txt'),'changed after transfer');
+    assert.equal(readPublishedStagedArtifact(protectedSpool,exported,0).toString(),'artifact-fixture');
+    transferred=true;
+  } finally {await transferFence.finish(transferred?'release':'quarantine');}
+  console.log('STAGED_ARTIFACT_PROTECTED_TRANSFER PASS',process.arch);
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
   });
   assert.deepEqual(failures,[],'Native fixture failures');

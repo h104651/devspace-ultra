@@ -1,3 +1,4 @@
+import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 import { createStagedGitWriteBinding } from '../../scripts/staged-git-write-binding';
 import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
 import { collectStagedArtifactManifest } from '../../scripts/staged-artifact-manifest';
@@ -555,5 +556,23 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Shared staged writer fence regression:',err);}
+  try {
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-artifact-spool-'));
+    try {
+      const work=path.join(root,'work'),spool=path.join(root,'spool');
+      fs.mkdirSync(work);fs.mkdirSync(spool);
+      fs.writeFileSync(path.join(work,'result.bin'),Buffer.from([0,1,2,255]));
+      assert.throws(()=>publishStagedArtifacts(work,work,'fixture','node_version',['result.bin'],['result.bin']),/ROOT_DENIED/);
+      assert.throws(()=>publishStagedArtifacts(work,spool,'fixture','node_version',['result.bin'],[]),/PATH_DENIED/);
+      const receipt=publishStagedArtifacts(work,spool,'fixture','node_version',['result.bin'],['result.bin']);
+      fs.writeFileSync(path.join(work,'result.bin'),'changed after publication');
+      assert.deepStrictEqual(readPublishedStagedArtifact(spool,receipt,0),Buffer.from([0,1,2,255]));
+      assert.throws(()=>readPublishedStagedArtifact(spool,{...receipt,projectId:'other'},0),/RECEIPT_MISMATCH/);
+      assert.throws(()=>readPublishedStagedArtifact(spool,receipt,1),/RECEIPT_DENIED/);
+      fs.writeFileSync(path.join(spool,receipt.batchId,'blob-00'),'tampered');
+      assert.throws(()=>readPublishedStagedArtifact(spool,receipt,0),/COPY_MISMATCH/);
+      passed++;
+    } finally {fs.rmSync(root,{recursive:true,force:true});}
+  } catch(err) {failed++;console.error('Staged artifact spool regression:',err);}
   return {passed,failed};
 }
