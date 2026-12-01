@@ -3,6 +3,8 @@ import * as fs from 'fs';
 import * as crypto from 'crypto';
 import { FileArtifactChunkStore, SqliteArtifactChunkStore } from '../../src/storage/artifact-chunks';
 import { ArtifactStore } from '../../src/storage/artifact-store';
+import { TaskStore } from '../../src/storage/task-store';
+import { ArtifactTransferCoordinator } from '../../src/gateway/artifact-transfer-coordinator';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
   let passed = 0;
@@ -127,6 +129,50 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
         passed++;
       } finally { db.close(); }
     }
+
+    // Coordinator requires trusted approval and live ownership and gates legacy completion.
+    const coordRoot=testDir+'/coordinator', deviceId='device-fixture',sessionId='session-fixture',policyRevision='a'.repeat(32);
+    let tasks=new TaskStore(coordRoot);
+    let artifactStorage=new ArtifactStore(coordRoot);
+    let chunkStorage=new FileArtifactChunkStore(coordRoot+'/chunks');
+    let allowed=true;
+    let coordinator=new ArtifactTransferCoordinator(tasks,chunkStorage,artifactStorage,()=>allowed);
+    const task=tasks.createTask({backend:'local',capability:'local:build_project',targetDeviceId:deviceId,
+      payload:{projectId:'fixture'},metadata:{executionAdmission:{sessionId,policyRevision},artifactTransfer:{approved:['injected.bin']}}});
+    assert.equal(task.metadata?.artifactTransfer,undefined);
+    tasks.configureArtifactTransfer(task.taskId,['result.bin']);
+    assert.ok(tasks.claimTaskById(task.taskId,deviceId,60000,sessionId,policyRevision));
+    assert.ok(tasks.acknowledgeTask(task.taskId,deviceId,sessionId));
+    assert.ok(tasks.startTask(task.taskId,deviceId,sessionId));
+    const identity={taskId:task.taskId,deviceId,sessionId,policyRevision,attemptId:task.activeAttemptId!};
+    const files=[{name:'result.bin',sizeBytes:large.length,sha256:crypto.createHash('sha256').update(large).digest('hex')}];
+    assert.equal(tasks.completeTask(task.taskId,{exitCode:0},deviceId,sessionId),false);
+    assert.throws(()=>coordinator.begin({...identity,attemptId:'wrong'},manifest.batchId,files),/ATTEMPT_FENCED/);
+    assert.throws(()=>coordinator.begin({...identity,policyRevision:'b'.repeat(32)},manifest.batchId,files),/ATTEMPT_FENCED/);
+    assert.throws(()=>coordinator.begin(identity,manifest.batchId,[{...files[0],name:'other.bin'}]),/ADMISSION_DENIED/);
+    const transfer=coordinator.begin(identity,manifest.batchId,files);
+    assert.equal(coordinator.begin(identity,manifest.batchId,files),transfer);
+    assert.throws(()=>coordinator.begin(identity,'batch-'+'c'.repeat(32),files),/TRANSFER_CONFLICT/);
+    assert.throws(()=>coordinator.put(identity,transfer,0,0,'!!!!'),/ENCODING_DENIED/);
+    coordinator.put(identity,transfer,0,0,large.subarray(0,65536).toString('base64'));
+    await assert.rejects(()=>coordinator.finish(identity,transfer),/TRANSFER_INCOMPLETE/);
+    assert.equal(tasks.getTask(task.taskId)?.status,'running');
+    tasks=new TaskStore(coordRoot);
+    artifactStorage=new ArtifactStore(coordRoot);
+    chunkStorage=new FileArtifactChunkStore(coordRoot+'/chunks');
+    coordinator=new ArtifactTransferCoordinator(tasks,chunkStorage,artifactStorage,()=>allowed);
+    allowed=false;
+    assert.throws(()=>coordinator.put(identity,transfer,0,1,large.subarray(65536).toString('base64')),/ATTEMPT_FENCED/);
+    allowed=true;
+    coordinator.put(identity,transfer,0,1,large.subarray(65536).toString('base64'));
+    const done=await coordinator.finish(identity,transfer);
+    assert.equal(done.cleanupPending,false);
+    assert.equal(tasks.getTask(task.taskId)?.status,'succeeded');
+    assert.deepStrictEqual(artifactStorage.getArtifactContent(done.receipt.artifactIds[0]),large);
+    assert.equal(new TaskStore(coordRoot).getTask(task.taskId)?.metadata?.artifactTransfer.receipt.key,transfer);
+    assert.throws(()=>coordinator.begin(identity,manifest.batchId,files),/ATTEMPT_FENCED/);
+    console.log('STAGED_ARTIFACT_COORDINATOR PASS');
+    passed++;
 
     // Test 4: Oversized artifact rejection
     const bigBuffer = Buffer.alloc(2 * 1024 * 1024); // 2MB
