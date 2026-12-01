@@ -362,6 +362,23 @@ export async function runR2CostGuardTests(): Promise<{ passed: number; failed: n
     failed++;
   }
 
+  // Guarded staged publication verifies persisted bytes and avoids duplicate PUTs.
+  try {
+    const mockR2=new TrackingMockR2Bucket(), guard=new R2UsageGuard(new MockStorage());
+    const r2Storage=new CloudflareR2ArtifactStorage(mockR2,guard);
+    const bytes=new Uint8Array([1,2,3]);
+    const sha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');
+    const meta={id:'art-staged-'+'a'.repeat(64)+'-00',taskId:'task-stage',name:'artifact.bin',type:'binary' as const,
+      mimeType:'application/octet-stream',sizeBytes:3,sha256,createdAt:1};
+    await r2Storage.saveVerifiedArtifactPayload(meta,bytes);
+    await r2Storage.saveVerifiedArtifactPayload(meta,bytes);
+    assert.equal(mockR2.putCallCount,1);
+    await assert.rejects(()=>r2Storage.saveVerifiedArtifactPayload(meta,new Uint8Array([3,2,1])),/INTEGRITY_FAILED/);
+    await assert.rejects(()=>new CloudflareR2ArtifactStorage(mockR2).saveVerifiedArtifactPayload(meta,bytes),/DURABILITY_UNAVAILABLE/);
+    assert.equal(mockR2.putCallCount,1);
+    passed++;
+  } catch(err) { console.error('Staged R2 verification failed:',err);failed++; }
+
   // Test 15: No public R2 URL is generated in metadata or download links
   try {
     const mockR2 = new TrackingMockR2Bucket();

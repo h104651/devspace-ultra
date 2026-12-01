@@ -98,6 +98,26 @@ export class CloudflareR2ArtifactStorage {
     return key;
   }
 
+  // Require guarded durable object storage and verify readback before
+  // returning. A deterministic existing payload is reused on retry.
+  public async saveVerifiedArtifactPayload(metadata: ArtifactMetadata, content: Uint8Array): Promise<void> {
+      if (!this.r2 || !this.guard || metadata.type !== 'binary' ||
+          !/^art-staged-[a-f0-9]{64}-[0-9]{2}$/.test(metadata.id) ||
+          !(content instanceof Uint8Array) || content.byteLength !== metadata.sizeBytes ||
+          content.byteLength > 16 * 1024 * 1024)
+          throw new Error('VERIFIED_ARTIFACT_DURABILITY_UNAVAILABLE');
+      const bytes = new Uint8Array(content);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const sha256 = Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+      if (sha256 !== metadata.sha256)
+          throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+      if (await this.getArtifact(metadata))
+          return;
+      if (await this.saveArtifactPayload(metadata, bytes) !== this.objectKey(metadata))
+          throw new Error('VERIFIED_ARTIFACT_DURABILITY_UNAVAILABLE');
+      if (!(await this.getArtifact(metadata)))
+          throw new Error('VERIFIED_ARTIFACT_READBACK_MISSING');
+  }
   public async getArtifactContent(r2Key: string): Promise<ArrayBuffer | null> {
     if (!this.r2) return null;
 

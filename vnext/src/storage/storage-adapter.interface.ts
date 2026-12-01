@@ -46,6 +46,8 @@ export interface IStorageAdapter {
 
   // Artifacts
   saveArtifactMetadata(meta: ArtifactMetadata): Promise<void>;
+  /** Strict atomic insert: no partial batch and no replacing existing IDs. */
+  saveArtifactBatchSync?(metadata: ArtifactMetadata[]): void;
   getArtifactMetadata(id: string): Promise<ArtifactMetadata | undefined>;
   getArtifactMetadataSync?(id: string): ArtifactMetadata | undefined;
   listTaskArtifacts(taskId: string): Promise<ArtifactMetadata[]>;

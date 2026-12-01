@@ -133,7 +133,8 @@ export class GatewayDurableObject {
       if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(pending);
       await pending;
     };
-    this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload);
+    this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload,
+      (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
 
     this.kaggleBackend = new KaggleBackend(
       this.taskStore,

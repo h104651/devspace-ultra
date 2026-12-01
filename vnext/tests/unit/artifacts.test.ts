@@ -1,5 +1,6 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
+import * as crypto from 'crypto';
 import { ArtifactStore } from '../../src/storage/artifact-store';
 
 export async function runArtifactsUnitTests(): Promise<{ passed: number; failed: number }> {
@@ -41,6 +42,27 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.throws(() => store.readArtifactContent(art1.id), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
     fs.writeFileSync(art1.storedPath!, Buffer.alloc(0));
     assert.throws(() => store.getArtifactContent(art1.id), /ARTIFACT_PAYLOAD_INTEGRITY_FAILED/);
+    passed++;
+
+    // Verified publication is attempt-bound, atomic and restart-safe.
+    const bytes=Buffer.from('verified payload'), sha256=crypto.createHash('sha256').update(bytes).digest('hex');
+    const batch={taskId:'task-verified',deviceId:'device-1',sessionId:'session-1',attemptId:'attempt-1',
+      batchId:'batch-'+'a'.repeat(32),createdAt:123,files:[{name:'one.bin',sizeBytes:bytes.length,sha256,bytes},
+        {name:'two.bin',sizeBytes:bytes.length,sha256,bytes}]};
+    let checks=0;
+    await assert.rejects(()=>store.publishVerifiedBatch(batch,()=>++checks<3),/ATTEMPT_FENCED/);
+    assert.equal(store.getTaskArtifacts(batch.taskId).length,0);
+    const restarted=new ArtifactStore(testDir,1024*1024);
+    assert.equal(restarted.getTaskArtifacts(batch.taskId).length,0);
+    const committed=await restarted.publishVerifiedBatch(batch,()=>true);
+    assert.equal(committed.length,2);
+    assert.deepStrictEqual(await restarted.publishVerifiedBatch(batch,()=>true),committed);
+    const reloaded=new ArtifactStore(testDir,1024*1024);
+    assert.equal(reloaded.getTaskArtifacts(batch.taskId).length,2);
+    assert.deepStrictEqual(reloaded.getArtifactContent(committed[0].id),bytes);
+    await assert.rejects(()=>reloaded.publishVerifiedBatch({...batch,files:[{...batch.files[0],name:'other.bin'},batch.files[1]]},()=>true),/PUBLICATION_CONFLICT/);
+    await assert.rejects(()=>reloaded.publishVerifiedBatch({...batch,files:[{...batch.files[0],name:'../unsafe'}]},()=>true),/FILE_DENIED/);
+    await assert.rejects(()=>new ArtifactStore(':memory:').publishVerifiedBatch(batch,()=>true),/DURABILITY_UNAVAILABLE/);
     passed++;
 
     // Test 4: Oversized artifact rejection

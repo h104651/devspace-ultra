@@ -269,6 +269,13 @@ export class CloudflareSqliteStorageAdapter implements IStorageAdapter, IR2Usage
   async saveArtifactMetadata(meta: ArtifactMetadata): Promise<void> {
     this.sql.exec('INSERT OR REPLACE INTO artifacts (id, taskId, name, type, sizeBytes, sha256, mimeType, preview, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', meta.id, meta.taskId, meta.name, meta.type, meta.sizeBytes, meta.sha256, meta.mimeType || null, meta.preview || null, meta.createdAt);
   }
+  saveArtifactBatchSync(metadata: ArtifactMetadata[]): void {
+      if (!Array.isArray(metadata) || metadata.length < 1 || metadata.length > 32)
+          throw new Error('VERIFIED_ARTIFACT_BATCH_DENIED');
+      // One SQLite statement: a duplicate ID or constraint violation rolls
+      // back every row. JSON input avoids the SQL parameter-count limit.
+      this.sql.exec("INSERT INTO artifacts (id, taskId, name, type, sizeBytes, sha256, mimeType, preview, createdAt) SELECT json_extract(value, '$.id'), json_extract(value, '$.taskId'), json_extract(value, '$.name'), json_extract(value, '$.type'), json_extract(value, '$.sizeBytes'), json_extract(value, '$.sha256'), json_extract(value, '$.mimeType'), json_extract(value, '$.preview'), json_extract(value, '$.createdAt') FROM json_each(?)", JSON.stringify(metadata));
+  }
   getArtifactMetadataSync(id: string): ArtifactMetadata | undefined {
     const row = this.getFirstRow('SELECT * FROM artifacts WHERE id = ?', id);
     return row ? this.rowToArtifact(row) : undefined;
