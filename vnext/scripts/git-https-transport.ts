@@ -96,9 +96,12 @@ export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkP
   const endpoint=validateGitNetworkEndpoint(matches[0].url),ref='refs/heads/'+intent.branch;
   const service:SmartGitService=intent.operation==='git_push'?'git-receive-pack':'git-upload-pack';
   const ask=async(body?:Buffer)=>{
-    let credential:ProtectedGitCredential;
-    try {credential=await credentials.getCredential(intent.projectId,intent.remoteId,endpoint,service);}
-    catch {throw new Error('GIT_HTTPS_CREDENTIAL_UNAVAILABLE');}
+    let credential:ProtectedGitCredential,timer:ReturnType<typeof setTimeout>|undefined;
+    try {
+      credential=await Promise.race([credentials.getCredential(intent.projectId,intent.remoteId,endpoint,service),
+        new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('credential deadline')),10000);})]);
+    } catch {throw new Error('GIT_HTTPS_CREDENTIAL_UNAVAILABLE');}
+    finally {if(timer)clearTimeout(timer);}
     return request(endpoint,service,credential,body);
   };
   const observe=async()=>parseSmartGitAdvertisement(await ask(),service,ref).head;

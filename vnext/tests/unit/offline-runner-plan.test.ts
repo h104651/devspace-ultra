@@ -1,3 +1,4 @@
+import { bindStagedGitNetworkBroker } from '../../scripts/native-staged-git-network';
 import { gitPacket,parseSmartGitAdvertisement,makePinnedFetchRequest,parsePinnedFetchResponse,makeCasPushRequest,verifyCasPushResponse } from '../../scripts/git-smart-http';
 import { publicBrokerIPv4,createPinnedGitHttpsTransport } from '../../scripts/git-https-transport';
 import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
@@ -601,6 +602,14 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
         gitPacket('# service='+service+'\n'),Buffer.from('0000'),git([service.slice(4),'--stateless-rpc','--advertise-refs',remote],root)
       ]);
       assert.equal(parseSmartGitAdvertisement(adv('git-upload-pack'),'git-upload-pack',ref).head,old);
+      // A separately initialized consumer contains only the old head.
+      const consumer=path.join(root,'consumer'),locks=path.join(root,'locks'),hooks=path.join(root,'hooks');
+      fs.mkdirSync(consumer);fs.mkdirSync(locks);fs.mkdirSync(hooks);
+      git(['init','-q','-b','feat/fixture','--object-format=sha1','--template='],consumer);
+      git(['config','user.name','Fixture'],consumer);git(['config','user.email','fixture@example.invalid'],consumer);
+      git(['-c','protocol.file.allow=always','fetch','--no-tags',remote,ref],consumer);
+      git(['reset','--hard','FETCH_HEAD'],consumer);
+      assert.equal(git(['rev-parse','HEAD'],consumer).toString().trim(),old);
       const downloaded=parsePinnedFetchResponse(git(['upload-pack','--stateless-rpc',remote],root,makePinnedFetchRequest(old)));
       assert.equal(downloaded.toString('ascii',0,4),'PACK');
       const corrupted=Buffer.from(downloaded);corrupted[corrupted.length-1]^=1;
@@ -624,6 +633,36 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       await assert.rejects(()=>transport.pushCas(pack),/OPERATION_DENIED/);
       assert.equal(credentialRequests,0);
       assert.equal(transport.endpoint,'https://git.example.com/org/repo.git');
+      const fullPolicy={projectId:'fixture',remotes:[{id:'origin',url:transport.endpoint,approvedBranches:['feat/fixture'],
+        operations:['git_fetch','git_pull_ff','git_push'] as const}]};
+      const localAdapter=(workspace:string)=>withDurableGitFence(locks,{async acquire(){
+        return {approvedTargets:['feat/fixture'],emptyHooksDirectory:hooks,indexWorkspace:{root:workspace,approvedPaths:[]},
+          async snapshot(){throw new Error('not used');},async query(args){return git([...args],workspace).toString('utf8');},
+          async run(args){git([...args],workspace);},async finish(){}};
+      }});
+      const fixtureTransport=(request:ReturnType<typeof parseGitNetworkIntent>)=>{
+        const base=createPinnedGitHttpsTransport(request,fullPolicy,credentials);
+        return Object.freeze({...base,
+          async observe(){return git(['--git-dir='+remote,'rev-parse',ref],root).toString().trim();},
+          async fetchPinned(){return parsePinnedFetchResponse(git(['upload-pack','--stateless-rpc',remote],root,makePinnedFetchRequest(request.expectedRemoteHead)));},
+          async pushCas(bytes:Buffer){verifyCasPushResponse(git(['receive-pack','--stateless-rpc',remote],root,
+            makeCasPushRequest(ref,request.expectedRemoteHead,request.expectedLocalHead,bytes)),ref);}
+        });
+      };
+      const pull=parseGitNetworkIntent({...intent,operation:'git_pull_ff',expectedLocalHead:old,expectedRemoteHead:next});
+      const pulled=await executeGitNetworkIntent(pull,bindStagedGitNetworkBroker(pull,fullPolicy,localAdapter(consumer),fixtureTransport(pull)));
+      assert.equal(pulled.localHead,next);
+      assert.equal(git(['rev-parse','HEAD'],consumer).toString().trim(),next);
+      assert.equal(fs.readFileSync(path.join(consumer,'result.txt'),'utf8'),'second\n');
+      fs.writeFileSync(path.join(consumer,'result.txt'),'third\n');
+      git(['add','result.txt'],consumer);git(['commit','-qm','third'],consumer);
+      const third=git(['rev-parse','HEAD'],consumer).toString().trim();
+      const pushing=parseGitNetworkIntent({...intent,operation:'git_push',expectedLocalHead:third,expectedRemoteHead:next});
+      const pushed=await executeGitNetworkIntent(pushing,bindStagedGitNetworkBroker(pushing,fullPolicy,localAdapter(consumer),fixtureTransport(pushing)));
+      assert.equal(pushed.remoteHead,third);
+      assert.equal(git(['--git-dir='+remote,'rev-parse',ref],root).toString().trim(),third);
+      assert.equal(fs.existsSync(path.join(locks,'git-mutation.lock')),false);
+      assert.equal(credentialRequests,0);
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Smart HTTP pinned Git protocol regression:',err);}

@@ -64,20 +64,23 @@ export function validateStagedGitTree(root: string): void {
   }
 }
 
-async function validateCommitTree(head:string, query:(args:string[])=>Promise<string>):Promise<void> {
+export async function validateCommitTree(head:string, query:(args:string[])=>Promise<string>):Promise<void> {
   const raw=await query(['ls-tree','-r','-z',head,'--']);
   if(raw==='') return;
   if(!raw.endsWith('\0')) throw new Error('GIT_STAGED_TREE_INVALID');
-  const names=new Set<string>();
+  const names=new Map<string,{name:string;file:boolean}>();
   for(const line of raw.slice(0,-1).split('\0')) {
     const match=/^(100644|100755) blob [a-f0-9]{40}\t([^\r\n]+)$/.exec(line);
     if(!match) throw new Error('GIT_STAGED_TREE_ENTRY_DENIED');
     const name=match[2], parts=name.split('/');
     if(parts.some(part=>!part || part==='.' || part==='..' || /[\\:*?"<>|\u0000-\u001f\u007f\ufffd]/.test(part) ||
        /[. ]$/.test(part) || /^(?:\.git|git~[0-9]+|con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part))) throw new Error('GIT_STAGED_TREE_ENTRY_DENIED');
-    const folded=name.toLowerCase();
-    if(names.has(folded)) throw new Error('GIT_STAGED_TREE_COLLISION');
-    names.add(folded);
+    for(let i=1;i<=parts.length;i++) {
+      const prefix=parts.slice(0,i).join('/'),folded=prefix.toLowerCase(),file=i===parts.length;
+      const previous=names.get(folded);
+      if(previous&&(previous.name!==prefix||previous.file||file)) throw new Error('GIT_STAGED_TREE_COLLISION');
+      names.set(folded,{name:prefix,file});
+    }
   }
 }
 
