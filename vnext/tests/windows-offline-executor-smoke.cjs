@@ -329,6 +329,57 @@ async function main() {
     transferred=true;
   } finally {await transferFence.finish(transferred?'release':'quarantine');}
   console.log('STAGED_ARTIFACT_PROTECTED_TRANSFER PASS',process.arch);
+  // Recreate the artifact with the isolated probe. The agent executes the fixed
+  // node_version profile and captures this approved native fixture output.
+  // This tests the real Agent, native runner and upload path, not npm/Flutter output.
+  const refreshed=await toolchainExecutor.runStagedToolchainCandidate(tool,['--preserve-symlinks-main',probe,offline,port,packageName],workspace,10000,context);
+  assert.match(refreshed.stdout,/STAGED_TOOLCHAIN_ENV PASS/);
+  const {createStagedArtifactAgentBinding}=require('../scripts/execute-staged-toolchain');
+  const {planOfflineRunners}=require('../scripts/plan-offline-runners');
+  const {GatewayServer}=require('../dist/gateway/server');
+  const {LocalAgentClient}=require('../dist/local-agent/client');
+  const fenceRoot=path.join(root,'protected','agent-fence'),spoolRoot=path.join(root,'protected','agent-spool');
+  const gatewayRoot=path.join(root,'protected','agent-gateway');
+  for(const dir of [fenceRoot,spoolRoot,gatewayRoot]) fs.mkdirSync(dir);
+  const planner={tools:{node:tool},profiles:['node_version']};
+  const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts:{node_version:['result.txt']}});
+  const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
+    kaggleMockMode:true,enableStagedArtifactTransfer:true});
+  let agent;
+  try {
+    await gateway.start();
+    const dev=gateway.authManager.registerDevice('Native Artifact Agent','windows',['local:execute:test'],'native-artifact-device');
+    const project={projectId:'fixture',root:offline,permissions:{read:true,test:true,hostExecution:true,write:false},
+      commands:planOfflineRunners(planner).commands};
+    agent=new LocalAgentClient({gatewayUrl:'ws://127.0.0.1:'+gateway.httpServer.address().port+'/ws/agent',deviceId:dev.deviceId,
+      token:dev.token,projects:[project],windowsJobRunnerPath:host,windowsAppContainerSid:sid,stagedArtifactBinding:binding,
+      heartbeatIntervalMs:1000,pollIntervalMs:200});
+    agent.start();
+    const deadline=Date.now()+10000;
+    let registered;
+    while(Date.now()<deadline) {
+      registered=gateway.connectionManager.getAgent(dev.deviceId);
+      if(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision)break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.ok(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision,'Agent must negotiate staged transfer');
+    const task=gateway.taskStore.createTask({backend:'local',capability:'local:run_tests',targetDeviceId:dev.deviceId,
+      payload:{projectId:'fixture',profileId:'node_version'},metadata:{executionAdmission:{sessionId:registered.sessionId,
+        policyRevision:registered.executionPolicyRevision}}});
+    gateway.taskStore.configureArtifactTransfer(task.taskId,['result.txt']);
+    const completed=await gateway.taskStore.waitForTask(task.taskId,{timeoutMs:30000});
+    assert.equal(completed.timedOut,false);
+    assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
+    assert.equal(completed.task.artifacts.length,1);
+    assert.equal(gateway.artifactStore.getArtifactContent(completed.task.artifacts[0].id).toString(),'artifact-fixture');
+    assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
+    assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
+    console.log('STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS',process.arch);
+  } finally {
+    await agent?.stop({timeoutMs:3000});
+    await gateway.stop();
+  }
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
   });
   assert.deepEqual(failures,[],'Native fixture failures');

@@ -103,6 +103,13 @@ export function createStagedArtifactAgentBinding(policy: StagedToolchainPolicy):
     if(!project||!project.enabled||!project.permissions.hostExecution||!project.permissions.read||
        project.permissions.write||path.relative(project.canonicalRoot,frozen.root)!=='')
       throw new Error('STAGED_ARTIFACT_AGENT_POLICY_DENIED');
+    const registered=project.commands?.[group]?.[selected.intent.profileId];
+    if(!project.permissions[group]||!registered||registered.env||
+       path.relative(registered.executable,selected.command.executable)!==''||
+       JSON.stringify(registered.args)!==JSON.stringify(selected.command.args)||
+       (registered.workingRelativePath||'.')!==(selected.command.workingRelativePath||'.')||
+       registered.timeoutMs!==selected.command.timeoutMs)
+      throw new Error('STAGED_ARTIFACT_AGENT_POLICY_DENIED');
     if(signal?.aborted)throw new Error('ARTIFACT_ATTEMPT_FENCED');
     const result=await executeStagedToolchainProfile(task.payload,frozen,executor,signal);
     const receipt=result.artifactReceipt;
