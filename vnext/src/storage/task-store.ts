@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { ArtifactTransferManifest, normalizeArtifactTransferManifest, artifactTransferKey } from './artifact-chunks';
+import { ArtifactMetadata } from '../types/artifacts';
 import {
   CreateTaskOptions,
   DurableTask,
@@ -14,6 +16,14 @@ import {
 import { ScopeChecker } from '../security/scope-checker';
 import { isSideEffectCapability } from '../local-agent/capabilities';
 import { IStorageAdapter, TaskInventorySource, DeviceAdmissionState } from './storage-adapter.interface';
+
+export interface ArtifactAttemptIdentity {
+  taskId: string;
+  deviceId: string;
+  sessionId: string;
+  attemptId: string;
+  policyRevision: string;
+}
 
 const ACTIVE_ATTEMPT_STATUSES = new Set<TaskAttemptStatus>(['claimed', 'acknowledged', 'running']);
 const TASK_LOG_MAX_LINES = 2000;
@@ -375,7 +385,10 @@ export class TaskStore {
     const requiredScope = options.requiredScope || ScopeChecker.getRequiredScopeForCapability(options.capability);
 
     const metadata = options.metadata ? { ...options.metadata } : undefined;
-    if (metadata) delete metadata.executionCancellation;
+    if (metadata) {
+      delete metadata.executionCancellation;
+      delete metadata.artifactTransfer;
+    }
     const task: DurableTask<TPayload> = {
       taskId,
       taskKey: options.taskKey,
@@ -765,8 +778,99 @@ export class TaskStore {
     }
   }
 
+  // Trusted gateway provisioning only; never accept this policy from submission metadata.
+  public configureArtifactTransfer(taskId: string, names: readonly string[]): void {
+      const task = this.tasks.get(taskId);
+      if (!task || task.backend !== 'local' || task.status !== 'queued' ||
+          !['local:build_project', 'local:run_tests'].includes(task.capability) ||
+          !task.metadata?.executionAdmission || task.metadata.artifactTransfer ||
+          (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed ||
+          !Array.isArray(names) || names.length < 1 || names.length > 32) {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+      }
+      const approved = [...names];
+      if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
+          name === '.' || name === '..' || name.endsWith('.') ||
+          /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
+          new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+      }
+      task.metadata = { ...task.metadata, artifactTransfer: { approved } };
+      this.saveTask(task);
+  }
+  public ownsArtifactAttempt(identity: ArtifactAttemptIdentity): boolean {
+      const task = this.tasks.get(identity.taskId);
+      const policy = task?.metadata?.artifactTransfer;
+      return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed &&
+          task.status === 'running' && task.targetDeviceId === identity.deviceId &&
+          !!task.lease && task.lease.leaseExpiresAt > Date.now() &&
+          /^[a-f0-9]{32}$/.test(identity.policyRevision) &&
+          this.executionAdmissionMatches(task, identity.sessionId, identity.policyRevision) &&
+          this.ownsLocalAttempt(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId, true) &&
+          (!this.storageAdapter || !!this.storageAdapter.saveTaskSync) &&
+          (!!this.tasksDir || !!this.storageAdapter);
+  }
+  public bindArtifactTransfer(identity: ArtifactAttemptIdentity, input: ArtifactTransferManifest): string {
+      if (!this.ownsArtifactAttempt(identity)) {
+          throw new Error('ARTIFACT_ATTEMPT_FENCED');
+      }
+      const task = this.tasks.get(identity.taskId);
+      const state = task.metadata.artifactTransfer;
+      const manifest = normalizeArtifactTransferManifest(input);
+      if (manifest.taskId !== identity.taskId || manifest.deviceId !== identity.deviceId ||
+          manifest.sessionId !== identity.sessionId || manifest.attemptId !== identity.attemptId ||
+          manifest.createdAt !== task.createdAt || manifest.files.length !== state.approved.length ||
+          !manifest.files.every((file, index) => file.name === state.approved[index])) {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+      }
+      const key = artifactTransferKey(manifest);
+      if (state.key !== undefined) {
+          if (state.key !== key || JSON.stringify(state.manifest) !== JSON.stringify(manifest)) {
+              throw new Error('ARTIFACT_TRANSFER_CONFLICT');
+          }
+          return key;
+      }
+      task.metadata = { ...task.metadata, artifactTransfer: { approved: [...state.approved], key, manifest } };
+      this.saveTask(task);
+      return key;
+  }
+  public ownsBoundArtifactTransfer(identity: ArtifactAttemptIdentity, key: string, manifest: ArtifactTransferManifest): boolean {
+      const state = this.tasks.get(identity.taskId)?.metadata?.artifactTransfer;
+      return this.ownsArtifactAttempt(identity) && state?.key === key &&
+          JSON.stringify(state.manifest) === JSON.stringify(manifest);
+  }
+  // Called only by the trusted coordinator after durable payload verification.
+  // Receipt, summaries and succeeded state are one durable TaskStore write.
+  public completeVerifiedArtifactTask(identity: ArtifactAttemptIdentity, key: string, manifest: ArtifactTransferManifest, metadata: ArtifactMetadata[]) {
+      if (!this.ownsBoundArtifactTransfer(identity, key, manifest)) {
+          throw new Error('ARTIFACT_ATTEMPT_FENCED');
+      }
+      const task = this.tasks.get(identity.taskId);
+      if (!Array.isArray(metadata) || metadata.length !== manifest.files.length ||
+          !metadata.every((item, index) => item && item.taskId === task.taskId &&
+              item.id === 'art-staged-' + key + '-' + String(index).padStart(2, '0') &&
+              item.name === manifest.files[index].name && item.sizeBytes === manifest.files[index].sizeBytes &&
+              item.sha256 === manifest.files[index].sha256 && item.createdAt === manifest.createdAt &&
+              item.type === 'binary' && item.mimeType === 'application/octet-stream')) {
+          throw new Error('ARTIFACT_RECEIPT_DENIED');
+      }
+      const receipt = { key, attemptId: identity.attemptId, deviceId: identity.deviceId, sessionId: identity.sessionId,
+          policyRevision: identity.policyRevision, artifactIds: metadata.map(item => item.id) };
+      task.artifacts = metadata.map(item => ({ id: item.id, name: item.name, type: item.type,
+          sizeBytes: item.sizeBytes, mimeType: item.mimeType }));
+      task.metadata = { ...task.metadata, artifactTransfer: { ...task.metadata.artifactTransfer, receipt } };
+      this.finishActiveAttempt(task, 'succeeded');
+      task.status = 'succeeded';
+      task.result = { exitCode: 0, artifactReceipt: receipt };
+      task.completedAt = Date.now();
+      task.lease = undefined;
+      this.saveTask(task);
+      return receipt;
+  }
+
   public completeTask(taskId: string, result: any, deviceId?: string, sessionId?: string): boolean {
     const task = this.tasks.get(taskId);
+    if (task?.metadata?.artifactTransfer) return false;
     if (!task || TERMINAL_TASK_STATUSES.has(task.status)) return false;
     if (deviceId && task.lease && task.lease.claimedBy !== deviceId) return false;
     if (sessionId && task.lease?.claimedSessionId && task.lease.claimedSessionId !== sessionId) return false;
