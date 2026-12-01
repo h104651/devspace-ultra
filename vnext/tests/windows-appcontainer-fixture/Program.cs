@@ -202,6 +202,7 @@ internal static class Program {
         bool profileCreated=false,safeToRemove=true;
         var server=new TcpListener(IPAddress.Loopback,0);
         FixtureNulLease? nulLease=null;
+        FixtureDosPathLease? dosPathLease=null;
         try {
             NoReparse(root);
             int hr=CreateAppContainerProfile(name,name,"Disposable security fixture",IntPtr.Zero,0,out sid);
@@ -258,6 +259,10 @@ internal static class Program {
             server.Start();
             Run(root,node,script,sid,((IPEndPoint)server.LocalEndpoint).Port,ref safeToRemove);
             Require(!server.Pending(),"Loopback listener received a connection");
+            // The previous x64 run proved native DOS canonicalization denied.
+            // Scope the known query-only compatibility grant to the fresh
+            // fixture SID, then repeat the entire boundary test below.
+            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) dosPathLease=FixtureDosPathLease.Acquire(package,root);
             // Repeat the proven boundary through the actual compiled TaskExecutor
             // and native Job Runner, without duplicating launch code in the test.
             File.Delete(Path.Combine(work,"report.json"));
@@ -295,7 +300,9 @@ internal static class Program {
         } finally {
             server.Stop();
             Environment.SetEnvironmentVariable("DSU_SYNTHETIC_PRIVATE_ENV",null);
-            try {nulLease?.Dispose();} finally {if(sid!=IntPtr.Zero)FreeSid(sid);}
+            try {dosPathLease?.Dispose();} finally {
+                try {nulLease?.Dispose();} finally {if(sid!=IntPtr.Zero)FreeSid(sid);}
+            }
             if(!safeToRemove)throw new InvalidOperationException("Job drain uncertain; retain fixture root/profile for runner disposal.");
             if(profileCreated) {
                 int hr=DeleteAppContainerProfile(name);

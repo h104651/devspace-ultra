@@ -146,6 +146,16 @@ async function main() {
     ['-e',"const fs=require('fs');const result={cwdReadable:false,jsRealpath:'unknown',nativeRealpath:'unknown'};try{result.cwdReadable=fs.statSync('.').isDirectory()}catch(e){result.cwdError=e.code};for(const [key,fn] of [['jsRealpath',fs.realpathSync],['nativeRealpath',fs.realpathSync.native]]){try{fn('.');result[key]='ok'}catch(e){result[key]=e.code||'unknown'}};console.log(JSON.stringify(result))"],
     policy.root,undefined,()=>{},10000,undefined,true);
   console.log('APPCONTAINER_PATH_API_PROBE',process.arch,pathProbe.stdout.trim());
+  const pathReport=JSON.parse(pathProbe.stdout);
+  assert.equal(pathReport.cwdReadable,true);
+  assert.equal(pathReport.nativeRealpath,'ok','Native DOS path resolution remains unavailable');
+  if(process.arch==='x64') {
+    // The namespace query grant must not grant drive-root listing.
+    const rootDenial=await originalRun(path.join(root,'tool','node.exe'),
+      ['-e',"const fs=require('fs'),path=require('path');try{fs.readdirSync(path.parse(process.cwd()).root);process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DRIVE_ROOT_LIST_DENIED')}"],
+      policy.root,undefined,()=>{},10000,undefined,true);
+    assert.match(rootDenial.stdout,/DRIVE_ROOT_LIST_DENIED/);
+  }
   const version=await actual.runStagedGitCandidate(executable,['--version'],policy.root,10000);
   assert.match(version,/^git version /);
   const read=await actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{});
