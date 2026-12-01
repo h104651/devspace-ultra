@@ -829,6 +829,7 @@ class TaskStore {
         const policy = task?.metadata?.artifactTransfer;
         return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed &&
             task.status === 'running' && task.targetDeviceId === identity.deviceId &&
+            !this.getPendingExecutionCancellation(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId) &&
             !!task.lease && task.lease.leaseExpiresAt > Date.now() &&
             /^[a-f0-9]{32}$/.test(identity.policyRevision) &&
             this.executionAdmissionMatches(task, identity.sessionId, identity.policyRevision) &&
@@ -905,6 +906,20 @@ class TaskStore {
         return task?.status === 'succeeded' && !!state?.receipt &&
             Array.isArray(state.receipt.artifactIds) && state.receipt.artifactIds.includes(artifactId) &&
             task.artifacts.some(item => item.id === artifactId);
+    }
+    // A terminal ACK may be lost. Replay only the same durable receipt,
+    // never re-publish bytes or accept another session/attempt/policy.
+    getVerifiedArtifactReceipt(identity, key) {
+        const task = this.getTask(identity.taskId);
+        const receipt = task?.metadata?.artifactTransfer?.receipt;
+        if (this.localPersistenceFailed || task?.status !== 'succeeded' ||
+            !receipt || receipt.key !== key || receipt.deviceId !== identity.deviceId ||
+            receipt.sessionId !== identity.sessionId || receipt.attemptId !== identity.attemptId ||
+            receipt.policyRevision !== identity.policyRevision ||
+            !Array.isArray(receipt.artifactIds) || receipt.artifactIds.length < 1 ||
+            !receipt.artifactIds.every(id => this.isArtifactVisible(task.taskId, id)))
+            return undefined;
+        return { ...receipt, artifactIds: [...receipt.artifactIds] };
     }
     completeTask(taskId, result, deviceId, sessionId) {
         const task = this.tasks.get(taskId);

@@ -50,14 +50,19 @@ class ArtifactTransferCoordinator {
             throw new Error('ARTIFACT_CHUNK_ENCODING_DENIED');
         this.chunks.put(key, fileIndex, chunkIndex, bytes);
     }
-    async finish(identity, key) {
+    async finish(identity, key, socketAllowed = () => true) {
+        if (!socketAllowed() || !this.sessionAllowed(identity))
+            throw new Error('ARTIFACT_ATTEMPT_FENCED');
+        const replay = this.tasks.getVerifiedArtifactReceipt(identity, key);
+        if (replay)
+            return { receipt: replay, cleanupPending: false };
         const manifest = this.bound(identity, key);
         if (this.finishing.has(key))
             throw new Error('ARTIFACT_TRANSFER_BUSY');
         this.finishing.add(key);
         try {
             const batch = this.chunks.assemble(key);
-            const stillAuthorized = () => this.sessionAllowed(identity) &&
+            const stillAuthorized = () => socketAllowed() && this.sessionAllowed(identity) &&
                 this.tasks.ownsBoundArtifactTransfer(identity, key, manifest);
             const metadata = await this.artifacts.publishVerifiedBatch(batch, stillAuthorized);
             if (!stillAuthorized())

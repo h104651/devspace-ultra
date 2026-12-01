@@ -132,7 +132,26 @@ export interface GenericErrorMessage {
   error: string;
 }
 
+export type ArtifactTransferRequest =
+  | { type: 'ARTIFACT_BEGIN'; messageId: string; taskId: string; attemptId: string; batchId: string; files: { name: string; sizeBytes: number; sha256: string }[] }
+  | { type: 'ARTIFACT_CHUNK'; messageId: string; taskId: string; attemptId: string; key: string; fileIndex: number; chunkIndex: number; data: string }
+  | { type: 'ARTIFACT_FINISH'; messageId: string; taskId: string; attemptId: string; key: string };
+
+export interface ArtifactTransferAck {
+  type: 'ARTIFACT_ACK';
+  messageId: string;
+  taskId: string;
+  attemptId: string;
+  ok: boolean;
+  key?: string;
+  artifactIds?: string[];
+  error?: string;
+  cleanupPending?: boolean;
+}
+
 export type GatewayMessage =
+  | ArtifactTransferRequest
+  | ArtifactTransferAck
   | AgentRegisterMessage
   | AgentRegisteredMessage
   | AgentHeartbeatMessage
