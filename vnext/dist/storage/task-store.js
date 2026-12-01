@@ -896,6 +896,8 @@ class TaskStore {
     // A staged blob can exist after publication but before durable task receipt.
     // Never expose that intermediate state through public artifact read paths.
     isArtifactVisible(taskId, artifactId) {
+        if (typeof artifactId !== 'string')
+            return false;
         if (!artifactId.startsWith('art-staged-'))
             return true;
         const task = this.getTask(taskId);

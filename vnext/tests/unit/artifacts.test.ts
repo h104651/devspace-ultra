@@ -165,7 +165,14 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.throws(()=>coordinator.put(identity,transfer,0,1,large.subarray(65536).toString('base64')),/ATTEMPT_FENCED/);
     allowed=true;
     coordinator.put(identity,transfer,0,1,large.subarray(65536).toString('base64'));
+    const provisional=await artifactStorage.publishVerifiedBatch(chunkStorage.assemble(transfer),()=>true);
+    assert.equal(tasks.isArtifactVisible(task.taskId,provisional[0].id),false);
+    assert.equal(tasks.isArtifactVisible(task.taskId,'art-legacy'),true);
+    assert.equal(tasks.isArtifactVisible('missing-task',provisional[0].id),false);
+    assert.equal(tasks.completeTask(task.taskId,{exitCode:0},deviceId,sessionId),false);
     const done=await coordinator.finish(identity,transfer);
+    assert.equal(tasks.isArtifactVisible(task.taskId,provisional[0].id),true);
+    assert.equal(tasks.isArtifactVisible(task.taskId,'art-staged-'+'d'.repeat(64)+'-00'),false);
     assert.equal(done.cleanupPending,false);
     assert.equal(tasks.getTask(task.taskId)?.status,'succeeded');
     assert.deepStrictEqual(artifactStorage.getArtifactContent(done.receipt.artifactIds[0]),large);
