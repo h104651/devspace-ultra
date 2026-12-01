@@ -48,6 +48,7 @@ const rate_limiter_1 = require("../security/rate-limiter");
 const audit_logger_1 = require("../security/audit-logger");
 const task_store_1 = require("../storage/task-store");
 const artifact_store_1 = require("../storage/artifact-store");
+const artifact_chunks_1 = require("../storage/artifact-chunks");
 const idempotency_store_1 = require("../storage/idempotency-store");
 const backend_1 = require("../kaggle/backend");
 const swarm_orchestrator_1 = require("../swarm/swarm-orchestrator");
@@ -91,7 +92,7 @@ class GatewayServer {
         if (config.kaggleMockMode)
             this.kaggleBackend.getClient().setMockMode(true);
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
-        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore);
+        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new artifact_chunks_1.FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined);
         this.leaseMonitor = new lease_monitor_1.LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
         this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager);
         this.mcpHandlers = new handlers_1.McpHandlers(this);

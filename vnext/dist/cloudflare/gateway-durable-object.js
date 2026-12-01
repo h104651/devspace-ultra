@@ -45,6 +45,9 @@ const kill_switch_1 = require("../security/kill-switch");
 const rate_limiter_1 = require("../security/rate-limiter");
 const audit_logger_1 = require("../security/audit-logger");
 const task_store_1 = require("../storage/task-store");
+const artifact_chunks_1 = require("../storage/artifact-chunks");
+const artifact_transfer_coordinator_1 = require("../gateway/artifact-transfer-coordinator");
+const artifact_transfer_protocol_1 = require("../gateway/artifact-transfer-protocol");
 const artifact_store_1 = require("../storage/artifact-store");
 const idempotency_store_1 = require("../storage/idempotency-store");
 const task_router_1 = require("../gateway/task-router");
@@ -76,6 +79,7 @@ class GatewayDurableObject {
     auditLogger;
     taskStore;
     artifactStore;
+    artifactTransfer;
     idempotencyStore;
     kaggleBackend;
     swarmOrchestrator;
@@ -135,6 +139,8 @@ class GatewayDurableObject {
             await pending;
         };
         this.artifactStore = new artifact_store_1.ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload, (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
+        if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2)
+            this.artifactTransfer = new artifact_transfer_coordinator_1.ArtifactTransferCoordinator(this.taskStore, new artifact_chunks_1.SqliteArtifactChunkStore(ctx.storage.sql), this.artifactStore, identity => this.artifactSessionAllowed(identity));
         this.kaggleBackend = new backend_1.KaggleBackend(this.taskStore, this.artifactStore, this.kaggleHttpClient, undefined, DEFAULT_KAGGLE_POLL_MS, { schedule: (taskId, kernelSlug, delayMs) => this.scheduleKagglePoll(taskId, kernelSlug, delayMs) });
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
         const connectionManagerFacade = {
@@ -275,6 +281,15 @@ class GatewayDurableObject {
         if (typeof this.ctx.storage?.put !== 'function')
             return;
         await this.ctx.storage.put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
+    }
+    artifactSessionAllowed(identity) {
+        const agent = this.getActiveSession(identity.deviceId);
+        const task = this.taskStore.getTask(identity.taskId);
+        return !!agent && !!task && agent.supportsArtifactTransfer === true &&
+            agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+            agent.capabilities.includes(task.capability) && (0, connection_health_policy_1.isSessionHealthy)(agent) &&
+            this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+            this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
     }
     getActiveSession(deviceId) {
         const authoritativeId = this.sessionAuthority.get(deviceId);
@@ -1254,6 +1269,7 @@ class GatewayDurableObject {
                     sessionId: newSessionId,
                     supportsAttemptFencing: msg.supportsAttemptFencing === true,
                     supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
                     executionPolicyRevision,
                     ...reconnectIdentity,
                     deviceId: authoritativeDeviceId,
@@ -1285,7 +1301,8 @@ class GatewayDurableObject {
                     messageId: msg.messageId || crypto.randomUUID(),
                     timestamp: Date.now(),
                     deviceId: authoritativeDeviceId,
-                    sessionId: newSessionId
+                    sessionId: newSessionId,
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true
                 }));
                 return;
             }
@@ -1373,7 +1390,7 @@ class GatewayDurableObject {
                         return true;
                     return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
                 });
-                const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision);
+                const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true);
                 if (task) {
                     ws.send(JSON.stringify({
                         type: 'TASK_ASSIGNED',
@@ -1402,6 +1419,19 @@ class GatewayDurableObject {
             if (msg.type === 'TASK_LOG_APPEND') {
                 if (ownsAttempt(msg.taskId, msg.attemptId)) {
                     this.taskStore.appendLogs(msg.taskId, msg.lines);
+                }
+                return;
+            }
+            if ((0, artifact_transfer_protocol_1.isArtifactTransferRequest)(msg)) {
+                const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+                const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+                    this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+                const ack = await (0, artifact_transfer_protocol_1.handleArtifactTransferMessage)(this.artifactTransfer, msg, session, allowed);
+                if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+                    try {
+                        ws.send(JSON.stringify(ack));
+                    }
+                    catch { }
                 }
                 return;
             }

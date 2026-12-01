@@ -38,6 +38,8 @@ const crypto = __importStar(require("crypto"));
 const ws_1 = require("ws");
 const scope_checker_1 = require("../security/scope-checker");
 const capabilities_1 = require("../local-agent/capabilities");
+const artifact_transfer_coordinator_1 = require("./artifact-transfer-coordinator");
+const artifact_transfer_protocol_1 = require("./artifact-transfer-protocol");
 const connection_health_policy_1 = require("./connection-health-policy");
 class ConnectionManager {
     agents = new Map();
@@ -46,11 +48,23 @@ class ConnectionManager {
     killSwitch;
     auditLogger;
     taskStore;
-    constructor(authManager, killSwitch, auditLogger, taskStore) {
+    artifactTransfer;
+    constructor(authManager, killSwitch, auditLogger, taskStore, artifactTransfer) {
         this.authManager = authManager;
         this.killSwitch = killSwitch;
         this.auditLogger = auditLogger;
         this.taskStore = taskStore;
+        if (artifactTransfer)
+            this.artifactTransfer = new artifact_transfer_coordinator_1.ArtifactTransferCoordinator(taskStore, artifactTransfer.chunks, artifactTransfer.artifacts, identity => this.artifactSessionAllowed(identity));
+    }
+    artifactSessionAllowed(identity) {
+        const agent = this.agents.get(identity.deviceId);
+        const task = this.taskStore.getTask(identity.taskId);
+        return !!agent && !!task && agent.supportsArtifactTransfer === true &&
+            agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+            agent.capabilities.includes(task.capability) && agent.socket.readyState === ws_1.WebSocket.OPEN &&
+            (0, connection_health_policy_1.isSessionHealthy)(agent) && this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+            this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
     }
     handleConnection(socket, ip) {
         let authenticatedDeviceId;
@@ -195,6 +209,7 @@ class ConnectionManager {
                 sessionId,
                 supportsAttemptFencing: msg.supportsAttemptFencing === true,
                 supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+                supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
                 executionPolicyRevision,
                 ...reconnectIdentity,
                 deviceId: authoritativeDeviceId,
@@ -224,7 +239,8 @@ class ConnectionManager {
                 messageId: msg.messageId,
                 timestamp: Date.now(),
                 deviceId: authoritativeDeviceId,
-                sessionId
+                sessionId,
+                supportsArtifactTransfer: agent.supportsArtifactTransfer
             }));
             return;
         }
@@ -299,7 +315,7 @@ class ConnectionManager {
                     return true;
                 return !!agent.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
             });
-            const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, sessionId, supportsAttemptFencing, agent.executionPolicyRevision);
+            const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, sessionId, supportsAttemptFencing, agent.executionPolicyRevision, agent.supportsArtifactTransfer === true);
             if (task) {
                 socket.send(JSON.stringify({
                     type: 'TASK_ASSIGNED',
@@ -342,6 +358,20 @@ class ConnectionManager {
             if (ownsAttempt(msg.taskId, msg.attemptId)) {
                 this.taskStore.appendLogs(msg.taskId, msg.lines);
             }
+            return;
+        }
+        if ((0, artifact_transfer_protocol_1.isArtifactTransferRequest)(msg)) {
+            const session = { deviceId: authenticatedDeviceId, sessionId, policyRevision: agent.executionPolicyRevision };
+            const allowed = () => this.agents.get(authenticatedDeviceId)?.socket === socket &&
+                this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+            void (0, artifact_transfer_protocol_1.handleArtifactTransferMessage)(this.artifactTransfer, msg, session, allowed).then(ack => {
+                if (this.agents.get(authenticatedDeviceId)?.socket === socket && socket.readyState === ws_1.WebSocket.OPEN) {
+                    try {
+                        socket.send(JSON.stringify(ack));
+                    }
+                    catch { }
+                }
+            }).catch(() => { });
             return;
         }
         if (msg.type === 'TASK_COMPLETE') {

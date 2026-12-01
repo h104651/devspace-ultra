@@ -9,6 +9,7 @@ import { RateLimiter } from '../security/rate-limiter';
 import { AuditLogger } from '../security/audit-logger';
 import { TaskStore } from '../storage/task-store';
 import { ArtifactStore } from '../storage/artifact-store';
+import { FileArtifactChunkStore } from '../storage/artifact-chunks';
 import { IdempotencyStore } from '../storage/idempotency-store';
 import { KaggleBackend } from '../kaggle/backend';
 import { SwarmOrchestrator } from '../swarm/swarm-orchestrator';
@@ -29,6 +30,7 @@ export interface GatewayServerConfig {
   masterSecret?: string;
   kaggleMockMode?: boolean;
   kagglePollIntervalMs?: number;
+  enableStagedArtifactTransfer?: boolean;
 }
 
 export class GatewayServer {
@@ -63,7 +65,8 @@ export class GatewayServer {
     this.kaggleBackend = new KaggleBackend(this.taskStore, this.artifactStore, undefined, storageDir, config.kagglePollIntervalMs || 15000);
     if (config.kaggleMockMode) this.kaggleBackend.getClient().setMockMode(true);
     this.swarmOrchestrator = new SwarmOrchestrator(this.taskStore);
-    this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore);
+    this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore,
+      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined);
     this.leaseMonitor = new LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
     this.taskRouter = new TaskRouter(
       this.taskStore,

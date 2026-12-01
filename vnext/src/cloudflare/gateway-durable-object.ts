@@ -8,7 +8,10 @@ import { isLocalExecutableCapability, LOCAL_EXECUTABLE_CAPABILITIES } from '../l
 import { KillSwitch } from '../security/kill-switch';
 import { RateLimiter } from '../security/rate-limiter';
 import { AuditLogger } from '../security/audit-logger';
-import { TaskStore } from '../storage/task-store';
+import { TaskStore, ArtifactAttemptIdentity } from '../storage/task-store';
+import { SqliteArtifactChunkStore } from '../storage/artifact-chunks';
+import { ArtifactTransferCoordinator } from '../gateway/artifact-transfer-coordinator';
+import { isArtifactTransferRequest, handleArtifactTransferMessage } from '../gateway/artifact-transfer-protocol';
 import { ArtifactStore } from '../storage/artifact-store';
 import { IdempotencyStore } from '../storage/idempotency-store';
 import { TaskRouter } from '../gateway/task-router';
@@ -35,6 +38,7 @@ import {
 export interface Env {
   GATEWAY_DO: any;
   ARTIFACTS_R2?: R2Bucket;
+  STAGED_ARTIFACT_TRANSFER_ENABLED?: string;
   MASTER_SECRET?: string;
   ADMIN_SECRET?: string;
   PUBLIC_BASE_URL?: string;
@@ -74,6 +78,7 @@ export class GatewayDurableObject {
   private auditLogger: AuditLogger;
   private taskStore: TaskStore;
   private artifactStore: ArtifactStore;
+  private artifactTransfer?: ArtifactTransferCoordinator;
   private idempotencyStore: IdempotencyStore;
   private kaggleBackend: KaggleBackend;
   private swarmOrchestrator: SwarmOrchestrator;
@@ -135,6 +140,8 @@ export class GatewayDurableObject {
     };
     this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload,
       (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
+    if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2)
+      this.artifactTransfer = new ArtifactTransferCoordinator(this.taskStore, new SqliteArtifactChunkStore(ctx.storage.sql), this.artifactStore, identity => this.artifactSessionAllowed(identity));
 
     this.kaggleBackend = new KaggleBackend(
       this.taskStore,
@@ -282,6 +289,15 @@ export class GatewayDurableObject {
     await this.ctx.storage.put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
   }
 
+  private artifactSessionAllowed(identity: ArtifactAttemptIdentity): boolean {
+      const agent = this.getActiveSession(identity.deviceId);
+      const task = this.taskStore.getTask(identity.taskId);
+      return !!agent && !!task && agent.supportsArtifactTransfer === true &&
+          agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+          agent.capabilities.includes(task.capability) && isSessionHealthy(agent) &&
+          this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+          this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+  }
   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
     const authoritativeId = this.sessionAuthority.get(deviceId);
     if (!authoritativeId) return undefined;
@@ -1284,6 +1300,7 @@ export class GatewayDurableObject {
           sessionId: newSessionId,
           supportsAttemptFencing: msg.supportsAttemptFencing === true,
           supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
           executionPolicyRevision,
           ...reconnectIdentity,
           deviceId: authoritativeDeviceId,
@@ -1321,7 +1338,8 @@ export class GatewayDurableObject {
           messageId: (msg as any).messageId || crypto.randomUUID(),
           timestamp: Date.now(),
           deviceId: authoritativeDeviceId,
-          sessionId: newSessionId
+          sessionId: newSessionId,
+          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true
         }));
         return;
       }
@@ -1410,7 +1428,7 @@ export class GatewayDurableObject {
           if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read') return true;
           return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
         });
-        const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision);
+        const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true);
         if (task) {
           ws.send(JSON.stringify({
             type: 'TASK_ASSIGNED',
@@ -1446,6 +1464,19 @@ export class GatewayDurableObject {
         return;
       }
 
+      if (isArtifactTransferRequest(msg)) {
+          const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+          const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+              this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+          const ack = await handleArtifactTransferMessage(this.artifactTransfer, msg, session, allowed);
+          if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+              try {
+                  ws.send(JSON.stringify(ack));
+              }
+              catch { }
+          }
+          return;
+      }
       if (msg.type === 'TASK_COMPLETE') {
         if (!ownsAttempt(msg.taskId, msg.attemptId)) {
           ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));

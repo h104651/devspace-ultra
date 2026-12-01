@@ -141,7 +141,8 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
       payload:{projectId:'fixture'},metadata:{executionAdmission:{sessionId,policyRevision},artifactTransfer:{approved:['injected.bin']}}});
     assert.equal(task.metadata?.artifactTransfer,undefined);
     tasks.configureArtifactTransfer(task.taskId,['result.bin']);
-    assert.ok(tasks.claimTaskById(task.taskId,deviceId,60000,sessionId,policyRevision));
+    assert.equal(tasks.claimTaskById(task.taskId,deviceId,60000,sessionId,policyRevision),undefined);
+    assert.ok(tasks.claimTaskById(task.taskId,deviceId,60000,sessionId,policyRevision,true));
     assert.ok(tasks.acknowledgeTask(task.taskId,deviceId,sessionId));
     assert.ok(tasks.startTask(task.taskId,deviceId,sessionId));
     const identity={taskId:task.taskId,deviceId,sessionId,policyRevision,attemptId:task.activeAttemptId!};

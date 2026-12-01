@@ -14,6 +14,7 @@ export interface AgentSessionAttachment {
   sessionId: string;
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
@@ -29,6 +30,7 @@ export interface AgentSessionInfo {
   sessionId: string;
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;

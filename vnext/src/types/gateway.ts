@@ -11,6 +11,7 @@ export interface AgentRegisterMessage {
   token: string;
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
   executionPolicyRevision?: string;
   reconnectProof?: string;
   reconnectSequence?: number;
@@ -22,6 +23,7 @@ export interface AgentRegisteredMessage {
   timestamp: number;
   deviceId: string;
   sessionId?: string;
+  supportsArtifactTransfer?: boolean;
 }
 
 export interface AgentHeartbeatMessage {

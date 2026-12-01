@@ -515,7 +515,8 @@ export class TaskStore {
     leaseDurationMs?: number,
     sessionId?: string,
     supportsAttemptFencing = true,
-    executionPolicyRevision?: string
+    executionPolicyRevision?: string,
+    supportsArtifactTransfer = false
   ): DurableTask | undefined {
     if (this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
     if (this.getDeviceAdmission(deviceId).closed) return undefined;
@@ -531,6 +532,7 @@ export class TaskStore {
       .filter(t => {
         if (t.status !== 'queued') return false;
         if (!supportedCapabilities.includes(t.capability)) return false;
+        if (t.metadata?.artifactTransfer && (!supportsArtifactTransfer || !supportsAttemptFencing)) return false;
         if (t.backend === 'local') {
           if (!t.targetDeviceId || t.targetDeviceId !== deviceId) return false;
           // Legacy wire clients cannot distinguish multiple executions of one task.
@@ -541,7 +543,7 @@ export class TaskStore {
       .sort((a, b) => (b.priority - a.priority) || (a.createdAt - b.createdAt));
 
     if (eligibleTasks.length === 0) return undefined;
-    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId, executionPolicyRevision);
+    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId, executionPolicyRevision, supportsArtifactTransfer && supportsAttemptFencing);
   }
 
   public claimTaskById(
@@ -549,10 +551,12 @@ export class TaskStore {
     deviceId: string,
     leaseDurationMs?: number,
     sessionId?: string,
-    executionPolicyRevision?: string
+    executionPolicyRevision?: string,
+    supportsArtifactTransfer = false
   ): DurableTask | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== 'queued') return undefined;
+    if (task.metadata?.artifactTransfer && !supportsArtifactTransfer) return undefined;
     if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) return undefined;
     if (task.backend === 'local' && this.getDeviceAdmission(deviceId).closed) return undefined;
     if (task.backend === 'local' && (!task.targetDeviceId || task.targetDeviceId !== deviceId)) return undefined;
