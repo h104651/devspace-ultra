@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SqliteArtifactChunkStore = exports.FileArtifactChunkStore = void 0;
+exports.normalizeArtifactTransferManifest = normalizeArtifactTransferManifest;
+exports.artifactTransferKey = artifactTransferKey;
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -26,7 +28,7 @@ function readRegular(file, limit) {
         denied();
     return bytes;
 }
-function normalize(input) {
+function normalizeArtifactTransferManifest(input) {
     if (!input || ![input.taskId, input.deviceId, input.sessionId, input.attemptId].every(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)) ||
         typeof input.batchId !== 'string' || !/^batch-[a-f0-9]{32}$/.test(input.batchId) || !Number.isSafeInteger(input.createdAt) || input.createdAt <= 0 ||
         !Array.isArray(input.files) || input.files.length < 1 || input.files.length > 32)
@@ -46,7 +48,7 @@ function normalize(input) {
     });
     return { taskId: input.taskId, deviceId: input.deviceId, sessionId: input.sessionId, attemptId: input.attemptId, batchId: input.batchId, createdAt: input.createdAt, files };
 }
-function keyFor(manifest) {
+function artifactTransferKey(manifest) {
     return crypto.createHash('sha256').update(JSON.stringify([manifest.taskId, manifest.deviceId, manifest.sessionId, manifest.attemptId, manifest.batchId])).digest('hex');
 }
 // Protected gateway storage: one synchronous owner, no network paths or untrusted filenames.
@@ -68,14 +70,14 @@ class FileArtifactChunkStore {
     }
     manifest(key) {
         const dir = this.transferDir(key);
-        const value = normalize(JSON.parse(readRegular(path.join(dir, 'manifest.json'), CHUNK_BYTES).toString('utf8')));
-        if (keyFor(value) !== key)
+        const value = normalizeArtifactTransferManifest(JSON.parse(readRegular(path.join(dir, 'manifest.json'), CHUNK_BYTES).toString('utf8')));
+        if (artifactTransferKey(value) !== key)
             denied();
         return value;
     }
     reserve(input) {
-        const manifest = normalize(input);
-        const key = keyFor(manifest);
+        const manifest = normalizeArtifactTransferManifest(input);
+        const key = artifactTransferKey(manifest);
         directory(this.root);
         const dir = path.join(this.root, key);
         const encoded = JSON.stringify(manifest);
@@ -161,14 +163,14 @@ class SqliteArtifactChunkStore {
         const row = this.sql.exec('SELECT manifestJson, reservedBytes FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
         if (!row || typeof row.manifestJson !== 'string' || Buffer.byteLength(row.manifestJson) > CHUNK_BYTES)
             denied();
-        const value = normalize(JSON.parse(row.manifestJson));
-        if (keyFor(value) !== key || value.files.reduce((sum, file) => sum + file.sizeBytes, 0) !== row.reservedBytes)
+        const value = normalizeArtifactTransferManifest(JSON.parse(row.manifestJson));
+        if (artifactTransferKey(value) !== key || value.files.reduce((sum, file) => sum + file.sizeBytes, 0) !== row.reservedBytes)
             denied();
         return value;
     }
     reserve(input) {
-        const manifest = normalize(input);
-        const key = keyFor(manifest);
+        const manifest = normalizeArtifactTransferManifest(input);
+        const key = artifactTransferKey(manifest);
         const encoded = JSON.stringify(manifest);
         const bytes = manifest.files.reduce((sum, file) => sum + file.sizeBytes, 0);
         const previous = this.sql.exec('SELECT transferKey FROM staged_artifact_transfers WHERE transferKey = ?', key).toArray()[0];
