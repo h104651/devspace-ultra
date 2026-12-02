@@ -234,6 +234,12 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       const ctrlJson = JSON.parse(fs.readFileSync(cp1, 'utf8'));
       assert.strictEqual(lockJson.pid, ctrlJson.agentPid);
 
+      // A live process is not enough; STATUS must show a recent authenticated gateway heartbeat.
+      await waitFor(async () => {
+        const st = await sendRawIpc(ctrlJson.ipcEndpoint, JSON.stringify({ action: 'STATUS', token: ctrlJson.ipcSecret, deviceId: reg1.deviceId }) + '\n');
+        return st.ok && st.gatewayConnection?.recentAck === true;
+      }, IS_WINDOWS ? 45000 : 20000, 250);
+
       // Verify unauthorized IPC token & arbitrary action rejection
       const badTokenResp = await sendRawIpc(ctrlJson.ipcEndpoint, JSON.stringify({ action: 'SHUTDOWN', token: 'wrong-token', deviceId: reg1.deviceId }) + '\n');
       assert.strictEqual(badTokenResp.ok, false);

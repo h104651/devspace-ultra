@@ -994,6 +994,28 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     failed++;
   }
 
+  // Authority read failure must reject initialization rather than fence a live socket on an empty map.
+  try {
+    const sql = new MockSqlStorage();
+    const kv = new Map<string, any>();
+    const ws = new MockDOWebSocket();
+    const ctx = createDOContext(sql, kv, [ws]);
+    const get = ctx.storage.get;
+    ctx.storage.get = async (key: string) => {
+      if (key === 'agent-session-authority-v1') throw new Error('injected authority storage failure');
+      return get(key);
+    };
+    ctx.blockConcurrencyWhile = async fn => { try { await fn(); } catch {} };
+    const gateway = new GatewayDurableObject(ctx, { MASTER_SECRET: testMasterSecret } as any);
+    await assert.rejects((gateway as any).ready, /injected authority storage failure/);
+    await assert.rejects(gateway.webSocketMessage(ws as any, JSON.stringify({ type: 'AGENT_HEARTBEAT' })), /injected authority storage failure/);
+    assert.strictEqual(ws.closed, false);
+    passed++;
+  } catch (err) {
+    console.error('Issue #29 authority hydration fault FAILED:', err);
+    failed++;
+  }
+
   // Issue #29: gateway must distinguish a missing authoritative session from a competing one.
   try {
     const { gateway, webSockets } = setupTestDO();
@@ -1025,7 +1047,7 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     const client: any = Object.create(LocalAgentClient.prototype);
     const delays: number[] = [];
     Object.assign(client, { isRunning: true, isStopping: false, fenceRecoveryCount: 0,
-      registeredSince: Date.now(), scheduleReconnect: (delay: number) => delays.push(delay) });
+      registeredSince: performance.now(), scheduleReconnect: (delay: number) => delays.push(delay) });
     assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced'), false);
     assert.strictEqual(client.tryRecoverFencedSession(false, 1008, 'Session fenced: authority missing'), false);
     client.lastPolicyError = 'AUTH_FAILED: invalid';
@@ -1038,7 +1060,8 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), true);
     assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), false);
     assert.deepStrictEqual(delays, [60_000, 120_000, 300_000]);
-    client.registeredSince = Date.now() - 30 * 60_000;
+    client.registeredSince = performance.now() - 30 * 60_000;
+    client.lastHeartbeatAckAt = performance.now();
     assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), true);
     passed++;
   } catch (err) {
@@ -1080,6 +1103,51 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
       passed++;
     } catch (err) {
       console.error('Issue #29 loopback ' + scenario + ' FAILED:', err);
+      failed++;
+    } finally {
+      await client?.stop();
+      if (server) {
+        for (const peer of server.clients) peer.terminate();
+        await new Promise<void>(resolve => server!.close(() => resolve()));
+      }
+    }
+  }
+
+  // Only a matching, current-session heartbeat acknowledgement establishes recent gateway health.
+  {
+    let server: WebSocketServer | undefined;
+    let client: LocalAgentClient | undefined;
+    try {
+      server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+      await new Promise<void>((resolve, reject) => { server!.once('listening', resolve); server!.once('error', reject); });
+      const address = server.address() as { port: number };
+      const states: string[] = [];
+      let peer: any;
+      let heartbeatId: string | undefined;
+      server.on('connection', ws => {
+        peer = ws;
+        ws.on('message', raw => {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type === 'AGENT_REGISTER') {
+            ws.send(JSON.stringify({ type: 'AGENT_REGISTERED', deviceId: 'health-fixture', sessionId: 'fixture' }));
+            ws.send(JSON.stringify({ type: 'AGENT_HEARTBEAT_ACK', messageId: 'unsolicited' }));
+          }
+          if (msg.type === 'AGENT_HEARTBEAT' && !heartbeatId) heartbeatId = msg.messageId;
+        });
+      });
+      client = new LocalAgentClient({ gatewayUrl: 'ws://127.0.0.1:' + address.port, deviceId: 'health-fixture', token: 'fixture', heartbeatIntervalMs: 100, onConnectionHealth: state => states.push(state) });
+      client.start();
+      const deadline = Date.now() + 5000;
+      while (!heartbeatId && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.ok(heartbeatId);
+      assert.ok(states.includes('REGISTERED'));
+      assert.ok(!states.includes('HEARTBEAT_ACK'));
+      peer.send(JSON.stringify({ type: 'AGENT_HEARTBEAT_ACK', messageId: heartbeatId }));
+      while (!states.includes('HEARTBEAT_ACK') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      assert.ok(states.includes('HEARTBEAT_ACK'));
+      passed++;
+    } catch (err) {
+      console.error('Issue #29 heartbeat health FAILED:', err);
       failed++;
     } finally {
       await client?.stop();

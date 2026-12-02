@@ -162,6 +162,13 @@ async function main() {
       allowedWorkspaces,
       allowRawShell,
       reserveFenceRecovery: recoveryDir ? (stable: boolean) => recoveryBudget?.reserve(stable) : undefined,
+      onConnectionHealth: state => {
+        if (typeof process.send === 'function' && process.connected) {
+          try {
+            process.send({ type: 'AGENT_CONNECTION_HEALTH', pid: process.pid, deviceId, state }, () => {});
+          } catch {}
+        }
+      },
       onPolicyRejected: (policyReason: string) => {
         void performShutdown(`gateway policy rejection (${redactSensitiveLogLine(policyReason)})`, {
           timeoutMs: 3000,

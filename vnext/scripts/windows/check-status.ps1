@@ -20,6 +20,12 @@ if (-not $st -or -not $st.ok) {
     exit 1
 }
 Assert-ServiceStatus $st $ctx -RequireWorker
-Write-Host "[RUNNING] Device: $($st.deviceId) | Name: $($st.agentName) | Daemon: $($st.daemonPid) | Agent: $($st.agentPid) | Lock owner: $($st.lockOwnerPid)" -ForegroundColor Green
+Write-Host "[LOCAL_RUNNING] Device: $($st.deviceId) | Name: $($st.agentName) | Daemon: $($st.daemonPid) | Agent: $($st.agentPid) | Lock owner: $($st.lockOwnerPid)"
 Write-Host "Log: $($st.logFile)"
+if (-not $st.gatewayConnection -or -not $st.gatewayConnection.recentAck) {
+    $state = if ($st.gatewayConnection) { $st.gatewayConnection.state } else { 'UNKNOWN_LEGACY_WORKER' }
+    Write-Host "[GATEWAY_NOT_VERIFIED] $state | No recent authenticated heartbeat ACK." -ForegroundColor Yellow
+    exit 1
+}
+Write-Host "[GATEWAY_ACK_RECENT] $($st.gatewayConnection.lastAckAt) | Age: $($st.gatewayConnection.ageMs) ms" -ForegroundColor Green
 exit 0

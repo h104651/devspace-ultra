@@ -191,6 +191,15 @@ function main() {
   let shutdownPromise = null;
   let mailboxTimer = null;
   let mailboxBusy = false;
+  let connectionState = 'UNKNOWN';
+  let lastAckAt = null;
+  let lastAckTick = null;
+
+  function gatewayConnection() {
+    const ageMs = lastAckTick === null ? null : Math.max(0, Math.round(performance.now() - lastAckTick));
+    const recentAck = connectionState === 'HEARTBEAT_ACK' && ageMs !== null && ageMs <= 45_000;
+    return { state: connectionState, lastAckAt, ageMs, recentAck };
+  }
 
   // Diagnostic only: this record is never used to authorize a restart or a task.
   // Only the exclusive daemon owner can publish it. Do not include tokens, IPC secrets or logs.
@@ -338,6 +347,9 @@ function main() {
 
     activeChild = child;
     activeAgentPid = child.pid;
+    connectionState = 'UNKNOWN';
+    lastAckAt = null;
+    lastAckTick = null;
     logger.log(`[DAEMON] Agent worker started with PID: ${child.pid}`);
     writeHealth('STARTING', 'WORKER_SPAWNED');
 
@@ -354,6 +366,17 @@ function main() {
     });
 
     child.on('message', (msg) => {
+      if (activeChild !== child || isTerminating) return;
+      if (msg && msg.type === 'AGENT_CONNECTION_HEALTH') {
+        if (msg.pid !== child.pid || msg.deviceId !== deviceId ||
+            !['CONNECTING', 'REGISTERED', 'HEARTBEAT_ACK', 'DISCONNECTED', 'RECONNECT_BACKOFF', 'FENCED', 'POLICY_REJECTED', 'STOPPED'].includes(msg.state)) return;
+        connectionState = msg.state;
+        if (msg.state === 'HEARTBEAT_ACK') {
+          lastAckAt = new Date().toISOString();
+          lastAckTick = performance.now();
+        }
+        return;
+      }
       if (msg && msg.type === 'AGENT_STARTED') {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId || msg.lockPath !== lockPath) {
           failClosed('WORKER_IDENTITY_MISMATCH');
@@ -373,6 +396,7 @@ function main() {
       if (activeChild === child) {
         activeChild = null;
         activeAgentPid = null;
+        connectionState = 'DISCONNECTED';
         try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
       }
 
@@ -424,7 +448,7 @@ function main() {
         deviceId, instanceId, agentName: agentName || `Local-Agent-${os.hostname()}`,
         releaseDir: cfg.releaseDir, configDir: cfg.configDir, logFile: logger.logFile,
         lockPath, lockExists: fs.existsSync(lockPath), lockOwnerPid, isTerminating,
-        consecutiveRapidExits, lastExitClassification, uptimeMs: Date.now() - daemonStartedAt
+        consecutiveRapidExits, lastExitClassification, gatewayConnection: gatewayConnection(), uptimeMs: Date.now() - daemonStartedAt
       }};
     }
     if (req.action === 'SHUTDOWN') {
