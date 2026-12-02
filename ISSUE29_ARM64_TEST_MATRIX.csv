@@ -1,0 +1,26 @@
+id,phase,category,name,execution_mode,clock_mode,expected_count,passed,failed,blocked,exit_code,status,notes
+F08-A-ENV,F08-A,Environment,Windows 11 Build 28000 ARM64 & Node v22.23.2 arm64,Real Host,N/A,1,1,0,0,0,PASS,win32/arm64 v22.23.2; Snapdragon X2 Plus ARM64; PS 5.1.28000.2952; HEAD c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+F08-A-ISO,F08-A,Isolation,Clean checkout & absence of production .env / service-config.json,Real Host,N/A,1,1,0,0,0,PASS,Zero production credentials in isolated worktree; baseline prod snapshot recorded read-only
+F08-B-INST,F08-B,Build,npm install --ignore-scripts --no-audit --no-fund,Real Host,N/A,1,1,0,0,0,PASS,105 packages installed without scripts
+F08-B-BUILD,F08-B,Build,npm run build (tsc),Real Host,N/A,1,1,0,0,0,PASS,Compiled cleanly on win32/arm64
+F08-B-DIFF,F08-B,Build,git diff --exit-code on 3 hotfix dist artifacts,Real Host,N/A,1,1,0,0,0,PASS,dist/local-agent/client.js; dist/cli/agent-cli.js; dist/cloudflare/gateway-durable-object.js matched byte-for-byte
+F08-B-WIN29,F08-B,Regression,npx --no-install ts-node tests/run-issue29-windows-tests.ts,Real Host,Mixed (Suite),55,55,0,0,0,PASS,Unit 6 + Connection Lifecycle & Fencing 42 + Windows Service Daemon 7
+F08-B-ALL,F08-B,Regression,npm test (45 automated suites),Real Host,Mixed (Suite),648,648,0,0,0,PASS,Full CI-parity regression passed on native Windows 11 ARM64
+F08-C-ACL,F08-C,Native Security,Windows PowerShell 5.1 Private IPC Directory ACL & 3 Negative Checks,Real PS 5.1,Real Clock,1,1,0,0,0,PASS,PS 5.1.28000.2952; AreAccessRulesProtected=True; unprotected/extra-ACE/junction all exited non-zero
+F08-C-DUP,F08-C,Native Security,Loopback Duplicate Session Rejection,Real Loopback WS,Real Clock,1,1,0,0,0,PASS,Incumbent stayed online; duplicate rejected with Duplicate active device instance
+F08-C-MON-5M,F08-C,Native Security,Cross-Process Health Monitor 5-Min Persistent Alert,Real Subprocess,Simulated 5m,1,1,0,0,0,PASS,1st PENDING (exit 0) -> backdated firstUnhealthyAt -> 2nd ALERT (exit 1)
+F08-D-1,F08-D,Recovery Budget,1st Recovery = 60s & Atomic State Save,Real Daemon+Worker,Real Clock,1,1,0,0,0,PASS,count=1; remainingMs~=59875; tmpFiles=0
+F08-D-2,F08-D,Recovery Budget,2nd Recovery = 120s Across Real Daemon Restart,Real Daemon+Worker,Real Clock,1,1,0,0,0,PASS,Daemon2 preserved count=1 across real ~60s wait and reserved count=2 (~120s); old mutation stayed count=1
+F08-D-DAEMON-RESTART,F08-D,Recovery Budget,Daemon Restart Preserves Active Cooldown & Count,Real Daemon+Worker,Real Clock,1,1,0,0,0,PASS,Daemon3 passed --supervised-recovery-delay-ms 114168 with count=2; worker stayed in cooldown
+F08-D-WORKER-RESTART,F08-D,Recovery Budget,Same-Daemon Worker Crash & Restart Preserves Budget,Real Daemon+Fixture Worker,Real Clock,1,1,0,0,0,PASS,Worker1 exited 1 -> same daemon restarted Worker2 with --supervised-recovery-delay-ms 102611; count=2
+F08-D-3,F08-D,Recovery Budget,3rd Recovery = 300s,Real Daemon+Worker,Simulated Cooldown,1,1,0,0,0,PASS,Backdated notBefore -> real fence reserved count=3 (~300s)
+F08-D-EXHAUST,F08-D,Recovery Budget,4th Recovery Exceeds Budget -> Fail-Closed,Real Daemon+Worker,Simulated Cooldown,1,1,0,0,0,PASS,Worker exited 12 (POLICY_REJECTED); daemon wrote FAIL_CLOSED health and exited 0
+F08-D-CORRUPT,F08-D,Recovery Budget,Unverified / Corrupted / Clock-Tampered State Fails Closed Without Auto-Reset,Real Daemon+Unit,Simulated Clock,1,1,0,0,0,PASS,Corrupted JSON and count=99 -> FAIL_CLOSED (RECOVERY_STATE_UNVERIFIED) without resetting; clock rollback threw audit error
+F08-D-NO-REEXEC,F08-D,Recovery Budget,Old / Uncertain Mutation Task Not Re-Executed Across Recovery,Real Daemon+Worker,Simulated Cooldown,1,1,0,0,0,PASS,Stale uncertain mutation remained stale after recovery; execution count remained 1
+F08-E-REG,F08-E,Scheduled Task,register-health-monitor-task.ps1 Contract & Task Properties,Real Task Scheduler,Real Clock,1,1,0,0,0,PASS,-ConfirmInstall enforced; no overwrite; PT1M; Interactive; Limited; IgnoreNew
+F08-E-PERIODIC-HEALTHY,F08-E,Scheduled Task,1-Min Periodic Scheduled Task Trigger & Healthy Status,Real Task Scheduler,Real Clock,1,1,0,0,0,PASS,Automatic triggers at 16:14:21 and 16:15:22+08:00; exit=0; phase=HEALTHY
+F08-E-IGNORE-NEW,F08-E,Scheduled Task,MultipleInstances IgnoreNew Verified,Real Task Scheduler,Real Clock,1,1,0,0,0,PASS,Settings.MultipleInstances=IgnoreNew verified under rapid triggers
+F08-E-EXPECTED-STOP,F08-E,Scheduled Task,Manual Graceful Stop -> EXPECTED_STOP (No False Alarm & No Restart),Real Task Scheduler,Real Clock,1,1,0,0,0,PASS,exit=0; phase=EXPECTED_STOP; reason=OPERATOR_STOP; no agent restarted
+F08-E-5M-ALERT,F08-E,Scheduled Task,5-Minute Persistent Unhealthy -> ALERT via Scheduled Task,Real Task Scheduler,Simulated 5m,1,1,0,0,0,PASS,1st PENDING -> backdated firstUnhealthyAt -> scheduled task exit=1; phase=ALERT; reason=DAEMON_UNAVAILABLE
+F08-E-FAILCLOSED-NOOP,F08-E,Scheduled Task,Fail-Closed Immediate ALERT & Zero Lock/Budget/Agent Mutation,Real Task Scheduler,Real Clock,1,1,0,0,0,PASS,exit=1; phase=ALERT; sentinel lock & recovery budget intact; agentRestarted=false
+F08-F-NONIMPACT,F08-F,Non-Impact,Production Environment Zero-Impact & Cleanup Verification,Read-Only Host Check,N/A,1,1,0,0,0,PASS,Prod task/release/config/control untouched; 0 leftover test tasks or dsu-* dirs

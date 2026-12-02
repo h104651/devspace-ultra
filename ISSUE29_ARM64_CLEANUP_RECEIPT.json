@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "acceptanceId": "F08-Windows-ARM64-Isolated-Acceptance",
+  "verifiedAt": "2026-12-02T16:17:00+08:00",
+  "scheduledTasksCreated": [
+    "DevSpaceUltra_HealthMonitor_F08E_Reg_c3353667",
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_c3353667",
+    "DevSpaceUltra_HealthMonitor_F08E_Reg_4aa35ab7",
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7"
+  ],
+  "scheduledTasksUnregistered": [
+    "DevSpaceUltra_HealthMonitor_F08E_Reg_c3353667",
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_c3353667",
+    "DevSpaceUltra_HealthMonitor_F08E_Reg_4aa35ab7",
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7"
+  ],
+  "remainingTestScheduledTasks": [],
+  "productionScheduledTaskVerifiedUntouched": "DevSpaceUltra_LocalAgent",
+  "isolatedUserProfileTestDirsCleaned": true,
+  "remainingDsuDirsInUserProfile": [],
+  "remainingTestNodeProcesses": [],
+  "remainingTestStorageDirsInWorktree": [],
+  "worktreeTrackedFilesClean": true
+}
