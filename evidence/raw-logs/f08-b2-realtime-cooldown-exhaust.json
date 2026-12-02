@@ -1,0 +1,40 @@
+{
+  "testId": "F08-B-2",
+  "name": "Real-Time Full 60+120+300s Cooldown Chain & 4th Recovery Fail-Closed",
+  "startedAt": "2026-12-02T08:35:36.600Z",
+  "clockMode": "real_wall_clock",
+  "steps": [
+    {
+      "step": "FENCE_1_COOLDOWN_60S",
+      "status": "PASS",
+      "count": 1,
+      "expectedDelayMs": 60000,
+      "actualWaitMs": 90596
+    },
+    {
+      "step": "FENCE_2_COOLDOWN_120S",
+      "status": "PASS",
+      "count": 2,
+      "expectedDelayMs": 120000,
+      "actualWaitMs": 156104
+    },
+    {
+      "step": "FENCE_3_COOLDOWN_300S",
+      "status": "PASS",
+      "count": 3,
+      "expectedDelayMs": 300000,
+      "actualWaitMs": 319631
+    },
+    {
+      "step": "FENCE_4_FAIL_CLOSED",
+      "status": "PASS",
+      "daemonExit": 0,
+      "healthPhase": "FAIL_CLOSED",
+      "reason": "POLICY_REJECTED",
+      "workerExitCode": 12,
+      "elapsedMs": 2599
+    }
+  ],
+  "finishedAt": "2026-12-02T08:45:38.776Z",
+  "status": "PASS"
+}

@@ -1,0 +1,106 @@
+{
+  "testId": "F08-B-3",
+  "name": "Real-Time 5-Minute Persistent Unhealthy -> Scheduled Task ALERT",
+  "startedAt": "2026-12-02T08:51:30.439Z",
+  "clockMode": "real_wall_clock",
+  "taskName": "DevSpaceUltra_HealthMonitor_F08B3_0987fa70",
+  "runs": [
+    {
+      "run": 1,
+      "lastRunTime": "2026-12-02T16:52:36.0000000+08:00",
+      "lastTaskResult": 0,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "HEALTHY",
+      "reason": "RECENT_GATEWAY_ACK",
+      "firstUnhealthyAt": null,
+      "recordedAt": "2026-12-02T08:53:20.850Z"
+    },
+    {
+      "run": 2,
+      "lastRunTime": "2026-12-02T16:53:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 0,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:54:09.779Z"
+    },
+    {
+      "run": 3,
+      "lastRunTime": "2026-12-02T16:54:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 69362,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:55:19.141Z"
+    },
+    {
+      "run": 4,
+      "lastRunTime": "2026-12-02T16:55:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 113959,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:56:03.738Z"
+    },
+    {
+      "run": 5,
+      "lastRunTime": "2026-12-02T16:56:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 195331,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "STATUS_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:57:25.110Z"
+    },
+    {
+      "run": 6,
+      "lastRunTime": "2026-12-02T16:57:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 223825,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:57:53.604Z"
+    },
+    {
+      "run": 7,
+      "lastRunTime": "2026-12-02T16:58:37.0000000+08:00",
+      "lastTaskResult": 0,
+      "unhealthyElapsedMs": 292806,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "PENDING",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:59:02.585Z"
+    },
+    {
+      "run": 8,
+      "lastRunTime": "2026-12-02T16:59:37.0000000+08:00",
+      "lastTaskResult": 1,
+      "unhealthyElapsedMs": 336093,
+      "version": 1,
+      "deviceId": "f08b3-mon5m-dev",
+      "phase": "ALERT",
+      "reason": "GATEWAY_OR_WORKER_UNVERIFIED",
+      "firstUnhealthyAt": 1796201649779,
+      "recordedAt": "2026-12-02T08:59:45.872Z"
+    }
+  ],
+  "finishedAt": "2026-12-02T09:00:02.813Z",
+  "status": "PASS"
+}

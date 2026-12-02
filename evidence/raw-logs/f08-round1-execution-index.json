@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "acceptanceRound": "F08-Round1-Reproducible-Records",
+  "candidateHeadSha": "c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+  "priorEvidenceHeadSha": "e94a86801250b174ac62efcd46a1f4f49cfc3227",
+  "runtime": "win32/arm64 v22.23.2",
+  "commands": [
+    {
+      "id": "F08-A-B-BUILD",
+      "command": "node arch check; npm install --ignore-scripts --no-audit --no-fund; npm run build; git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js",
+      "startedAt": "2026-12-02T15:39:10+08:00",
+      "completedAt": "2026-12-02T15:39:12+08:00",
+      "exitCodes": {
+        "EXIT_ARCH": 0,
+        "EXIT_INSTALL": 0,
+        "EXIT_BUILD": 0,
+        "EXIT_DIFF": 0
+      },
+      "rawLog": "evidence/raw-logs/f08-ab-build-and-dist-diff.log"
+    },
+    {
+      "id": "F08-B-WIN29",
+      "command": "npx --no-install ts-node tests/run-issue29-windows-tests.ts",
+      "startedAt": "2026-12-02T15:40:15+08:00",
+      "completedAt": "2026-12-02T15:42:55+08:00",
+      "exitCode": 0,
+      "assertions": {
+        "totalPassed": 55,
+        "totalFailed": 0,
+        "breakdown": {
+          "runWindowsServiceStandardizationUnitTests": { "passed": 6, "failed": 0 },
+          "runConnectionLifecycleFencingTests": { "passed": 42, "failed": 0 },
+          "runWindowsServiceDaemonIntegrationTests": { "passed": 7, "failed": 0 }
+        }
+      },
+      "rawLog": "evidence/raw-logs/f08-b-issue29-windows-tests.log"
+    },
+    {
+      "id": "F08-B-FULL-REGRESSION",
+      "command": "npm test (ts-node tests/run-all-tests.ts)",
+      "startedAt": "2026-12-02T15:43:01+08:00",
+      "completedAt": "2026-12-02T15:46:41+08:00",
+      "exitCode": 0,
+      "assertions": {
+        "totalPassed": 648,
+        "totalFailed": 0,
+        "suiteCount": 45
+      },
+      "rawLog": "evidence/raw-logs/f08-b-npm-test-full-regression.log"
+    },
+    {
+      "id": "F08-CD-SUPPLEMENTAL",
+      "command": "node evidence/scripts/run-f08-cd-supplemental.js",
+      "startedAt": "2026-12-02T15:59:06+08:00",
+      "completedAt": "2026-12-02T16:02:56+08:00",
+      "exitCode": 0,
+      "assertions": {
+        "totalPassed": 11,
+        "totalFailed": 0,
+        "checks": [
+          "F08-C-ACL",
+          "F08-C-DUP",
+          "F08-D-1",
+          "F08-D-2",
+          "F08-D-DAEMON-RESTART",
+          "F08-D-WORKER-RESTART",
+          "F08-D-3",
+          "F08-D-EXHAUST",
+          "F08-D-CORRUPT",
+          "F08-D-NO-REEXEC",
+          "F08-C-MON-5M"
+        ]
+      },
+      "rawLog": "evidence/raw-logs/f08-cd-supplemental.log"
+    },
+    {
+      "id": "F08-E-PRE-FIX-DIAGNOSTIC",
+      "command": "node scratch/run-f08-e-scheduled-task.js (before LastTaskResult UInt32/Int64 fix)",
+      "startedAt": "2026-12-02T16:03:02+08:00",
+      "completedAt": "2026-12-02T16:05:18+08:00",
+      "exitCode": 1,
+      "assertions": {
+        "passedBeforeFailure": 2,
+        "failedStep": "F08-E-IGNORE-NEW (getTaskMeta)",
+        "error": "Unable to convert \"2147946720\" (0x800710E0 SCHED_E_ALREADY_RUNNING / IgnoreNew rejection) to System.Int32 in PowerShell [int]$info.LastTaskResult"
+      },
+      "rawLog": "evidence/raw-logs/f08-e-scheduled-task-pre-fix-int32-overflow.log"
+    },
+    {
+      "id": "F08-E-POST-FIX",
+      "command": "node evidence/scripts/run-f08-e-scheduled-task.js (after [int64]$info.LastTaskResult + IgnoreNew 0||2147946720 fix)",
+      "startedAt": "2026-12-02T16:13:38+08:00",
+      "completedAt": "2026-12-02T16:16:32+08:00",
+      "exitCode": 0,
+      "assertions": {
+        "totalPassed": 6,
+        "totalFailed": 0,
+        "checks": [
+          "F08-E-REG",
+          "F08-E-PERIODIC-HEALTHY",
+          "F08-E-IGNORE-NEW",
+          "F08-E-EXPECTED-STOP",
+          "F08-E-5M-ALERT",
+          "F08-E-FAILCLOSED-NOOP"
+        ]
+      },
+      "rawLog": "evidence/raw-logs/f08-e-scheduled-task-post-fix.log"
+    },
+    {
+      "id": "F08-F-NONIMPACT-SNAPSHOT",
+      "command": "Read-only Scheduled Task, process, ~/.devspace-ultra, config dir, and git isolation verification",
+      "startedAt": "2026-12-02T16:16:45+08:00",
+      "completedAt": "2026-12-02T16:16:48+08:00",
+      "exitCode": 0,
+      "rawLog": "evidence/raw-logs/f08-f-post-test-non-impact-snapshot.log"
+    }
+  ],
+  "lastTaskResultDiagnostic": {
+    "symptom": "During F08-E-IGNORE-NEW back-to-back Start-ScheduledTask calls with MultipleInstances=IgnoreNew, Windows Task Scheduler sets LastTaskResult to UInt32 2147946720 (0x800710E0, SCHED_E_ALREADY_RUNNING / instance ignored). Casting [int]$info.LastTaskResult in PowerShell 5.1 threw System.Int32 overflow (max Int32 = 2147483647 < 2147946720).",
+    "preFixLog": "evidence/raw-logs/f08-e-scheduled-task-pre-fix-int32-overflow.log",
+    "fixAppliedInTestScript": "Changed getTaskMeta() in run-f08-e-scheduled-task.js from [int]$info.LastTaskResult to [int64]$info.LastTaskResult and accepted 0 or 2147946720 (0x800710E0) for F08-E-IGNORE-NEW.",
+    "postFixLog": "evidence/raw-logs/f08-e-scheduled-task-post-fix.log",
+    "productCodeModified": false
+  }
+}

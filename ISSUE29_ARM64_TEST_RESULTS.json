@@ -85,7 +85,8 @@
     "ciParitySuite": { "passed": 648, "failed": 0, "blocked": 0 },
     "issue29WindowsSubset": { "passed": 55, "failed": 0, "blocked": 0 },
     "supplementalArm64Checks": { "passed": 17, "failed": 0, "blocked": 0 },
-    "combined": { "passed": 665, "failed": 0, "blocked": 0 }
+    "realtimeWallClockChecks": { "passed": 3, "failed": 0, "blocked": 0 },
+    "combined": { "passed": 668, "failed": 0, "blocked": 0 }
   },
   "suiteBreakdownNpmTest": [
     { "suite": "Unit: Auth & Token Management", "passed": 6, "failed": 0, "durationMs": 7 },
@@ -153,11 +154,40 @@
     { "id": "F08-E-5M-ALERT", "clockMode": "simulated_5m_elapsed", "status": "PASS" },
     { "id": "F08-E-FAILCLOSED-NOOP", "clockMode": "real", "status": "PASS" }
   ],
+  "realtimeChecks": [
+    {
+      "id": "F08-B-1",
+      "clockMode": "real_wall_clock",
+      "exitCode": 0,
+      "status": "PASS",
+      "soakElapsedMs": 1831202,
+      "resetCount": 1,
+      "remainingMs": 59932,
+      "postResetReconnectMs": 75132
+    },
+    {
+      "id": "F08-B-2",
+      "clockMode": "real_wall_clock",
+      "exitCode": 0,
+      "status": "PASS",
+      "actualWaitMs": [90596, 156104, 319631],
+      "fourthFenceFailClosedMs": 2599,
+      "workerExitCode": 12,
+      "daemonExitCode": 0
+    },
+    {
+      "id": "F08-B-3",
+      "clockMode": "real_wall_clock",
+      "exitCode": 0,
+      "status": "PASS",
+      "runs": 8,
+      "alertElapsedMs": 336093,
+      "lastTaskResultOnAlert": 1
+    }
+  ],
+  "workstation1ReadOnlyRca": "evidence/rca/WORKSTATION1_OFFLINE_RCA_2026-12-02.md",
   "productionNonImpactVerified": true,
   "unverifiedMatters": [
-    "30-minute real-time continuous registration + heartbeat ACK soak for budget reset (verified with simulated clock in unit/fencing tests only)",
-    "Full real-time 8-minute wall-clock exhaustion chain (1st 60s and 2nd 120s verified in real time; 3rd 300s and 4th exhaustion used backdated notBefore between real processes)",
-    "Full real-time 5-minute continuous unhealthy wait for Health Monitor ALERT (verified across real Scheduled Task runs with backdated firstUnhealthyAt)",
     "Production Cloudflare Gateway deployment, Worker/DO log correlation, and live production Agent runtime",
     "External remote alert delivery beyond local Task Scheduler exit status and private monitor-health JSON"
   ]

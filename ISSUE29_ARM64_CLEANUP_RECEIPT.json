@@ -1,18 +1,26 @@
 {
   "schemaVersion": 1,
   "acceptanceId": "F08-Windows-ARM64-Isolated-Acceptance",
-  "verifiedAt": "2026-12-02T16:17:00+08:00",
+  "verifiedAt": "2026-12-02T17:09:46+08:00",
   "scheduledTasksCreated": [
     "DevSpaceUltra_HealthMonitor_F08E_Reg_c3353667",
     "DevSpaceUltra_HealthMonitor_F08E_Exec_c3353667",
     "DevSpaceUltra_HealthMonitor_F08E_Reg_4aa35ab7",
-    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7"
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7",
+    "DevSpaceUltra_HealthMonitor_F08B3_c3f2f7c6",
+    "DevSpaceUltra_HealthMonitor_F08B3_1ea2032a",
+    "DevSpaceUltra_HealthMonitor_F08B3_413bb633",
+    "DevSpaceUltra_HealthMonitor_F08B3_0987fa70"
   ],
   "scheduledTasksUnregistered": [
     "DevSpaceUltra_HealthMonitor_F08E_Reg_c3353667",
     "DevSpaceUltra_HealthMonitor_F08E_Exec_c3353667",
     "DevSpaceUltra_HealthMonitor_F08E_Reg_4aa35ab7",
-    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7"
+    "DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7",
+    "DevSpaceUltra_HealthMonitor_F08B3_c3f2f7c6",
+    "DevSpaceUltra_HealthMonitor_F08B3_1ea2032a",
+    "DevSpaceUltra_HealthMonitor_F08B3_413bb633",
+    "DevSpaceUltra_HealthMonitor_F08B3_0987fa70"
   ],
   "remainingTestScheduledTasks": [],
   "productionScheduledTaskVerifiedUntouched": "DevSpaceUltra_LocalAgent",

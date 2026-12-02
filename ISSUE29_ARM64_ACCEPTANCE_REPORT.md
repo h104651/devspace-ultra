@@ -108,10 +108,15 @@ Executed in `run-f08-e-scheduled-task.js` (`EXIT_F08E=0`, `6/6 PASS`) using uniq
 
 ---
 
-## 7. Unverified Matters / Remaining Release Gates
+## 7. Real-Time Verification & Final Closure Updates
 
-1. **Real 30-Minute Stable-Session Reset Soak**: Resetting the recovery budget after `>= 30` continuous minutes of `REGISTERED` + recent `HEARTBEAT_ACK` was tested with simulated clocks (`connection-lifecycle-fencing.test.ts`), not a 30-minute real-time soak.
-2. **Full Real-Time 8-Minute Exhaustion Chain**: 1st (`60s`) and 2nd (`120s`) recovery reservations were verified under real wall-clock timing; 3rd (`300s`) reservation and 4th-fence exhaustion advanced cooldowns using backdated `notBefore` timestamps between real daemon/worker processes.
-3. **Full Real-Time 5-Minute Monitor Alert Wait**: Transition from `PENDING` to `ALERT` was verified across real Scheduled Task runs with a backdated `firstUnhealthyAt` (`-301_000ms`), not a 5-minute wall-clock wait.
-4. **Production Cloudflare Gateway / Live Production Agent**: Excluded by mandatory safety constraints (no Cloudflare deploy, no production token/device usage, no production Agent start/stop). Production Worker/DO log correlation remains a separate gate.
-5. **External Remote Alert Delivery**: Windows Task Scheduler exit code and `.monitor-health.json` are local alert surfaces only.
+All three real-time acceptance items previously listed under Unverified Matters have now been executed and passed under real wall-clock timing in isolated loopback environments (no clock manipulation, no backfilled timestamps, zero product code changes, zero re-run of the 648 regression suite):
+
+1. **Real 30-Minute Stable-Session Reset Soak (`F08-B-1`, `EXIT_B1=0`)**: Passed (`1,831,202 ms` / `30m 31.2s` continuous `REGISTERED` + `HEARTBEAT_ACK` -> 2nd fence reset recovery budget `1 -> 0 -> 1` with `remainingMs=59,932 ms` -> clean `75,132 ms` reconnect).
+2. **Full Real-Time `60 + 120 + 300s` Exhaustion Chain (`F08-B-2`, `EXIT_B2=0`)**: Passed (`90,596 ms` -> `156,104 ms` -> `319,631 ms` -> 4th fence failed closed in `2,599 ms`, `workerExitCode=12` `POLICY_REJECTED`, `daemonExit=0`, `health=FAIL_CLOSED`).
+3. **Full Real-Time 5-Minute Monitor Scheduled Task `ALERT` (`F08-B-3`, `EXIT_B3=0`)**: Passed (`HEALTHY` exit `0` -> stopped loopback Gateway -> Runs 2–7 `PENDING` exit `0` up to `292,806 ms` -> Run 8 at `336,093 ms` returned `ALERT` exit `1` via Windows Task Scheduler).
+4. **Workstation-1 Production Offline Read-Only RCA & Sanitized Round 1 Artifacts**: Included under [`evidence/rca/`](evidence/rca/WORKSTATION1_OFFLINE_RCA_2026-12-02.md), [`evidence/scripts/`](evidence/scripts/), [`evidence/raw-logs/`](evidence/raw-logs/), and [`ISSUE29_ARM64_REALTIME_VERIFICATION_REPORT.md`](ISSUE29_ARM64_REALTIME_VERIFICATION_REPORT.md).
+
+### Remaining External Release Gates (Out of Isolated Host Scope)
+1. **Production Cloudflare Gateway / Live Production Agent**: Excluded by mandatory safety constraints (no Cloudflare deploy, no production token/device usage, no production Agent start/stop). Production Worker/DO log correlation remains a separate gate.
+2. **External Remote Alert Delivery**: Windows Task Scheduler exit code and `.monitor-health.json` are local alert surfaces only.

@@ -1,0 +1,205 @@
+{
+  "testId": "F08-B-1",
+  "name": "Real-Time 30-Minute Stable Session & Heartbeat ACK -> Recovery Budget Reset",
+  "startedAt": "2026-12-02T08:35:33.479Z",
+  "clockMode": "real_wall_clock",
+  "assertions": [
+    {
+      "id": "B1-PRE-FENCE",
+      "status": "PASS",
+      "count": 1,
+      "remainingMs": 59749
+    },
+    {
+      "id": "B1-RESET-RESERVE",
+      "status": "PASS",
+      "soakElapsedMs": 1831202,
+      "count": 1,
+      "remainingMs": 59932
+    },
+    {
+      "id": "B1-POST-RESET-RECONNECT",
+      "status": "PASS",
+      "reconnectMs": 75132
+    }
+  ],
+  "soakCheckpoints": [
+    {
+      "at": "2026-12-02T08:39:07.758Z",
+      "elapsedSec": 87,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 4763,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:40:24.525Z",
+      "elapsedSec": 164,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 1381,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:41:47.171Z",
+      "elapsedSec": 247,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 3921,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:43:08.287Z",
+      "elapsedSec": 328,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 5009,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:44:25.704Z",
+      "elapsedSec": 405,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 2254,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:45:38.124Z",
+      "elapsedSec": 478,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 4610,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:46:53.621Z",
+      "elapsedSec": 553,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 45,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:48:11.273Z",
+      "elapsedSec": 631,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 7645,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:49:34.900Z",
+      "elapsedSec": 714,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 983,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:51:21.046Z",
+      "elapsedSec": 821,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 7076,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:52:37.097Z",
+      "elapsedSec": 897,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 3143,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:53:51.483Z",
+      "elapsedSec": 971,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 7490,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:55:08.271Z",
+      "elapsedSec": 1048,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 4190,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:56:22.225Z",
+      "elapsedSec": 1122,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 8098,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:57:38.879Z",
+      "elapsedSec": 1198,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 4455,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:58:52.719Z",
+      "elapsedSec": 1272,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 8431,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T08:59:59.418Z",
+      "elapsedSec": 1339,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 5121,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:01:02.289Z",
+      "elapsedSec": 1402,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 7931,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:02:05.079Z",
+      "elapsedSec": 1465,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 687,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:03:07.849Z",
+      "elapsedSec": 1527,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 3445,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:04:10.788Z",
+      "elapsedSec": 1590,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 6291,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:05:13.610Z",
+      "elapsedSec": 1653,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 9096,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:06:16.463Z",
+      "elapsedSec": 1716,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 1867,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:07:19.235Z",
+      "elapsedSec": 1779,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 4598,
+      "recentAck": true
+    },
+    {
+      "at": "2026-12-02T09:08:08.269Z",
+      "elapsedSec": 1828,
+      "state": "HEARTBEAT_ACK",
+      "ageMs": 3615,
+      "recentAck": true
+    }
+  ],
+  "finishedAt": "2026-12-02T09:09:30.816Z",
+  "status": "PASS"
+}
