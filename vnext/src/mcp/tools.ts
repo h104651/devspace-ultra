@@ -832,3 +832,17 @@ export const STAGED_TOOLCHAIN_TOOL: McpToolDefinition = {
         additionalProperties: false
     }
 };
+
+export const STAGED_GIT_WRITE_TOOL: McpToolDefinition = {
+    name: 'local_git_write',
+    description: 'Submit an explicitly approved, pinned Git branch-create, switch, stage or commit to a dedicated isolated Windows writer. No network, force, arbitrary arguments or host paths.',
+    inputSchema: {
+        type: 'object',
+        properties: {
+            targetDeviceId: { type: 'string' }, clientRequestId: { type: 'string' },
+            intent: { type: 'object', description: 'Exact operation-specific intent: projectId, operation, branch and pinned expectedHead; branch-create/switch include expectedBranch; switch includes expectedTargetHead; stage includes files with path and sha256; commit includes paths, expectedTree and message.' }
+        },
+        required: ['targetDeviceId', 'clientRequestId', 'intent'],
+        additionalProperties: false
+    }
+};

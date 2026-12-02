@@ -2454,6 +2454,10 @@ class McpHandlers {
             backend: 'local', capability: 'local:git_read', payload, targetDeviceId, clientRequestId
         }, auth.scopes, auth.subjectId);
     }
+    async handleLocalGitWrite(args, caller) {
+        const auth = this.requireCaller(caller);
+        return this.gateway.taskRouter.submitStagedGitWrite(args, auth.scopes, auth.subjectId);
+    }
     async handleLocalStagedToolchain(args, caller) {
         const auth = this.requireCaller(caller);
         return this.gateway.taskRouter.submitStagedToolchain(args, auth.scopes, auth.subjectId);

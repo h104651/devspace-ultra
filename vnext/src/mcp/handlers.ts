@@ -2791,6 +2791,11 @@ export class McpHandlers {
     }, auth.scopes, auth.subjectId);
   }
 
+  public async handleLocalGitWrite(args: unknown, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    return this.gateway.taskRouter.submitStagedGitWrite(args, auth.scopes, auth.subjectId);
+  }
+
   public async handleLocalStagedToolchain(args: unknown, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
     return this.gateway.taskRouter.submitStagedToolchain(args, auth.scopes, auth.subjectId);

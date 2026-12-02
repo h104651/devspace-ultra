@@ -1,7 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.LOCAL_READ_FILE_SCHEMA = exports.LOCAL_PROJECT_STATUS_SCHEMA = exports.LOCAL_PROJECT_LIST_SCHEMA = exports.KILL_SWITCH_TRIGGER_SCHEMA = exports.DEVICE_STATUS_SCHEMA = exports.CHAT_SWARM_RUNTIME_RECOVER_SCHEMA = exports.CHAT_SWARM_RUNTIME_SCALE_SCHEMA = exports.CHAT_SWARM_RUNTIME_STATUS_SCHEMA = exports.CHAT_SWARM_WAKE_BRIDGE_SCHEMA = exports.CHAT_SWARM_DOCK_SCHEMA = exports.CHAT_SWARM_CLOSE_SCHEMA = exports.CHAT_SWARM_LEAVE_SCHEMA = exports.CHAT_SWARM_RECYCLE_WORKER_SCHEMA = exports.CHAT_SWARM_CANCEL_SCHEMA = exports.CHAT_SWARM_COLLECT_SCHEMA = exports.CHAT_SWARM_SUBMIT_ONCE_SCHEMA = exports.CHAT_SWARM_SUBMIT_SCHEMA = exports.CHAT_SWARM_RECOVER_SCHEMA = exports.CHAT_SWARM_NEXT_SCHEMA = exports.CHAT_SWARM_ACK_SCHEMA = exports.CHAT_SWARM_CLAIM_SCHEMA = exports.CHAT_SWARM_DISPATCH_SCHEMA = exports.CHAT_SWARM_RESIZE_SCHEMA = exports.CHAT_SWARM_STATUS_SCHEMA = exports.CHAT_SWARM_JOIN_BROWSER_SCHEMA = exports.CHAT_SWARM_JOIN_SCHEMA = exports.CHAT_SWARM_CREATE_SCHEMA = exports.SWARM_STATUS_SCHEMA = exports.SWARM_DISPATCH_SCHEMA = exports.KAGGLE_WORKSPACE_CONTINUE_SCHEMA = exports.KAGGLE_DATASET_FILE_SCHEMA = exports.KAGGLE_WORKSPACE_FILE_SCHEMA = exports.KAGGLE_WORKSPACE_GET_SCHEMA = exports.KAGGLE_PROJECT_RESTORE_SCHEMA = exports.KAGGLE_PROJECT_CONTINUE_SCHEMA = exports.KAGGLE_PROJECT_LOGS_SCHEMA = exports.KAGGLE_PROJECT_OUTPUT_SCHEMA = exports.KAGGLE_PROJECT_FILES_SCHEMA = exports.KAGGLE_PROJECT_SOURCE_SCHEMA = exports.KAGGLE_PROJECT_GET_SCHEMA = exports.KAGGLE_PROJECT_LIST_SCHEMA = exports.KAGGLE_RESULT_SCHEMA = exports.KAGGLE_LOGS_SCHEMA = exports.KAGGLE_STATUS_SCHEMA = exports.KAGGLE_RUN_SCHEMA = exports.REMOTE_TASK_CANCEL_SCHEMA = exports.REMOTE_TASK_ARTIFACTS_SCHEMA = exports.REMOTE_TASK_LOGS_SCHEMA = exports.REMOTE_TASK_STATUS_SCHEMA = exports.REMOTE_TASK_SUBMIT_SCHEMA = void 0;
-exports.STAGED_TOOLCHAIN_TOOL = exports.LOCAL_BUILD_PROJECT_SCHEMA = exports.LOCAL_RUN_TESTS_SCHEMA = exports.LOCAL_GIT_STATUS_SCHEMA = exports.LOCAL_CREATE_DIRECTORY_SCHEMA = exports.LOCAL_FIND_REPOSITORIES_SCHEMA = exports.LOCAL_SEARCH_TEXT_SCHEMA = exports.LOCAL_FIND_FILES_SCHEMA = exports.LOCAL_LIST_DIRECTORY_SCHEMA = exports.LOCAL_PATCH_FILE_SCHEMA = exports.LOCAL_WRITE_FILE_SCHEMA = void 0;
+exports.STAGED_GIT_WRITE_TOOL = exports.STAGED_TOOLCHAIN_TOOL = exports.LOCAL_BUILD_PROJECT_SCHEMA = exports.LOCAL_RUN_TESTS_SCHEMA = exports.LOCAL_GIT_STATUS_SCHEMA = exports.LOCAL_CREATE_DIRECTORY_SCHEMA = exports.LOCAL_FIND_REPOSITORIES_SCHEMA = exports.LOCAL_SEARCH_TEXT_SCHEMA = exports.LOCAL_FIND_FILES_SCHEMA = exports.LOCAL_LIST_DIRECTORY_SCHEMA = exports.LOCAL_PATCH_FILE_SCHEMA = exports.LOCAL_WRITE_FILE_SCHEMA = void 0;
 exports.getCanonicalToolsList = getCanonicalToolsList;
 exports.REMOTE_TASK_SUBMIT_SCHEMA = {
     type: 'object',
@@ -763,6 +763,19 @@ exports.STAGED_TOOLCHAIN_TOOL = {
             projectId: { type: 'string' }, profileId: { type: 'string' }
         },
         required: ['targetDeviceId', 'clientRequestId', 'projectId', 'profileId'],
+        additionalProperties: false
+    }
+};
+exports.STAGED_GIT_WRITE_TOOL = {
+    name: 'local_git_write',
+    description: 'Submit an explicitly approved, pinned Git branch-create, switch, stage or commit to a dedicated isolated Windows writer. No network, force, arbitrary arguments or host paths.',
+    inputSchema: {
+        type: 'object',
+        properties: {
+            targetDeviceId: { type: 'string' }, clientRequestId: { type: 'string' },
+            intent: { type: 'object', description: 'Exact operation-specific intent: projectId, operation, branch and pinned expectedHead; branch-create/switch include expectedBranch; switch includes expectedTargetHead; stage includes files with path and sha256; commit includes paths, expectedTree and message.' }
+        },
+        required: ['targetDeviceId', 'clientRequestId', 'intent'],
         additionalProperties: false
     }
 };

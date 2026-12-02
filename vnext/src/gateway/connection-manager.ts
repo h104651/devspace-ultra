@@ -45,7 +45,8 @@ export class ConnectionManager {
     killSwitch: KillSwitch,
     auditLogger: AuditLogger,
     taskStore: TaskStore,
-    artifactTransfer?: { chunks: ArtifactChunkStore; artifacts: ArtifactStore }
+    artifactTransfer?: { chunks: ArtifactChunkStore; artifacts: ArtifactStore },
+    private allowsStagedGitWriteDevice: (deviceId: string) => boolean = () => false
   ) {
     this.authManager = authManager;
     this.killSwitch = killSwitch;
@@ -168,6 +169,11 @@ export class ConnectionManager {
       const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
         ? msg.executionPolicyRevision : undefined;
       const authorizedCaps = requestedCaps.filter(cap => {
+        // Dedicated opt-in Git writer advertises no generic execution capability.
+        if (requestedCaps.includes('local:git_write'))
+          return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+            msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+            this.allowsStagedGitWriteDevice(authoritativeDeviceId) && auth.payload!.scopes.includes('local:git:write');
         if (!isLocalExecutableCapability(cap)) return false;
         if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true)) return false;
         if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision) return false;
@@ -247,7 +253,8 @@ export class ConnectionManager {
         timestamp: Date.now(),
         deviceId: authoritativeDeviceId,
         sessionId,
-        supportsArtifactTransfer: agent.supportsArtifactTransfer
+        supportsArtifactTransfer: agent.supportsArtifactTransfer,
+        supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write'
       }));
       return;
     }
@@ -324,7 +331,7 @@ export class ConnectionManager {
         agent.executionPolicyRevision = undefined;
       }
       const claimCapabilities = agent.capabilities.filter(cap => {
-        if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read') return true;
+        if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write') return true;
         return !!agent.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
       });
       const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, sessionId, supportsAttemptFencing, agent.executionPolicyRevision, agent.supportsArtifactTransfer === true);
@@ -408,7 +415,7 @@ export class ConnectionManager {
         }));
         return;
       }
-      if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId)) {
+      if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId, agent.executionPolicyRevision, msg.attemptId)) {
         socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: Date.now(), error: 'TASK_COMPLETION_DENIED' }));
         return;
       }

@@ -178,7 +178,7 @@ class GatewayDurableObject {
                 });
             }
         };
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager, this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager, this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined, env.STAGED_GIT_WRITE_RULES_JSON ? JSON.parse(env.STAGED_GIT_WRITE_RULES_JSON) : undefined);
         const gatewayFacade = {
             taskRouter: this.taskRouter,
             taskStore: this.taskStore,
@@ -1205,6 +1205,11 @@ class GatewayDurableObject {
                 const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
                     ? msg.executionPolicyRevision : undefined;
                 const authorizedCaps = requestedCaps.filter(cap => {
+                    // Dedicated opt-in Git writer advertises no generic execution capability.
+                    if (requestedCaps.includes('local:git_write'))
+                        return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                            msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                            this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload.scopes.includes('local:git:write');
                     if (!(0, capabilities_1.isLocalExecutableCapability)(cap))
                         return false;
                     if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true))
@@ -1306,7 +1311,8 @@ class GatewayDurableObject {
                     timestamp: Date.now(),
                     deviceId: authoritativeDeviceId,
                     sessionId: newSessionId,
-                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project')
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                    supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write'
                 }));
                 return;
             }
@@ -1390,7 +1396,7 @@ class GatewayDurableObject {
                     ws.serializeAttachment(attachment);
                 }
                 const claimCapabilities = authorizedCapabilities.filter(cap => {
-                    if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read')
+                    if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write')
                         return true;
                     return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
                 });
@@ -1444,7 +1450,7 @@ class GatewayDurableObject {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
                     return;
                 }
-                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
+                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId)) {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
                 }
                 return;
@@ -1574,7 +1580,7 @@ class GatewayDurableObject {
         return { payload };
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
+        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
     }
     requireSwarmScope(auth) {
         if (!scope_checker_1.ScopeChecker.hasScope(auth.scopes, 'swarm:dispatch')) {
@@ -1854,6 +1860,9 @@ class GatewayDurableObject {
                             break;
                         case 'local_staged_toolchain':
                             result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller);
+                            break;
+                        case 'local_git_write':
+                            result = await this.mcpHandlers.handleLocalGitWrite(args, caller);
                             break;
                         case 'local_run_tests':
                             result = await this.mcpHandlers.handleLocalRunTests(args, caller);

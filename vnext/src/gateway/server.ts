@@ -17,6 +17,7 @@ import { ConnectionManager } from './connection-manager';
 import { LeaseMonitor } from './lease-monitor';
 import { TaskRouter } from './task-router';
 import type { StagedToolchainRule } from './staged-toolchain-admission';
+import type { StagedGitWriteRule } from './staged-git-write-admission';
 import { McpHandlers, McpCallerContext } from '../mcp/handlers';
 import * as tools from '../mcp/tools';
 import { REMOTE_TASK_WAIT_TOOL, handleRemoteTaskWait } from '../mcp/reliability-tools';
@@ -33,6 +34,7 @@ export interface GatewayServerConfig {
   kagglePollIntervalMs?: number;
   enableStagedArtifactTransfer?: boolean;
   stagedToolchainRules?: readonly StagedToolchainRule[];
+  stagedGitWriteRules?: readonly StagedGitWriteRule[];
 }
 
 export class GatewayServer {
@@ -68,7 +70,7 @@ export class GatewayServer {
     if (config.kaggleMockMode) this.kaggleBackend.getClient().setMockMode(true);
     this.swarmOrchestrator = new SwarmOrchestrator(this.taskStore);
     this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore,
-      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined);
+      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true);
     this.leaseMonitor = new LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
     this.taskRouter = new TaskRouter(
       this.taskStore,
@@ -79,7 +81,8 @@ export class GatewayServer {
       this.auditLogger,
       this.connectionManager,
       this.authManager,
-      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined
+      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined,
+      storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined
     );
     this.mcpHandlers = new McpHandlers(this);
     this.app = express();
@@ -125,7 +128,7 @@ export class GatewayServer {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
+    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
   }
 
   private async callTool(name: string, args: any, caller: McpCallerContext): Promise<any> {
@@ -166,6 +169,7 @@ export class GatewayServer {
       case 'local_git_status': return this.mcpHandlers.handleLocalGitStatus(args, caller);
       case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
       case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
+      case 'local_git_write': return this.mcpHandlers.handleLocalGitWrite(args, caller);
       case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
       case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
       case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);
