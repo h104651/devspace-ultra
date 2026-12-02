@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "preflightId": "F09-A-Workstation2-Preflight-Audit",
+  "repository": "h104651/devspace-ultra",
+  "issueNumber": 29,
+  "prNumber": 30,
+  "candidateBranch": "fix/vnext-issue-29-session-recovery",
+  "candidateHeadSha": "c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+  "productionBaselineSha": "983bce1afe10c996632320c9a45a5573fdb71090",
+  "evidenceBranch": "evidence/issue29-arm64-acceptance",
+  "executedOnHostRole": "Workstation-2",
+  "executedAt": "2026-12-02T19:59:19+08:00",
+  "overallVerdict": "NO-GO",
+  "overallStatus": "PREFLIGHT_BLOCKED",
+  "workstation1Policy": {
+    "status": "REUSED_PENDING_LIVE_RECHECK",
+    "reusedFrom": [
+      "evidence/rca/WORKSTATION1_OFFLINE_RCA_2026-12-02.md",
+      "ISSUE29_ARM64_ACCEPTANCE_REPORT.md",
+      "ISSUE29_ARM64_REALTIME_VERIFICATION_REPORT.md",
+      "ISSUE29_ARM64_PRODUCTION_NON_IMPACT.md"
+    ],
+    "liveRecheckRequiredBeforeUpgrade": true
+  },
+  "checks": {
+    "workstation2BaselineAndNonImpact": {
+      "status": "PASS",
+      "scheduledTask": {
+        "taskName": "DevSpaceUltra_LocalAgent",
+        "state": "Running",
+        "lastRunTime": "2026-11-27T12:01:37+08:00",
+        "lastTaskResult": 267009
+      },
+      "processesUnchanged": [
+        { "name": "wscript.exe", "pid": 19008, "parentPid": 2884 },
+        { "name": "node.exe", "pid": 24320, "parentPid": 19008, "role": "agent-daemon.js" },
+        { "name": "node.exe", "pid": 4108, "parentPid": 24320, "role": "agent-cli.js" }
+      ],
+      "outboundTcp443": {
+        "pid": 4108,
+        "localAddress": "192.168.183.243",
+        "localPort": 60229,
+        "remoteAddress": "104.21.73.12",
+        "remotePort": 443,
+        "state": "Established"
+      },
+      "productionStoppedOrModified": false
+    },
+    "productionTaskInventory": {
+      "status": "BLOCKED",
+      "command": "npx --no-install ts-node scripts/inventory-tasks.ts",
+      "exitCode": 2,
+      "blocker": "Missing ADMIN_SECRET on Workstation-2",
+      "unauthenticatedAdminProbeHttpStatus": 401
+    },
+    "cloudflareGatewayPublic": {
+      "status": "PASS",
+      "gatewayUrl": "https://devspace-ultra-gateway.abdul-hsu.workers.dev",
+      "healthHttpStatus": 200,
+      "healthBody": { "ok": true },
+      "oauthAuthorizationServerHttpStatus": 200,
+      "oauthProtectedResourceHttpStatus": 200,
+      "oauthProtectedResourceMcpHttpStatus": 200,
+      "unauthenticatedMcpPostHttpStatus": 401
+    },
+    "cloudflareGatewayAdminAndRollback": {
+      "status": "BLOCKED",
+      "blockers": [
+        "No CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in environment",
+        "No wrangler or cf CLI authenticated session on Workstation-2",
+        "cloudflare_cloudflare plugin awaiting user sign-in"
+      ],
+      "historicalCiDeployRecord": {
+        "runId": 45761859495,
+        "jobId": 139714119025,
+        "deployedAt": "2026-11-26T05:31:01Z",
+        "headSha": "983bce1afe10c996632320c9a45a5573fdb71090",
+        "versionId": "47035760-9a78-4027-be86-b9a57870aee1",
+        "liveVerificationStatus": "UNVERIFIED_BLOCKED"
+      },
+      "disqualifiedRollbackVersionId": "bdc28ad2-e9ab-4383-bdc8-96511c13faca",
+      "wranglerDryRunFromCi": {
+        "runId": 46832165179,
+        "jobId": 143291680325,
+        "totalUploadKiB": 487.26,
+        "gzipKiB": 97.77,
+        "bindings": ["GATEWAY_DO", "ARTIFACTS_R2", "R2_MAX_TOTAL_BYTES", "R2_MAX_OBJECT_BYTES", "R2_MAX_OBJECT_COUNT", "R2_MAX_CLASS_A_MONTH", "R2_MAX_CLASS_B_MONTH", "R2_RETENTION_DAYS"]
+      },
+      "sqliteSchemaMigrationAdded": false
+    },
+    "githubPreDeployAudit": {
+      "status": "NO-GO",
+      "pr30": {
+        "state": "OPEN",
+        "isDraft": true,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "UNSTABLE",
+        "reviewDecision": "",
+        "changedFilesCount": 19,
+        "rootFilesTouched": 0,
+        "secretFilesTouched": 0,
+        "distParityExitCode": 0
+      },
+      "pr28Untouched": {
+        "headSha": "bdec75125331829f26dd24a7740a4f6de7ece17f",
+        "state": "OPEN",
+        "isDraft": true
+      },
+      "mainBranchProtectionConfigured": false,
+      "githubActionsSecretsPresent": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+      "vnextCiRun46832165179": {
+        "conclusion": "success",
+        "verifyVnext": "success",
+        "verifyVnextWindows": "success",
+        "deployProduction": "skipped"
+      },
+      "rootCiRun46832166362": {
+        "conclusion": "failure",
+        "passedJobs": 8,
+        "cancelledJobs": 1,
+        "cancelledJobName": "macos-latest / Node 24.x",
+        "cancelledJobId": 143356111144,
+        "logsAvailable": false
+      }
+    }
+  },
+  "rawLogs": [
+    "evidence/raw-logs/f09a-task-inventory-and-gateway-probes.log",
+    "evidence/raw-logs/f09a-github-ci-and-predeploy-audit.log",
+    "evidence/raw-logs/f09a-ws2-baseline-and-non-impact.log"
+  ]
+}
