@@ -1,0 +1,66 @@
+# Sanitized Workstation-2 Production Baseline & Post-Test Non-Impact / Cleanup Snapshot
+# Candidate SHA: c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+# Production Baseline SHA: 983bce1afe10c996632320c9a45a5573fdb71090
+
+=== PRE-TEST BASELINE (2026-12-02T17:30+08:00) ===
+
+[Production Processes]
+ProcessId=19008 | ParentProcessId=2884  | Name=wscript.exe | CreationDate=2026-11-27 12:01:37 | CommandLine="C:\Windows\System32\wscript.exe" "<PROD_RELEASE_DIR>\vnext\scripts\windows\launch-daemon.vbs"
+ProcessId=24320 | ParentProcessId=19008 | Name=node.exe    | CreationDate=2026-11-27 12:01:37 | CommandLine="C:\Program Files\nodejs\node.exe" "<PROD_RELEASE_DIR>\vnext\scripts\windows\agent-daemon.js"
+ProcessId=4108  | ParentProcessId=24320 | Name=node.exe    | CreationDate=2026-11-27 12:01:38 | CommandLine="C:\Program Files\nodejs\node.exe" <PROD_RELEASE_DIR>\vnext\dist\cli\agent-cli.js
+
+[Production Scheduled Task]
+TaskName=DevSpaceUltra_LocalAgent | State=Running | LastRunTime=2026-11-27 12:01:37 | LastTaskResult=267009 (0x41301 SCHED_S_TASK_RUNNING)
+Action: C:\Windows\System32\wscript.exe "<PROD_RELEASE_DIR>\vnext\scripts\windows\launch-daemon.vbs"
+WorkingDirectory: <PROD_RELEASE_DIR>\vnext\scripts\windows
+
+[Production TCP Connection (OwningProcess=4108)]
+LocalAddress=[<REDACTED_LOCAL_IPV6>] LocalPort=63519 RemoteAddress=[<CLOUDFLARE_EDGE_IPV6>] RemotePort=443 State=Established OwningProcess=4108
+
+[~/.devspace-ultra Metadata Snapshot]
+2026-11-27 12:01:38 | 1   | agent-control
+2026-11-27 12:01:38 | 1   | agent-locks
+2026-11-27 12:02:49 | 1   | <REDACTED_DEVICE_HASH>.<REDACTED_IPC_ID>.ipc
+2026-11-27 12:01:38 | 722 | <REDACTED_DEVICE_HASH>.control.json
+2026-11-27 12:01:38 | 124 | <REDACTED_DEVICE_HASH>.daemon.lock
+2026-11-27 12:01:38 | 116 | <REDACTED_DEVICE_HASH>.lock
+
+[devspace-ultra-config Metadata Snapshot]
+2026-11-26 13:43:21 | 1    | logs
+2026-11-25 17:39:15 | 526  | .env
+2026-11-27 12:01:25 | 2181 | projects.json
+2026-11-27 12:01:38 | 4226 | logs\agent-daemon.log
+
+=== POST-TEST VERIFICATION (2026-12-02T17:34:53+08:00) ===
+
+[Production Processes]
+ProcessId=19008 | ParentProcessId=2884  | Name=wscript.exe | CreationDate=2026-11-27 12:01:37 | CommandLine="C:\Windows\System32\wscript.exe" "<PROD_RELEASE_DIR>\vnext\scripts\windows\launch-daemon.vbs"
+ProcessId=24320 | ParentProcessId=19008 | Name=node.exe    | CreationDate=2026-11-27 12:01:37 | CommandLine="C:\Program Files\nodejs\node.exe" "<PROD_RELEASE_DIR>\vnext\scripts\windows\agent-daemon.js"
+ProcessId=4108  | ParentProcessId=24320 | Name=node.exe    | CreationDate=2026-11-27 12:01:38 | CommandLine="C:\Program Files\nodejs\node.exe" <PROD_RELEASE_DIR>\vnext\dist\cli\agent-cli.js
+Remaining test node.exe processes: 0
+
+[Production Scheduled Task]
+TaskName=DevSpaceUltra_LocalAgent | State=Running | LastRunTime=2026-11-27 12:01:37 | LastTaskResult=267009 (0x41301 SCHED_S_TASK_RUNNING)
+Remaining test HealthMonitor/F08 scheduled tasks: 0
+
+[Production TCP Connection (OwningProcess=4108)]
+LocalAddress=<REDACTED_LOCAL_IPV4> LocalPort=60229 RemoteAddress=<CLOUDFLARE_EDGE_IPV4> RemotePort=443 State=Established OwningProcess=4108
+
+[~/.devspace-ultra Metadata Snapshot]
+2026-11-27 12:01:38 | 1   | agent-control
+2026-11-27 12:01:38 | 1   | agent-locks
+2026-11-27 12:02:49 | 1   | <REDACTED_DEVICE_HASH>.<REDACTED_IPC_ID>.ipc
+2026-11-27 12:01:38 | 722 | <REDACTED_DEVICE_HASH>.control.json
+2026-11-27 12:01:38 | 124 | <REDACTED_DEVICE_HASH>.daemon.lock
+2026-11-27 12:01:38 | 116 | <REDACTED_DEVICE_HASH>.lock
+
+[devspace-ultra-config Metadata Snapshot]
+2026-11-26 13:43:21 | 1    | logs
+2026-11-25 17:39:15 | 526  | .env
+2026-11-27 12:01:25 | 2181 | projects.json
+2026-11-27 12:01:38 | 4226 | logs\agent-daemon.log
+
+[Cleanup & Git Isolation Check]
+Leftover dsu-* directories in USERPROFILE: 0
+Leftover dsu-* directories in TEMP: 0
+Post-restore git status --short in <ISOLATED_WORKTREE>: clean (0 modified tracked files, 0 untracked files)

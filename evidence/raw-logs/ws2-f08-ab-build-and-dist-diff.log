@@ -1,0 +1,31 @@
+# Sanitized Workstation-2 F08-A/B Environment, Build & Dist Diff Output
+# Executed in: <ISOLATED_WORKTREE>\vnext
+# Candidate SHA: c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+# Executed At: 2026-12-02T17:33:07+08:00
+
+=== ENVIRONMENT CHECK ===
+win32/arm64 v24.18.0
+npm: 11.16.0
+git: git version 2.55.0.windows.2
+Windows PowerShell: 5.1.28000.2804
+OS: Microsoft Windows 11 Pro (10.0.28000, ARM 64-bit Processor)
+CPU: NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU) (Architecture=12, AddressWidth=64, NumberOfCores=20, NumberOfLogicalProcessors=20)
+Node Executable: C:\Program Files\nodejs\node.exe | win32/arm64 v24.18.0
+
+=== NPM INSTALL ===
+Command: npm install --ignore-scripts --no-audit --no-fund
+added 105 packages in 1s
+EXIT_NPM_INSTALL=0
+
+=== NPM RUN BUILD ===
+Command: npm run build
+> devspace-ultra@2.1.0 build
+> tsc
+EXIT_BUILD=0
+
+=== DIST DIFF GATE ===
+Command: git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
+warning: in the working copy of 'vnext/dist/cli/agent-cli.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/gateway-durable-object.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/client.js', LF will be replaced by CRLF the next time Git touches it
+EXIT_DIST_DIFF=0

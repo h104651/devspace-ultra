@@ -1,0 +1,38 @@
+# Sanitized Workstation-2 Issue #29 Focused Acceptance Test Output
+# Command: npx --no-install ts-node tests/run-issue29-windows-tests.ts
+# Executed in: <ISOLATED_WORKTREE>\vnext
+# Candidate SHA: c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+# Completed At: 2026-12-02T17:34:41+08:00 (09:34:41Z)
+
+Issue #29 isolated verification: win32/arm64 v24.18.0
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Failed to hydrate durable session authority: Error: injected authority storage failure
+    at Object.ctx.storage.get (<ISOLATED_WORKTREE>\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1005:55)
+    at GatewayDurableObject.initializeFromDurableStorage (<ISOLATED_WORKTREE>\vnext\src\cloudflare\gateway-durable-object.ts:239:50)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 2/3 after 120000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 3/3 after 300000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT] Session rejected by gateway (SESSION_FENCED: Authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: test); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Unknown policy); restart manually after resolving duplicate or revoked identity.
+Failed to load task file corrupted-task.json: SyntaxError: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+    at JSON.parse (<anonymous>)
+    at TaskStore.loadAll (<ISOLATED_WORKTREE>\vnext\src\storage\task-store.ts:77:44)
+    at new TaskStore (<ISOLATED_WORKTREE>\vnext\src\storage\task-store.ts:49:14)
+    at runConnectionLifecycleFencingTests (<ISOLATED_WORKTREE>\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1285:21)
+    at processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async main (<ISOLATED_WORKTREE>\vnext\tests\run-issue29-windows-tests.ts:10:20)
+Connection Lifecycle & Session Fencing Tests: 42 passed, 0 failed
+
+runConnectionLifecycleFencingTests: {"passed":42,"failed":0}
+runWindowsServiceDaemonIntegrationTests: {"passed":7,"failed":0}
+Issue #29 total: {"passed":55,"failed":0}
+EXIT_ISSUE29_TESTS=0
+DURATION_MS=82795

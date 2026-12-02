@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "acceptanceId": "F08-Workstation2-ARM64-Focused-Acceptance",
+  "repository": "h104651/devspace-ultra",
+  "prNumber": 30,
+  "candidateBranch": "fix/vnext-issue-29-session-recovery",
+  "candidateHeadSha": "c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+  "productionBaselineSha": "983bce1afe10c996632320c9a45a5573fdb71090",
+  "evidenceBranch": "evidence/issue29-arm64-acceptance",
+  "hostRole": "Workstation-2",
+  "executedAt": "2026-12-02T17:34:41+08:00",
+  "verdict": "PASS",
+  "environment": {
+    "osCaption": "Microsoft Windows 11 Pro",
+    "osVersion": "10.0.28000",
+    "osBuild": "28000",
+    "osArchitecture": "ARM 64-bit Processor",
+    "cpuName": "NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU)",
+    "cpuArchitectureCode": 12,
+    "cpuAddressWidth": 64,
+    "cpuCores": 20,
+    "cpuLogicalProcessors": 20,
+    "nodeVersion": "v24.18.0",
+    "nodePlatform": "win32",
+    "nodeArch": "arm64",
+    "npmVersion": "11.16.0",
+    "gitVersion": "git version 2.55.0.windows.2",
+    "windowsPowerShell51Version": "5.1.28000.2804"
+  },
+  "commands": [
+    {
+      "name": "node_arch_check",
+      "command": "node -p \"process.platform + '/' + process.arch + ' ' + process.version\"",
+      "exitCode": 0,
+      "output": "win32/arm64 v24.18.0"
+    },
+    {
+      "name": "npm_install",
+      "command": "npm install --ignore-scripts --no-audit --no-fund",
+      "exitCode": 0,
+      "packagesAdded": 105
+    },
+    {
+      "name": "npm_build",
+      "command": "npm run build",
+      "exitCode": 0
+    },
+    {
+      "name": "dist_diff_gate",
+      "command": "git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js",
+      "exitCode": 0
+    },
+    {
+      "name": "issue29_windows_tests",
+      "command": "npx --no-install ts-node tests/run-issue29-windows-tests.ts",
+      "exitCode": 0,
+      "durationMs": 82795,
+      "passed": 55,
+      "failed": 0,
+      "blocked": 0
+    }
+  ],
+  "suiteBreakdown": [
+    {
+      "suite": "Unit: Windows Agent Service Standardization & Security (runWindowsServiceStandardizationUnitTests)",
+      "passed": 6,
+      "failed": 0
+    },
+    {
+      "suite": "Integration: Connection Lifecycle & Session Fencing T01-T24 (runConnectionLifecycleFencingTests)",
+      "passed": 42,
+      "failed": 0
+    },
+    {
+      "suite": "Integration: Windows Service Daemon & IPC Lifecycle (runWindowsServiceDaemonIntegrationTests)",
+      "passed": 7,
+      "failed": 0
+    }
+  ],
+  "totals": {
+    "issue29WindowsSubset": {
+      "passed": 55,
+      "failed": 0,
+      "blocked": 0
+    }
+  },
+  "excludedByScope": [
+    "Full 648-test regression suite (npm test) — already passed on Workstation-1 at candidate c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+    "Real-time 30m, 8m (60+120+300s), and 5m soak/cooldown/alert tests — already passed on Workstation-1 at candidate c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+    "Production Cloudflare Gateway deployment and live production Agent restart/modification"
+  ],
+  "productionBaseline": {
+    "scheduledTaskName": "DevSpaceUltra_LocalAgent",
+    "scheduledTaskStateBefore": "Running",
+    "scheduledTaskStateAfter": "Running",
+    "scheduledTaskLastRunTime": "2026-11-27T12:01:37+08:00",
+    "scheduledTaskLastTaskResult": 267009,
+    "launcherWscriptPid": 19008,
+    "launcherWscriptCreationDate": "2026-11-27T12:01:37+08:00",
+    "daemonNodePid": 24320,
+    "daemonNodeCreationDate": "2026-11-27T12:01:37+08:00",
+    "agentCliNodePid": 4108,
+    "agentCliNodeCreationDate": "2026-11-27T12:01:38+08:00",
+    "agentTcp443EstablishedBefore": true,
+    "agentTcp443EstablishedAfter": true,
+    "processesRestarted": false,
+    "productionFilesModified": false,
+    "productionNonImpactVerified": true
+  },
+  "rawLogs": [
+    "evidence/raw-logs/ws2-f08-ab-build-and-dist-diff.log",
+    "evidence/raw-logs/ws2-f08-b-issue29-windows-tests.log",
+    "evidence/raw-logs/ws2-f08-c-baseline-and-post-non-impact.log"
+  ],
+  "cleanupReceipt": "ISSUE29_WORKSTATION2_CLEANUP_RECEIPT.json"
+}

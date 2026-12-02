@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "acceptanceId": "F08-Workstation2-ARM64-Focused-Acceptance",
+  "hostRole": "Workstation-2",
+  "candidateHeadSha": "c8b1359e661f357e06f1adbe6baaf2a030fa7de2",
+  "verifiedAt": "2026-12-02T17:35:30+08:00",
+  "productionScheduledTaskVerifiedUntouched": {
+    "taskName": "DevSpaceUltra_LocalAgent",
+    "state": "Running",
+    "lastRunTime": "2026-11-27T12:01:37+08:00",
+    "lastTaskResult": 267009
+  },
+  "productionProcessesVerifiedUntouched": [
+    {
+      "name": "wscript.exe",
+      "pid": 19008,
+      "parentPid": 2884,
+      "creationDate": "2026-11-27T12:01:37+08:00",
+      "role": "launch-daemon.vbs"
+    },
+    {
+      "name": "node.exe",
+      "pid": 24320,
+      "parentPid": 19008,
+      "creationDate": "2026-11-27T12:01:37+08:00",
+      "role": "agent-daemon.js"
+    },
+    {
+      "name": "node.exe",
+      "pid": 4108,
+      "parentPid": 24320,
+      "creationDate": "2026-11-27T12:01:38+08:00",
+      "role": "agent-cli.js"
+    }
+  ],
+  "productionMetadataUnchanged": {
+    "controlAndLockDir": "~/.devspace-ultra (6 entries, unchanged timestamps & sizes)",
+    "configDir": "AppData/Local/devspace-ultra-config (4 entries, unchanged timestamps & sizes)"
+  },
+  "remainingTestScheduledTasks": [],
+  "remainingTestNodeProcesses": [],
+  "remainingDsuDirsInUserProfile": [],
+  "remainingDsuDirsInTemp": [],
+  "isolatedWorktreeRestoredClean": true
+}
