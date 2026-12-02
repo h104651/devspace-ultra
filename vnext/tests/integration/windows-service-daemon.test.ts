@@ -382,6 +382,28 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(health.phase, 'FAIL_CLOSED');
       assert.strictEqual(health.reason, 'POLICY_REJECTED');
       assert.strictEqual(health.exitCode, 12);
+      // The recovery reservation survives creating a new worker-side store.
+      const { createSessionRecoveryBudget } = require(path.join(VNEXT_ROOT, 'scripts', 'windows', 'session-recovery-budget.js'));
+      let now = 1_000_000;
+      let owner = true;
+      const reopen = () => createSessionRecoveryBudget(dirs.controlDir, reg.deviceId, () => owner, () => now);
+      assert.strictEqual(reopen().initialDelay(), 0);
+      assert.deepStrictEqual(reopen().reserve(false), { count: 1, delay: 60_000 });
+      assert.strictEqual(reopen().initialDelay(), 60_000);
+      assert.throws(() => reopen().reserve(false));
+      now += 60_000;
+      assert.deepStrictEqual(reopen().reserve(false), { count: 2, delay: 120_000 });
+      now += 120_000;
+      assert.deepStrictEqual(reopen().reserve(false), { count: 3, delay: 300_000 });
+      now += 300_000;
+      assert.strictEqual(reopen().reserve(false), undefined);
+      assert.deepStrictEqual(reopen().reserve(true), { count: 1, delay: 60_000 });
+      owner = false;
+      assert.throws(() => reopen().initialDelay());
+      owner = true;
+      const budgetFile = controlPathFor(dirs.controlDir, reg.deviceId).replace('.control.json', '.session-recovery.json');
+      fs.writeFileSync(budgetFile, '{broken');
+      assert.throws(() => reopen().initialDelay());
       assert.ok(!JSON.stringify(health).includes(reg.token));
       assert.strictEqual(fs.existsSync(lockPathFor(dirs.lockDir, reg.deviceId)), false);
       passed++;

@@ -112,6 +112,9 @@ async function main() {
   let lockPath = '';
   let lockOwner = '';
   let retainLock = false;
+  const recoveryArgIndex = process.argv.indexOf('--session-recovery-dir', 2);
+  const recoveryDir = recoveryArgIndex >= 0 ? process.argv[recoveryArgIndex + 1] : undefined;
+  let recoveryBudget : { reserve: (stable: boolean) => { count: number; delay: number } | undefined; initialDelay: () => number } | undefined;
 
   const defaultShutdownTimeoutMs = Math.min(
     30000,
@@ -158,6 +161,7 @@ async function main() {
       projectsConfigFile: projectsConfigFile ? path.resolve(projectsConfigFile) : undefined,
       allowedWorkspaces,
       allowRawShell,
+      reserveFenceRecovery: recoveryDir ? (stable: boolean) => recoveryBudget?.reserve(stable) : undefined,
       onPolicyRejected: (policyReason: string) => {
         void performShutdown(`gateway policy rejection (${redactSensitiveLogLine(policyReason)})`, {
           timeoutMs: 3000,
@@ -218,9 +222,21 @@ async function main() {
     } catch { /* Leave an unverifiable lock intact. */ }
   });
 
-  agent.start();
+  let initialDelay = 0;
+  if (recoveryArgIndex >= 0) {
+    try {
+      if (!recoveryDir || !path.isAbsolute(recoveryDir)) throw new Error('Invalid recovery state directory');
+      const { createSessionRecoveryBudget } = require('../../scripts/windows/session-recovery-budget.js');
+      recoveryBudget = createSessionRecoveryBudget(recoveryDir, deviceId, () => fs.readFileSync(lockPath, 'utf8') === lockOwner);
+      initialDelay = recoveryBudget.initialDelay();
+    } catch {
+      console.error('[AGENT][CONFIG_ERROR] Session recovery state could not be verified; operator audit required.');
+      process.exit(AGENT_EXIT_CODES.CONFIG_ERROR);
+    }
+  }
+  agent.start(initialDelay);
   console.log(`[AGENT] Lock acquired: ${lockPath} (pid=${process.pid})`);
-  console.log('[AGENT] Local Agent connected outbound. Waiting for tasks...');
+  console.log('[AGENT] Local Agent started; awaiting gateway registration.');
 
   try {
     if (typeof process.send === 'function') {

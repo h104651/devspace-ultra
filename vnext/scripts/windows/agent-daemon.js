@@ -329,7 +329,7 @@ function main() {
 
     const launchTime = Date.now();
     logger.log(`[DAEMON] Starting agent-cli process (lockPath=${lockPath})...`);
-    const child = spawn(process.execPath, [entryScript], {
+    const child = spawn(process.execPath, [entryScript, '--session-recovery-dir', controlDir], {
       cwd: cfg.configDir,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

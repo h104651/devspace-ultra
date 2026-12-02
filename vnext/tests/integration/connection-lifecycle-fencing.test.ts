@@ -15,6 +15,7 @@ import { LeaseMonitor } from '../../src/gateway/lease-monitor';
 import { ConnectionManager } from '../../src/gateway/connection-manager';
 import { AuditLogger } from '../../src/security/audit-logger';
 import { LocalAgentClient } from '../../src/local-agent/client';
+import { WebSocketServer } from 'ws';
 import {
   isSessionHealthy,
   HEARTBEAT_TTL_MS,
@@ -1043,6 +1044,50 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
   } catch (err) {
     console.error('Issue #29 recovery budget FAILED:', err);
     failed++;
+  }
+
+  // Real loopback WebSockets: ERROR-only, close-only, both, and conflicting terminal close.
+  for (const scenario of ['error-only', 'close-only', 'both', 'conflict', 'terminal-first', 'unknown-policy']) {
+    let server: WebSocketServer | undefined;
+    let client: LocalAgentClient | undefined;
+    try {
+      server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+      await new Promise<void>((resolve, reject) => { server!.once('listening', resolve); server!.once('error', reject); });
+      const address = server.address() as { port: number };
+      const delays: number[] = [];
+      const rejections: string[] = [];
+      server.on('connection', ws => ws.on('message', raw => {
+        if (JSON.parse(raw.toString()).type !== 'AGENT_REGISTER') return;
+        ws.send(JSON.stringify({ type: 'AGENT_REGISTERED', deviceId: 'recovery-loopback', sessionId: 'fixture' }));
+        if (scenario === 'terminal-first') ws.send(JSON.stringify({ type: 'ERROR', error: 'DEVICE_REVOKED: test' }));
+        if (['error-only', 'both', 'conflict', 'terminal-first'].includes(scenario)) ws.send(JSON.stringify({ type: 'ERROR', error: 'SESSION_FENCED: Authority missing' }));
+        if (scenario === 'conflict') ws.close(1008, 'Device revoked');
+        else if (scenario === 'unknown-policy') ws.close(1008, 'Unknown policy');
+        else if (scenario === 'close-only' || scenario === 'both') ws.close(1008, 'Session fenced: authority missing');
+      }));
+      client = new LocalAgentClient({ gatewayUrl: 'ws://127.0.0.1:' + address.port, deviceId: 'recovery-loopback', token: 'fixture', onPolicyRejected: reason => rejections.push(reason) });
+      (client as any).scheduleReconnect = (delay: number) => delays.push(delay);
+      client.start();
+      const deadline = Date.now() + 5000;
+      while (!delays.length && !rejections.length && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      if (['error-only', 'close-only', 'both'].includes(scenario)) {
+        assert.deepStrictEqual(delays, [60_000], scenario);
+        assert.deepStrictEqual(rejections, [], scenario);
+      } else {
+        assert.deepStrictEqual(delays, [], scenario);
+        assert.strictEqual(rejections.length, 1, scenario);
+      }
+      passed++;
+    } catch (err) {
+      console.error('Issue #29 loopback ' + scenario + ' FAILED:', err);
+      failed++;
+    } finally {
+      await client?.stop();
+      if (server) {
+        for (const peer of server.clients) peer.terminate();
+        await new Promise<void>(resolve => server!.close(() => resolve()));
+      }
+    }
   }
 
   // R06/R07: an assignment may already have side effects even if ACK/RUNNING is lost.
