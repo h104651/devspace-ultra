@@ -819,3 +819,16 @@ export function getCanonicalToolsList(): McpToolDefinition[] {
   ];
 }
 
+export const STAGED_TOOLCHAIN_TOOL: McpToolDefinition = {
+    name: 'local_staged_toolchain',
+    description: 'Submit an explicitly provisioned fixed offline toolchain profile and its approved artifacts on one device. Requires literal tasks:submit and the matching local execution scope. No arbitrary paths, commands or arguments.',
+    inputSchema: {
+        type: 'object',
+        properties: {
+            targetDeviceId: { type: 'string' }, clientRequestId: { type: 'string' },
+            projectId: { type: 'string' }, profileId: { type: 'string' }
+        },
+        required: ['targetDeviceId', 'clientRequestId', 'projectId', 'profileId'],
+        additionalProperties: false
+    }
+};

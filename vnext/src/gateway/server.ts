@@ -16,6 +16,7 @@ import { SwarmOrchestrator } from '../swarm/swarm-orchestrator';
 import { ConnectionManager } from './connection-manager';
 import { LeaseMonitor } from './lease-monitor';
 import { TaskRouter } from './task-router';
+import type { StagedToolchainRule } from './staged-toolchain-admission';
 import { McpHandlers, McpCallerContext } from '../mcp/handlers';
 import * as tools from '../mcp/tools';
 import { REMOTE_TASK_WAIT_TOOL, handleRemoteTaskWait } from '../mcp/reliability-tools';
@@ -31,6 +32,7 @@ export interface GatewayServerConfig {
   kaggleMockMode?: boolean;
   kagglePollIntervalMs?: number;
   enableStagedArtifactTransfer?: boolean;
+  stagedToolchainRules?: readonly StagedToolchainRule[];
 }
 
 export class GatewayServer {
@@ -76,7 +78,8 @@ export class GatewayServer {
       this.killSwitch,
       this.auditLogger,
       this.connectionManager,
-      this.authManager
+      this.authManager,
+      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined
     );
     this.mcpHandlers = new McpHandlers(this);
     this.app = express();
@@ -122,7 +125,7 @@ export class GatewayServer {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL];
+    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
   }
 
   private async callTool(name: string, args: any, caller: McpCallerContext): Promise<any> {
@@ -162,6 +165,7 @@ export class GatewayServer {
       case 'local_create_directory': return this.mcpHandlers.handleLocalCreateDirectory(args, caller);
       case 'local_git_status': return this.mcpHandlers.handleLocalGitStatus(args, caller);
       case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
+      case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
       case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
       case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
       case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);

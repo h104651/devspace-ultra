@@ -172,6 +172,8 @@ export class ConnectionManager {
         if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true)) return false;
         if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision) return false;
         const requiredScope = ScopeChecker.getRequiredScopeForCapability(cap);
+        if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+          return auth.payload!.scopes.includes(requiredScope);
         return ScopeChecker.hasScope(auth.payload!.scopes, requiredScope);
       });
 
@@ -212,7 +214,7 @@ export class ConnectionManager {
         sessionId,
         supportsAttemptFencing: msg.supportsAttemptFencing === true,
         supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
+        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
         executionPolicyRevision,
         ...reconnectIdentity,
         deviceId: authoritativeDeviceId,

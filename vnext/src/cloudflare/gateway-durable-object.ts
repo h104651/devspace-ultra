@@ -39,6 +39,7 @@ export interface Env {
   GATEWAY_DO: any;
   ARTIFACTS_R2?: R2Bucket;
   STAGED_ARTIFACT_TRANSFER_ENABLED?: string;
+  STAGED_TOOLCHAIN_RULES_JSON?: string;
   MASTER_SECRET?: string;
   ADMIN_SECRET?: string;
   PUBLIC_BASE_URL?: string;
@@ -169,6 +170,8 @@ export class GatewayDurableObject {
             capabilities: att.capabilities || [],
             executionPolicyRevision: att.executionPolicyRevision,
             supportsExecutionCancellation: att.supportsExecutionCancellation === true,
+            supportsAttemptFencing: att.supportsAttemptFencing === true,
+            supportsArtifactTransfer: !!this.artifactTransfer && att.supportsArtifactTransfer === true,
             connectedAt: att.connectedAt || now,
             lastHeartbeatAt: lastHb,
             socket: ws
@@ -191,7 +194,8 @@ export class GatewayDurableObject {
       this.killSwitch,
       this.auditLogger,
       connectionManagerFacade,
-      this.authManager
+      this.authManager,
+      this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined
     );
 
     const gatewayFacade: any = {
@@ -1251,6 +1255,8 @@ export class GatewayDurableObject {
           if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true)) return false;
           if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision) return false;
           const requiredScope = ScopeChecker.getRequiredScopeForCapability(cap);
+          if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+            return val.payload!.scopes.includes(requiredScope);
           return ScopeChecker.hasScope(val.payload!.scopes, requiredScope);
         });
 
@@ -1300,7 +1306,7 @@ export class GatewayDurableObject {
           sessionId: newSessionId,
           supportsAttemptFencing: msg.supportsAttemptFencing === true,
           supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
+          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
           executionPolicyRevision,
           ...reconnectIdentity,
           deviceId: authoritativeDeviceId,
@@ -1339,7 +1345,7 @@ export class GatewayDurableObject {
           timestamp: Date.now(),
           deviceId: authoritativeDeviceId,
           sessionId: newSessionId,
-          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true
+          supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project')
         }));
         return;
       }
@@ -1625,7 +1631,7 @@ export class GatewayDurableObject {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL];
+    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
   }
 
   private requireSwarmScope(auth: TokenPayload): void {
@@ -1842,6 +1848,7 @@ export class GatewayDurableObject {
             case 'local_create_directory': result = await this.mcpHandlers.handleLocalCreateDirectory(args, caller); break;
             case 'local_git_status': result = await this.mcpHandlers.handleLocalGitStatus(args, caller); break;
             case 'local_git_read': result = await this.mcpHandlers.handleLocalGitRead(args, caller); break;
+            case 'local_staged_toolchain': result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller); break;
             case 'local_run_tests': result = await this.mcpHandlers.handleLocalRunTests(args, caller); break;
             case 'local_build_project': result = await this.mcpHandlers.handleLocalBuildProject(args, caller); break;
             case 'swarm_dispatch': result = await this.mcpHandlers.handleSwarmDispatch(args, caller); break;

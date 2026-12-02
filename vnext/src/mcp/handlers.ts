@@ -2795,6 +2795,11 @@ export class McpHandlers {
     }, auth.scopes, auth.subjectId);
   }
 
+  public async handleLocalStagedToolchain(args: unknown, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    return this.gateway.taskRouter.submitStagedToolchain(args, auth.scopes, auth.subjectId);
+  }
+
   public async handleLocalRunTests(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'local:execute:test');

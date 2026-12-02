@@ -159,6 +159,8 @@ class GatewayDurableObject {
                         capabilities: att.capabilities || [],
                         executionPolicyRevision: att.executionPolicyRevision,
                         supportsExecutionCancellation: att.supportsExecutionCancellation === true,
+                        supportsAttemptFencing: att.supportsAttemptFencing === true,
+                        supportsArtifactTransfer: !!this.artifactTransfer && att.supportsArtifactTransfer === true,
                         connectedAt: att.connectedAt || now,
                         lastHeartbeatAt: lastHb,
                         socket: ws
@@ -176,7 +178,7 @@ class GatewayDurableObject {
                 });
             }
         };
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager, this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined);
         const gatewayFacade = {
             taskRouter: this.taskRouter,
             taskStore: this.taskStore,
@@ -1210,6 +1212,8 @@ class GatewayDurableObject {
                     if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision)
                         return false;
                     const requiredScope = scope_checker_1.ScopeChecker.getRequiredScopeForCapability(cap);
+                    if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+                        return val.payload.scopes.includes(requiredScope);
                     return scope_checker_1.ScopeChecker.hasScope(val.payload.scopes, requiredScope);
                 });
                 // A healthy incumbent can only be replaced by the same authenticated process with a newer sequence.
@@ -1269,7 +1273,7 @@ class GatewayDurableObject {
                     sessionId: newSessionId,
                     supportsAttemptFencing: msg.supportsAttemptFencing === true,
                     supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
                     executionPolicyRevision,
                     ...reconnectIdentity,
                     deviceId: authoritativeDeviceId,
@@ -1302,7 +1306,7 @@ class GatewayDurableObject {
                     timestamp: Date.now(),
                     deviceId: authoritativeDeviceId,
                     sessionId: newSessionId,
-                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project')
                 }));
                 return;
             }
@@ -1570,7 +1574,7 @@ class GatewayDurableObject {
         return { payload };
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL];
+        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
     }
     requireSwarmScope(auth) {
         if (!scope_checker_1.ScopeChecker.hasScope(auth.scopes, 'swarm:dispatch')) {
@@ -1847,6 +1851,9 @@ class GatewayDurableObject {
                             break;
                         case 'local_git_read':
                             result = await this.mcpHandlers.handleLocalGitRead(args, caller);
+                            break;
+                        case 'local_staged_toolchain':
+                            result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller);
                             break;
                         case 'local_run_tests':
                             result = await this.mcpHandlers.handleLocalRunTests(args, caller);

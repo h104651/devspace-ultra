@@ -165,6 +165,8 @@ class ConnectionManager {
                 if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision)
                     return false;
                 const requiredScope = scope_checker_1.ScopeChecker.getRequiredScopeForCapability(cap);
+                if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+                    return auth.payload.scopes.includes(requiredScope);
                 return scope_checker_1.ScopeChecker.hasScope(auth.payload.scopes, requiredScope);
             });
             // Evict any prior connection for this device ID to maintain single active session
@@ -209,7 +211,7 @@ class ConnectionManager {
                 sessionId,
                 supportsAttemptFencing: msg.supportsAttemptFencing === true,
                 supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-                supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true,
+                supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
                 executionPolicyRevision,
                 ...reconnectIdentity,
                 deviceId: authoritativeDeviceId,

@@ -94,7 +94,7 @@ class GatewayServer {
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
         this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new artifact_chunks_1.FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined);
         this.leaseMonitor = new lease_monitor_1.LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined);
         this.mcpHandlers = new handlers_1.McpHandlers(this);
         this.app = (0, express_1.default)();
         this.httpServer = http.createServer(this.app);
@@ -144,7 +144,7 @@ class GatewayServer {
         return headers;
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL];
+        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : [])];
     }
     async callTool(name, args, caller) {
         switch (name) {
@@ -183,6 +183,7 @@ class GatewayServer {
             case 'local_create_directory': return this.mcpHandlers.handleLocalCreateDirectory(args, caller);
             case 'local_git_status': return this.mcpHandlers.handleLocalGitStatus(args, caller);
             case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
+            case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
             case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
             case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
             case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);
