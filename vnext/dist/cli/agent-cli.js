@@ -177,7 +177,7 @@ async function main() {
             onConnectionHealth: state => {
                 if (typeof process.send === 'function' && process.connected) {
                     try {
-                        process.send({ type: 'AGENT_CONNECTION_HEALTH', pid: process.pid, deviceId, state }, () => {});
+                        process.send({ type: 'AGENT_CONNECTION_HEALTH', pid: process.pid, deviceId, state }, () => { });
                     }
                     catch { }
                 }

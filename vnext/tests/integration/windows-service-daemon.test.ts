@@ -34,6 +34,21 @@ function invokeIpc(dirs: ReturnType<typeof createIsolatedDirs>, deviceId: string
   });
 }
 
+function invokeMonitor(dirs: ReturnType<typeof createIsolatedDirs>): Promise<{ code: number; report: any }> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'monitor-agent-health.js')],
+      { env: buildTestEnv(dirs), encoding: 'utf8', timeout: 90000, windowsHide: true },
+      (err, stdout) => {
+        try {
+          const report = JSON.parse(stdout.trim());
+          const code = err ? (err as any).code : 0;
+          if (!Number.isInteger(code)) throw err || new Error('Missing monitor exit code');
+          resolve({ code, report });
+        } catch (error) { reject(error); }
+      });
+  });
+}
+
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10000, intervalMs = 50): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -240,6 +255,13 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
         return st.ok && st.gatewayConnection?.recentAck === true;
       }, IS_WINDOWS ? 45000 : 20000, 250);
 
+      const monitorRunning = await invokeMonitor(dirs);
+      assert.strictEqual(monitorRunning.code, 0);
+      assert.strictEqual(monitorRunning.report.phase, 'HEALTHY');
+      const monitorPath = cp1.replace('.control.json', '.monitor-health.json');
+      assert.strictEqual(JSON.parse(fs.readFileSync(monitorPath, 'utf8')).phase, 'HEALTHY');
+      assert.ok(!JSON.stringify(monitorRunning.report).includes(reg1.token));
+
       // Verify unauthorized IPC token & arbitrary action rejection
       const badTokenResp = await sendRawIpc(ctrlJson.ipcEndpoint, JSON.stringify({ action: 'SHUTDOWN', token: 'wrong-token', deviceId: reg1.deviceId }) + '\n');
       assert.strictEqual(badTokenResp.ok, false);
@@ -277,6 +299,9 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(stopResult.lockRetained, false);
       assert.strictEqual(fs.existsSync(lp1), false);
       assert.strictEqual(fs.existsSync(cp1), false);
+      const monitorStopped = await invokeMonitor(dirs);
+      assert.strictEqual(monitorStopped.code, 0);
+      assert.strictEqual(monitorStopped.report.phase, 'EXPECTED_STOP');
 
       // Start second agent with another distinct AGENT_NAME in isolated configDir
       const dirs2 = createIsolatedDirs('dsu-svc-test1b-');
@@ -388,6 +413,10 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(health.phase, 'FAIL_CLOSED');
       assert.strictEqual(health.reason, 'POLICY_REJECTED');
       assert.strictEqual(health.exitCode, 12);
+      const monitorRevoked = await invokeMonitor(dirs);
+      assert.strictEqual(monitorRevoked.code, 1);
+      assert.strictEqual(monitorRevoked.report.phase, 'ALERT');
+      assert.strictEqual(monitorRevoked.report.reason, 'FAIL_CLOSED');
       // The recovery reservation survives creating a new worker-side store.
       const { createSessionRecoveryBudget } = require(path.join(VNEXT_ROOT, 'scripts', 'windows', 'session-recovery-budget.js'));
       let now = 1_000_000;
