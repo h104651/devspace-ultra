@@ -42,6 +42,7 @@ const artifact_transfer_coordinator_1 = require("./artifact-transfer-coordinator
 const artifact_transfer_protocol_1 = require("./artifact-transfer-protocol");
 const connection_health_policy_1 = require("./connection-health-policy");
 class ConnectionManager {
+    allowsStagedGitWriteDevice;
     agents = new Map();
     sockets = new Map();
     authManager;
@@ -49,7 +50,6 @@ class ConnectionManager {
     auditLogger;
     taskStore;
     artifactTransfer;
-    allowsStagedGitWriteDevice;
     constructor(authManager, killSwitch, auditLogger, taskStore, artifactTransfer, allowsStagedGitWriteDevice = () => false) {
         this.allowsStagedGitWriteDevice = allowsStagedGitWriteDevice;
         this.authManager = authManager;

@@ -16,6 +16,9 @@ import { withDurableGitFence, acquireDurableStagedFence } from '../../scripts/gi
 import { GitBranchAdapter, runGitBranchMutation } from '../../scripts/execute-git-branch-mutations';
 import { parseGitBranchIntent, checkGitBranchPreflight } from '../../scripts/plan-git-branch-mutations';
 import * as assert from 'assert';
+import { EventEmitter } from 'events';
+import { exchangeGitWriteCompletion } from '../../src/local-agent/git-write-completion';
+import type { GitWriteCompleteMessage } from '../../src/types/gateway';
 import { planOfflineRunners, buildGitReadArgs } from '../../scripts/plan-offline-runners';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -718,5 +721,41 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       passed++;
     } finally {fs.rmSync(root,{recursive:true,force:true});}
   } catch(err) {failed++;console.error('Smart HTTP pinned Git protocol regression:',err);}
+  try {
+    const request:GitWriteCompleteMessage={type:'GIT_WRITE_COMPLETE',messageId:'complete-1',taskId:'task-1',attemptId:'attempt-1',result:{operation:'git_branch_create',branch:'feat/fixture',head:'a'.repeat(40),projectId:'fixture'}};
+    const ack={type:'GIT_WRITE_ACK',messageId:request.messageId,taskId:request.taskId,attemptId:request.attemptId,ok:true};
+    class SocketFixture extends EventEmitter {
+      sent:string[]=[];
+      constructor(private readonly respond:(socket:SocketFixture,count:number)=>void){super();}
+      send(value:string){this.sent.push(value);this.respond(this,this.sent.length);}
+      reply(value:any){this.emit('message',Buffer.from(JSON.stringify(value)));}
+    }
+    // First ACK is lost, second is a stale attempt, third acknowledges the
+    // original immutable request. This must not launch another Git mutation.
+    const retry=new SocketFixture((socket,count)=>{
+      if(count===2)socket.reply({...ack,attemptId:'stale'});
+      if(count===3)socket.reply(ack);
+    });
+    await exchangeGitWriteCompletion(retry as any,request,()=>true,10);
+    assert.equal(retry.sent.length,3);
+    assert.ok(retry.sent.every(value=>value===JSON.stringify(request)));
+    assert.equal(retry.listenerCount('message'),0);assert.equal(retry.listenerCount('close'),0);
+    const lost=new SocketFixture(()=>{});
+    await assert.rejects(()=>exchangeGitWriteCompletion(lost as any,request,()=>true,10),/GIT_WRITE_ACK_UNCERTAIN/);
+    assert.equal(lost.sent.length,3);
+    assert.equal(lost.listenerCount('message'),0);assert.equal(lost.listenerCount('close'),0);
+    const closed=new SocketFixture(socket=>socket.emit('close'));
+    await assert.rejects(()=>exchangeGitWriteCompletion(closed as any,request,()=>true,10),/GIT_WRITE_ACK_UNCERTAIN/);
+    assert.equal(closed.sent.length,1);
+    const denied=new SocketFixture(socket=>socket.reply({...ack,ok:false}));
+    await assert.rejects(()=>exchangeGitWriteCompletion(denied as any,request,()=>true,10),/GIT_WRITE_ACK_DENIED/);
+    assert.equal(denied.sent.length,1);
+    let allowed=true;
+    const revoked=new SocketFixture(socket=>{allowed=false;socket.reply(ack);});
+    await assert.rejects(()=>exchangeGitWriteCompletion(revoked as any,request,()=>allowed,10),/GIT_WRITE_ACK_DENIED/);
+    assert.equal(revoked.sent.length,1);
+    console.log('STAGED_GIT_WRITE_ACK_RETRY_AND_FENCE PASS');
+    passed++;
+  } catch(err){failed++;console.error('Git write completion ACK regression:',err);}
   return {passed,failed};
 }

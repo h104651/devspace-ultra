@@ -100,8 +100,7 @@ class TaskRouter {
         if (inventory.total || inventory.summary.quarantinedLocalCount)
             throw new Error('STAGED_GIT_WRITE_RECONCILIATION_REQUIRED');
         const device = this.authManager?.getDevice?.(request.targetDeviceId);
-        const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter(agent =>
-            agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
+        const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter(agent => agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
             agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_write' &&
             typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
         if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_write') || eligible.length !== 1)
