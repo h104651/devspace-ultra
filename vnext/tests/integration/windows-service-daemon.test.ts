@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import { GatewayServer } from '../../src/gateway/server';
+import { redactSensitiveLogLine } from '../../src/local-agent/service-exit-codes';
 
 const VNEXT_ROOT = path.resolve(__dirname, '../..');
 const DAEMON_SCRIPT = path.join(VNEXT_ROOT, 'scripts', 'windows', 'agent-daemon.js');
@@ -49,6 +50,17 @@ function invokeMonitor(dirs: ReturnType<typeof createIsolatedDirs>): Promise<{ c
   });
 }
 
+function reportFixtureFailure(dirs: ReturnType<typeof createIsolatedDirs>, spawned: ChildProcess[]) {
+  // Logs are from synthetic fixtures only. Never print .env, IPC records or lock contents.
+  console.error('[FIXTURE_EXIT]', JSON.stringify(spawned.map(child => ({ exitCode: child.exitCode, signalCode: child.signalCode }))));
+  try {
+    const file = path.join(dirs.logDir, 'agent-daemon.log');
+    const log = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    const relevant = log.filter(line => /\[(DAEMON|AGENT)\]|\[STDERR\]/.test(line)).slice(-50);
+    for (const line of relevant) console.error('[FIXTURE_LOG]', redactSensitiveLogLine(line).slice(0, 1000));
+  } catch { console.error('[FIXTURE_LOG] unavailable'); }
+}
+
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10000, intervalMs = 50): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -85,8 +97,9 @@ function createIsolatedDirs(prefix: string) {
 }
 
 function buildTestEnv(dirs: ReturnType<typeof createIsolatedDirs>, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
+  // Windows spawn chooses the first case-insensitive duplicate environment key.
+  // Remove inherited aliases before inserting isolated paths; do not inherit agent credentials.
+  const overrides = {
     USERPROFILE: dirs.homeDir,
     HOME: dirs.homeDir,
     DEVSPACE_RELEASE_DIR: dirs.releaseDir,
@@ -96,6 +109,10 @@ function buildTestEnv(dirs: ReturnType<typeof createIsolatedDirs>, extra: Record
     DEVSPACE_AGENT_CONTROL_DIR: dirs.controlDir,
     ...extra
   };
+  const keys = new Set(Object.keys(overrides).map(key => key.toUpperCase()));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !keys.has(key.toUpperCase()) && !/^(DEVSPACE_|AGENT_|GATEWAY_URL$)/i.test(key)));
+  return { ...inherited, ...overrides };
 }
 
 function lockPathFor(lockDir: string, deviceId: string): string {
@@ -333,6 +350,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 1 (startup/IPC/duplicate/AGENT_NAME) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -374,6 +392,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 2 (lock conflict fail-closed) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       if (!(await cleanupIsolatedDirs(dirs, spawned))) failed++;
@@ -444,6 +463,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 3 (policy rejection fail-closed) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -502,6 +522,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 4 (network disconnect & reconnect) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -566,6 +587,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 5 (log rotation & circuit breaker) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       if (!(await cleanupIsolatedDirs(dirs, spawned))) failed++;
@@ -654,6 +676,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 6 (shutdown timeout with in-flight mutation) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.

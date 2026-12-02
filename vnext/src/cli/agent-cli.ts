@@ -236,8 +236,9 @@ async function main() {
       const { createSessionRecoveryBudget } = require('../../scripts/windows/session-recovery-budget.js');
       recoveryBudget = createSessionRecoveryBudget(recoveryDir, deviceId, () => fs.readFileSync(lockPath, 'utf8') === lockOwner);
       initialDelay = recoveryBudget.initialDelay();
-    } catch {
-      console.error('[AGENT][CONFIG_ERROR] Session recovery state could not be verified; operator audit required.');
+    } catch (err: any) {
+      const diagnostic = /^(IPC_ACL_INVALID|IPC_ACL_UNAVAILABLE|IPC_FILE_INVALID|IPC_PAYLOAD_TOO_LARGE)\b/.exec(err?.message || '')?.[1] || 'RECOVERY_STATE_UNVERIFIED';
+      console.error(`[AGENT][CONFIG_ERROR] Session recovery state could not be verified (${diagnostic}); operator audit required.`);
       process.exit(AGENT_EXIT_CODES.CONFIG_ERROR);
     }
   }

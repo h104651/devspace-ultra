@@ -13,3 +13,6 @@ An independent one-shot monitor uses authenticated STATUS, verifies expected ser
 
 ## Stage 6 acceptance candidate
 The first strict dist gate found one exact compiler whitespace difference in dist/cli/agent-cli.js (empty callback). Synchronized it without weakening the gate. Added Windows-hosted native service verification (architecture is reported, hosted x64 is not ARM64 evidence), parser checks, and real monitor subprocess checks during running, explicit stop and revoked-policy shutdown. Production deploy remains explicit, SHA-pinned and now requires both Linux and Windows verification jobs.
+
+## Native Windows CI follow-up
+Run 46828712133: Linux verification passed, hosted Windows x64 unit/fencing 48/48 passed, daemon 3/7 passed (startup, policy, reconnect and mutation shutdown failed). Actual worker failure cause is not yet established. Add redacted fixture-only error logs and explicit Windows case-insensitive test environment isolation; retain all assertions, ACL restrictions and the Windows release gate. No production action.
