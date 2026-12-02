@@ -16,3 +16,6 @@ The first strict dist gate found one exact compiler whitespace difference in dis
 
 ## Native Windows CI follow-up
 Run 46828712133: Linux verification passed, hosted Windows x64 unit/fencing 48/48 passed, daemon 3/7 passed (startup, policy, reconnect and mutation shutdown failed). Actual worker failure cause is not yet established. Add redacted fixture-only error logs and explicit Windows case-insensitive test environment isolation; retain all assertions, ACL restrictions and the Windows release gate. No production action.
+
+## Native Windows failure remediation
+Run 46830764426 identified all four failures as IPC_ACL_INVALID in the sanitized worker, about 15 seconds after spawn; daemon private mailbox creation passed. Move durable budget ownership to daemon: validated cooldown passed as a bounded startup argument, reservation through private parent-child IPC only, worker PID/device/lock and disconnected state verified, one grant per registration, atomic reserve before reply, no reply/denial fails closed. Worker no longer launches PowerShell for this operation. Existing ACL checks remain mandatory in daemon. Actual ARM64 evidence and new CI required. The exact cause of PowerShell timing out inside the sanitized worker has not been independently established.

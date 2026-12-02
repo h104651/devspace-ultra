@@ -7,6 +7,7 @@ const crypto = require('crypto');
 
 const { resolveConfiguration, loadDotEnvFile } = require('./service-config');
 const { assertPrivateDirectory, assertPrivateFile, atomicJson, readBoundedJson, mailboxPath } = require('./ipc-security');
+const { createSessionRecoveryBudget } = require('./session-recovery-budget');
 
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -335,10 +336,20 @@ function main() {
 
   function startAgent() {
     if (isTerminating) return;
+    let recoveryBudget, initialDelay;
+    try {
+      recoveryBudget = createSessionRecoveryBudget(controlDir, deviceId, () => fs.readFileSync(ownerPath, 'utf8') === ownerRecord);
+      initialDelay = recoveryBudget.initialDelay();
+    } catch {
+      logger.log('[DAEMON][FAIL_CLOSED] Recovery state could not be verified.');
+      cleanupAndExit(0, 'FAIL_CLOSED', 'RECOVERY_STATE_UNVERIFIED', AGENT_EXIT_CODES.CONFIG_ERROR);
+      return;
+    }
+    let lastRecoveryRequest = null;
 
     const launchTime = Date.now();
     logger.log(`[DAEMON] Starting agent-cli process (lockPath=${lockPath})...`);
-    const child = spawn(process.execPath, [entryScript, '--session-recovery-dir', controlDir], {
+    const child = spawn(process.execPath, [entryScript, '--supervised-recovery-delay-ms', String(initialDelay)], {
       cwd: cfg.configDir,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -367,10 +378,30 @@ function main() {
 
     child.on('message', (msg) => {
       if (activeChild !== child || isTerminating) return;
+      if (msg && msg.type === 'SESSION_RECOVERY_RESERVE') {
+        if (msg.pid !== child.pid || msg.deviceId !== deviceId || typeof msg.stable !== 'boolean' ||
+            typeof msg.requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(msg.requestId)) return;
+        // Only one grant for each disconnected worker session; external STATUS/SHUTDOWN IPC cannot reserve.
+        if (lastRecoveryRequest !== null || connectionState !== 'DISCONNECTED') return;
+        lastRecoveryRequest = msg.requestId;
+        let reservation;
+        try {
+          const lock = readBoundedJson(lockPath, 4096);
+          if (lock.pid !== child.pid || lock.deviceId !== deviceId || !isProcessAlive(child.pid)) throw new Error('Worker ownership mismatch');
+          reservation = recoveryBudget.reserve(msg.stable);
+        } catch {
+          logger.log('[DAEMON][SESSION_RECOVERY] Durable reservation denied; operator audit required.');
+        }
+        try {
+          child.send({ type: 'SESSION_RECOVERY_RESULT', requestId: msg.requestId, ...(reservation || {}) }, () => {});
+        } catch {}
+        return;
+      }
       if (msg && msg.type === 'AGENT_CONNECTION_HEALTH') {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId ||
             !['CONNECTING', 'REGISTERED', 'HEARTBEAT_ACK', 'DISCONNECTED', 'RECONNECT_BACKOFF', 'FENCED', 'POLICY_REJECTED', 'STOPPED'].includes(msg.state)) return;
         connectionState = msg.state;
+        if (msg.state === 'REGISTERED') lastRecoveryRequest = null;
         if (msg.state === 'HEARTBEAT_ACK') {
           lastAckAt = new Date().toISOString();
           lastAckTick = performance.now();

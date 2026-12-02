@@ -436,7 +436,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(monitorRevoked.code, 1);
       assert.strictEqual(monitorRevoked.report.phase, 'ALERT');
       assert.strictEqual(monitorRevoked.report.reason, 'FAIL_CLOSED');
-      // The recovery reservation survives creating a new worker-side store.
+      // The recovery reservation survives reopening the daemon-owned store.
       const { createSessionRecoveryBudget } = require(path.join(VNEXT_ROOT, 'scripts', 'windows', 'session-recovery-budget.js'));
       let now = 1_000_000;
       let owner = true;

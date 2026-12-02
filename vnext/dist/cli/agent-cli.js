@@ -136,9 +136,41 @@ async function main() {
     let lockPath = '';
     let lockOwner = '';
     let retainLock = false;
-    const recoveryArgIndex = process.argv.indexOf('--session-recovery-dir', 2);
-    const recoveryDir = recoveryArgIndex >= 0 ? process.argv[recoveryArgIndex + 1] : undefined;
-    let recoveryBudget;
+    const recoveryArgIndex = process.argv.indexOf('--supervised-recovery-delay-ms', 2);
+    const supervised = recoveryArgIndex >= 0;
+    const initialDelay = supervised ? Number(process.argv[recoveryArgIndex + 1]) : 0;
+    if (supervised && (!process.connected || !Number.isInteger(initialDelay) || initialDelay < 0 || initialDelay > 300_000)) {
+        console.error('[AGENT][CONFIG_ERROR] Invalid supervised recovery startup');
+        process.exit(service_exit_codes_1.AGENT_EXIT_CODES.CONFIG_ERROR);
+    }
+    const reserveRecovery = (stable) => new Promise((resolve) => {
+        if (!process.connected || typeof process.send !== 'function')
+            return resolve(undefined);
+        const requestId = crypto.randomUUID();
+        const finish = (reservation) => {
+            clearTimeout(timer);
+            process.removeListener('message', onResponse);
+            resolve(reservation);
+        };
+        const onResponse = (msg) => {
+            if (msg?.type !== 'SESSION_RECOVERY_RESULT' || msg.requestId !== requestId)
+                return;
+            const count = msg.count;
+            const delay = msg.delay;
+            finish(Number.isInteger(count) && count >= 1 && count <= 3 && delay === [60_000, 120_000, 300_000][count - 1] ? { count, delay } : undefined);
+        };
+        const timer = setTimeout(() => finish(undefined), 25_000);
+        process.on('message', onResponse);
+        try {
+            process.send({ type: 'SESSION_RECOVERY_RESERVE', requestId, pid: process.pid, deviceId, stable }, err => {
+                if (err)
+                    finish(undefined);
+            });
+        }
+        catch {
+            finish(undefined);
+        }
+    });
     const defaultShutdownTimeoutMs = Math.min(30000, Math.max(500, Number(process.env.DEVSPACE_SHUTDOWN_TIMEOUT_MS) || 10000));
     const performShutdown = async (reason, options) => {
         if (isTerminating)
@@ -173,7 +205,7 @@ async function main() {
             projectsConfigFile: projectsConfigFile ? path.resolve(projectsConfigFile) : undefined,
             allowedWorkspaces,
             allowRawShell,
-            reserveFenceRecovery: recoveryDir ? (stable) => recoveryBudget?.reserve(stable) : undefined,
+            reserveFenceRecovery: supervised ? reserveRecovery : undefined,
             onConnectionHealth: state => {
                 if (typeof process.send === 'function' && process.connected) {
                     try {
@@ -245,21 +277,6 @@ async function main() {
         }
         catch { /* Leave an unverifiable lock intact. */ }
     });
-    let initialDelay = 0;
-    if (recoveryArgIndex >= 0) {
-        try {
-            if (!recoveryDir || !path.isAbsolute(recoveryDir))
-                throw new Error('Invalid recovery state directory');
-            const { createSessionRecoveryBudget } = require('../../scripts/windows/session-recovery-budget.js');
-            recoveryBudget = createSessionRecoveryBudget(recoveryDir, deviceId, () => fs.readFileSync(lockPath, 'utf8') === lockOwner);
-            initialDelay = recoveryBudget.initialDelay();
-        }
-        catch (err) {
-            const diagnostic = /^(IPC_ACL_INVALID|IPC_ACL_UNAVAILABLE|IPC_FILE_INVALID|IPC_PAYLOAD_TOO_LARGE)\b/.exec(err?.message || '')?.[1] || 'RECOVERY_STATE_UNVERIFIED';
-            console.error(`[AGENT][CONFIG_ERROR] Session recovery state could not be verified (${diagnostic}); operator audit required.`);
-            process.exit(service_exit_codes_1.AGENT_EXIT_CODES.CONFIG_ERROR);
-        }
-    }
     agent.start(initialDelay);
     console.log(`[AGENT] Lock acquired: ${lockPath} (pid=${process.pid})`);
     console.log('[AGENT] Local Agent started; awaiting gateway registration.');

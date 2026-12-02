@@ -21,7 +21,7 @@ export interface LocalAgentClientConfig {
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
   onPolicyRejected?: (reason: string) => void;
-  reserveFenceRecovery?: (stable: boolean) => { count: number; delay: number } | undefined;
+  reserveFenceRecovery?: (stable: boolean) => Promise<{ count: number; delay: number } | undefined>;
   onConnectionHealth?: (state: 'CONNECTING' | 'REGISTERED' | 'HEARTBEAT_ACK' | 'DISCONNECTED' | 'RECONNECT_BACKOFF' | 'FENCED' | 'POLICY_REJECTED' | 'STOPPED') => void;
 }
 
@@ -305,23 +305,30 @@ export class LocalAgentClient {
     if (!this.isRunning || this.isStopping || !wasRegistered || (error && error !== authorityMissing) || (!recoverableClose && !recoverableError)) return false;
     const now = performance.now();
     const stable = this.registeredSince !== undefined && this.lastHeartbeatAckAt !== undefined && now - this.registeredSince >= 30 * 60_000 && now - this.lastHeartbeatAckAt <= 45_000;
-    let delay: number | undefined;
-    try {
-      if (this.config?.reserveFenceRecovery) {
-        const reservation = this.config.reserveFenceRecovery(stable);
-        if (!reservation) return false;
+    if (this.config?.reserveFenceRecovery) {
+      // The supervisor owns the ACL-protected budget. No reconnect before a durable grant.
+      void this.config.reserveFenceRecovery(stable).then(reservation => {
+        if (!this.isRunning || this.isStopping) return;
+        if (!reservation) {
+          this.isRunning = false;
+          this.notifyPolicyRejected('SESSION_RECOVERY_BUDGET_UNAVAILABLE');
+          return;
+        }
         this.fenceRecoveryCount = reservation.count;
-        delay = reservation.delay;
-      } else {
-        if (stable) this.fenceRecoveryCount = 0;
-        delay = [60_000, 120_000, 300_000][this.fenceRecoveryCount];
-        if (delay === undefined) return false;
-        this.fenceRecoveryCount++;
-      }
-    } catch {
-      console.warn('[AGENT][SESSION_RECOVERY] Recovery state unavailable; stopping fail-closed');
-      return false;
+        this.legacyRetryAvailable = false;
+        this.scheduleReconnect(reservation.delay);
+      }).catch(() => {
+        if (!this.isRunning || this.isStopping) return;
+        this.isRunning = false;
+        this.notifyPolicyRejected('SESSION_RECOVERY_BUDGET_UNAVAILABLE');
+      });
+      return true;
     }
+    let delay: number | undefined;
+    if (stable) this.fenceRecoveryCount = 0;
+    delay = [60_000, 120_000, 300_000][this.fenceRecoveryCount];
+    if (delay === undefined) return false;
+    this.fenceRecoveryCount++;
     this.legacyRetryAvailable = false;
     console.warn(`[AGENT][SESSION_RECOVERY] Authority missing; retry ${this.fenceRecoveryCount}/3 after ${delay}ms`);
     this.scheduleReconnect(delay);
