@@ -450,12 +450,16 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
       const sock={readyState:1,serializeAttachment(value:any){attachment=structuredClone(value);},
         deserializeAttachment(){return attachment?structuredClone(attachment):null;},
         send(value:string){sent.push(JSON.parse(value));},close(){this.readyState=3;}};
+      let gitAttachment:any;
+      const gitSock={readyState:1,serializeAttachment(value:any){gitAttachment=structuredClone(value);},
+        deserializeAttachment(){return gitAttachment?structuredClone(gitAttachment):null;},
+        send(value:string){sent.push(JSON.parse(value));},close(){this.readyState=3;}};
       const context=()=>({storage:{sql:sqlite,get:async(key:string)=>authority.get(key),
         put:async(key:string,value:any)=>{authority.set(key,structuredClone(value));},
-        setAlarm:async()=>{},deleteAlarm:async()=>{}},getWebSockets:()=>[sock],
+        setAlarm:async()=>{},deleteAlarm:async()=>{}},getWebSockets:()=>[sock,gitSock],
         blockConcurrencyWhile:async(fn:()=>Promise<void>)=>{await fn();}});
       const bucket=new MockR2Bucket();
-      const environment={GATEWAY_DO:{},MASTER_SECRET:testMasterSecret,ARTIFACTS_R2:bucket,STAGED_ARTIFACT_TRANSFER_ENABLED:'true',STAGED_TOOLCHAIN_RULES_JSON:JSON.stringify([{actorId:'artifact-do-client',targetDeviceId:'artifact-do-fixture',projectId:'fixture',profileId:'npm_build',approvedArtifacts:['result.bin']}])};
+      const environment={GATEWAY_DO:{},MASTER_SECRET:testMasterSecret,ARTIFACTS_R2:bucket,STAGED_ARTIFACT_TRANSFER_ENABLED:'true',STAGED_TOOLCHAIN_RULES_JSON:JSON.stringify([{actorId:'artifact-do-client',targetDeviceId:'artifact-do-fixture',projectId:'fixture',profileId:'npm_build',approvedArtifacts:['result.bin']}]),STAGED_GIT_WRITE_RULES_JSON:JSON.stringify([{actorId:'git-do-client',targetDeviceId:'git-do-writer',projectId:'fixture',branches:['feat/fixture'],paths:['result.txt'],operations:['git_branch_create','git_stage']}])};
       try {
         let target=new GatewayDurableObject(context(),environment);
         await (target as any).ready;
@@ -522,6 +526,44 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
         assert.equal(replay.ok,true);assert.deepStrictEqual(replay.artifactIds,done.artifactIds);
         assert.equal(bucket.objects.size,1);
         console.log('STAGED_ARTIFACT_DO_SQLITE_WIRE PASS');
+        const gitDeviceId='git-do-writer',gitRevision='e'.repeat(32);
+        const writerToken=(target as any).authManager.generateToken(gitDeviceId,'device',['device:connect','local:git:write']).token;
+        const gitClient=(target as any).authManager.generateToken('git-do-client','client',['mcp:access','tasks:submit','tasks:read','local:git:write']).token;
+        const gitCall=async(value:any)=>{
+          sent.length=0;
+          await target.webSocketMessage(gitSock as any,JSON.stringify(value));
+          return sent[sent.length-1];
+        };
+        const gitReg=await gitCall({type:'AGENT_REGISTER',messageId:'git-register',timestamp:Date.now(),deviceId:gitDeviceId,
+          name:'fixture',platform:'windows',capabilities:['local:git_write'],token:writerToken,
+          supportsAttemptFencing:true,supportsGitWrite:true,executionPolicyRevision:gitRevision});
+        assert.equal(gitReg.supportsGitWrite,true);
+        const intent={projectId:'fixture',operation:'git_branch_create',expectedBranch:'main',expectedHead:'a'.repeat(40),branch:'feat/fixture'};
+        const request={targetDeviceId:gitDeviceId,clientRequestId:'git-1',intent};
+        assert.match(JSON.stringify(await mcp('local_git_write',request,authToken)),/AUTH_FORBIDDEN/);
+        assert.match(JSON.stringify(await mcp('local_git_write',{...request,intent:{...intent,branch:'feat/other'}},gitClient)),/POLICY_DENIED/);
+        assert.match(JSON.stringify(await mcp('local_git_write',{...request,intent:{...intent,force:true}},gitClient)),/FIELDS/);
+        const gitSubmission=JSON.parse((await mcp('local_git_write',request,gitClient)).result.content[0].text);
+        assert.equal(gitSubmission.isReplay,false);
+        assert.match(JSON.stringify(await mcp('local_git_write',{...request,clientRequestId:'git-2'},gitClient)),/RECONCILIATION_REQUIRED/);
+        const gitAssigned=await gitCall({type:'TASK_CLAIM_POLL',messageId:'git-poll',timestamp:Date.now(),deviceId:gitDeviceId,
+          supportedCapabilities:['local:git_write'],executionPolicyRevision:gitRevision});
+        assert.equal(gitAssigned.type,'TASK_ASSIGNED');
+        const gitTask=gitAssigned.task, gitCommon={taskId:gitTask.taskId,attemptId:gitTask.activeAttemptId};
+        await gitCall({type:'TASK_ACK',messageId:'git-ack',timestamp:Date.now(),deviceId:gitDeviceId,...gitCommon});
+        await gitCall({type:'TASK_PROGRESS',messageId:'git-running',timestamp:Date.now(),deviceId:gitDeviceId,stage:'RUNNING',...gitCommon});
+        const result={projectId:'fixture',operation:intent.operation,branch:intent.branch,head:intent.expectedHead};
+        assert.equal((await gitCall({type:'TASK_COMPLETE',messageId:'git-early',timestamp:Date.now(),deviceId:gitDeviceId,result,...gitCommon})).error,'TASK_COMPLETION_DENIED');
+        const gitComplete={type:'GIT_WRITE_COMPLETE',messageId:'git-complete',...gitCommon,result};
+        assert.equal((await gitCall({...gitComplete,attemptId:'other'})).ok,false);
+        assert.equal((await gitCall({...gitComplete,result:{...result,head:'b'.repeat(40)}})).ok,false);
+        const gitAck=await gitCall(gitComplete);
+        assert.equal(gitAck.ok,true);
+        target=new GatewayDurableObject(context(),environment);
+        await (target as any).ready;
+        assert.deepStrictEqual(await gitCall(gitComplete),gitAck);
+        assert.equal(JSON.parse((await mcp('local_git_write',request,gitClient)).result.content[0].text).isReplay,true);
+        console.log('STAGED_GIT_WRITE_DO_RECEIPT_REPLAY PASS');
         passed++;
       } finally { db.close(); }
     }
