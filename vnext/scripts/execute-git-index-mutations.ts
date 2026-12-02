@@ -4,64 +4,9 @@ import * as crypto from 'crypto';
 import { GitBranchAdapter } from './execute-git-branch-mutations';
 import { collectStagedGitSnapshot } from './git-branch-snapshot';
 
+import { parseGitIndexIntent, GitIndexIntent as Intent, indexOid as oid } from '../src/local-agent/git-write-intent';
+export { parseGitIndexIntent } from '../src/local-agent/git-write-intent';
 type FileSelection = { path: string; sha256: string };
-type Intent = {
-  projectId: string; branch: string; expectedHead: string;
-  operation: 'git_stage' | 'git_commit'; files?: FileSelection[];
-  paths?: string[]; expectedTree?: string; message?: string;
-};
-
-function object(value: unknown): value is Record<string, any> {
-  return !!value && typeof value === 'object' && !Array.isArray(value) &&
-    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-}
-function exact(value: Record<string, any>, keys: string[]): void {
-  if (Object.keys(value).length !== keys.length || keys.some(k=>!Object.prototype.hasOwnProperty.call(value,k))) throw new Error('GIT_INDEX_FIELDS_DENIED');
-}
-function safePath(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 240 ||
-      !/^[A-Za-z0-9_-][A-Za-z0-9_. -]*(?:\/[A-Za-z0-9_-][A-Za-z0-9_. -]*)*$/.test(value) ||
-      value.split('/').some(p=>/[. ]$/.test(p) || /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p))) {
-    throw new Error('GIT_INDEX_PATH_DENIED');
-  }
-  return value;
-}
-function oid(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value) || /^0+$/.test(value)) throw new Error('GIT_INDEX_OID_DENIED');
-  return value;
-}
-function paths(value: unknown): string[] {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 32) throw new Error('GIT_INDEX_PATH_COUNT_DENIED');
-  const result=value.map(safePath);
-  if (new Set(result.map(p=>p.toLowerCase())).size !== result.length) throw new Error('GIT_INDEX_DUPLICATE_PATH');
-  return result;
-}
-export function parseGitIndexIntent(payload: unknown): Intent {
-  if (!object(payload) || typeof payload.projectId !== 'string' || !/^[a-z0-9_.-]{1,128}$/.test(payload.projectId) ||
-      typeof payload.branch !== 'string' || payload.branch.length > 128 ||
-      !/^(?:feat|feature|fix|chore|test)\/[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*$/.test(payload.branch) ||
-      payload.branch.split('/').some(p=>/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(p))) throw new Error('GIT_INDEX_INTENT_DENIED');
-  const base = { projectId:payload.projectId, branch:payload.branch, expectedHead:oid(payload.expectedHead) };
-  if (payload.operation === 'git_stage') {
-    exact(payload,['projectId','branch','expectedHead','operation','files']);
-    if (!Array.isArray(payload.files)) throw new Error('GIT_INDEX_FIELDS_DENIED');
-    const files: FileSelection[] = payload.files.map(f=>{
-      if (!object(f)) throw new Error('GIT_INDEX_FIELDS_DENIED');
-      exact(f,['path','sha256']);
-      if (typeof f.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(f.sha256)) throw new Error('GIT_INDEX_HASH_DENIED');
-      return {path:safePath(f.path),sha256:f.sha256};
-    });
-    paths(files.map(f=>f.path));
-    return {...base,operation:'git_stage',files};
-  }
-  if (payload.operation === 'git_commit') {
-    exact(payload,['projectId','branch','expectedHead','operation','paths','expectedTree','message']);
-    if (typeof payload.message !== 'string' || !payload.message.trim() || payload.message.length > 200 ||
-        /[\u0000-\u001f\u007f]/.test(payload.message)) throw new Error('GIT_COMMIT_MESSAGE_DENIED');
-    return {...base,operation:'git_commit',paths:paths(payload.paths),expectedTree:oid(payload.expectedTree),message:payload.message};
-  }
-  throw new Error('GIT_INDEX_INTENT_DENIED');
-}
 
 function selectedBlob(root: string, selection: FileSelection): string {
   let current=root;
