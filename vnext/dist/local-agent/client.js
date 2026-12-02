@@ -38,6 +38,7 @@ const ws_1 = require("ws");
 const crypto = __importStar(require("crypto"));
 const fs = __importStar(require("fs"));
 const task_executor_1 = require("./task-executor");
+const git_write_completion_1 = require("./git-write-completion");
 const environment_probe_1 = require("./environment-probe");
 const capabilities_1 = require("./capabilities");
 const artifact_uploader_1 = require("./artifact-uploader");
@@ -63,6 +64,7 @@ class LocalAgentClient {
     registeredSessionId;
     stagedArtifactBinding;
     artifactTransferNegotiated = false;
+    gitWriteNegotiated = false;
     executionPolicyFingerprint;
     executionPolicyRevision;
     taskSockets = new Map();
@@ -76,6 +78,8 @@ class LocalAgentClient {
             pollIntervalMs: config.pollIntervalMs || 3000
         };
         this.stagedArtifactBinding = config.stagedArtifactBinding ? Object.freeze({ execute: config.stagedArtifactBinding.execute.bind(config.stagedArtifactBinding) }) : undefined;
+        if (config.stagedGitWriteBinding && config.stagedArtifactBinding)
+            throw new Error('LOCAL_STAGED_BINDING_CONFLICT');
         this.executorConfig = {
             allowedWorkspaces: config.allowedWorkspaces,
             projects: config.projects,
@@ -84,7 +88,8 @@ class LocalAgentClient {
             allowRawShell: config.allowRawShell,
             hostExecutionBlocked: config.hostExecutionBlocked,
             windowsJobRunnerPath: config.windowsJobRunnerPath,
-            windowsAppContainerSid: config.windowsAppContainerSid
+            windowsAppContainerSid: config.windowsAppContainerSid,
+            stagedGitWriteBinding: config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined
         };
         const revisionBeforeLoad = this.computeExecutorConfigRevision();
         this.executor = new task_executor_1.TaskExecutor(this.executorConfig);
@@ -233,6 +238,15 @@ class LocalAgentClient {
         const executionPolicyReadable = !this.executorConfig.projectsConfigFile || !!this.executorConfig.projectRegistry ||
             (!!this.executorConfigRevision && this.computeExecutorConfigRevision() === this.executorConfigRevision);
         const projects = executionPolicyReadable && !this.executor.isHostExecutionBlocked() ? this.executor.getRegistry().listProjects().filter(p => p.enabled) : [];
+        const writer = this.executorConfig.stagedGitWriteBinding;
+        if (writer) {
+            const project = projects.length === 1 && projects[0].projectId === writer.projectId ? this.executor.getRegistry().getProject(writer.projectId) : undefined;
+            return capabilities.includes('local:git_write') && !!project && project.permissions.read && project.permissions.hostExecution &&
+                !project.permissions.write && !project.permissions.test && !project.permissions.build && !this.executorConfig.allowRawShell &&
+                process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
+                /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
+                project.canonicalRoot.toLowerCase() === writer.root.toLowerCase() ? ['local:git_write'] : [];
+        }
         return capabilities.filter(cap => {
             if (cap === 'local:git_read') {
                 return process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
@@ -251,7 +265,7 @@ class LocalAgentClient {
         try {
             if (this.executor.isHostExecutionBlocked())
                 return undefined;
-            if (!this.currentExecutionCapabilities(['local:run_tests', 'local:build_project', 'local:git_read']).length)
+            if (!this.currentExecutionCapabilities(['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write']).length)
                 return undefined;
             const registry = this.executor.getRegistry();
             const projects = registry.listProjects().filter(p => p.enabled)
@@ -278,6 +292,8 @@ class LocalAgentClient {
             return;
         const probe = environment_probe_1.EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell });
         probe.capabilities.push('local:git_read');
+        if (this.executorConfig.stagedGitWriteBinding)
+            probe.capabilities.push('local:git_write');
         const WSClass = ws_1.WebSocket.WebSocket || ws_1.WebSocket;
         const socket = new WSClass(this.config.gatewayUrl);
         this.ws = socket;
@@ -368,6 +384,7 @@ class LocalAgentClient {
     registerWithGateway(probe) {
         this.registeredSessionId = undefined;
         this.artifactTransferNegotiated = false;
+        this.gitWriteNegotiated = false;
         this.executionPolicyFingerprint = this.computeExecutionPolicyFingerprint();
         this.executionPolicyRevision = this.executionPolicyFingerprint ? crypto.randomBytes(16).toString('hex') : undefined;
         this.send({
@@ -382,7 +399,8 @@ class LocalAgentClient {
             token: this.config.token,
             supportsAttemptFencing: true,
             supportsArtifactTransfer: !!this.stagedArtifactBinding && !!this.executionPolicyRevision,
-            supportsExecutionCancellation: process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
+            supportsGitWrite: !!this.executorConfig.stagedGitWriteBinding && !!this.executionPolicyRevision,
+            supportsExecutionCancellation: !this.executorConfig.stagedGitWriteBinding && process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
             reconnectProof: this.reconnectProof,
             reconnectSequence: ++this.reconnectSequence
         });
@@ -438,6 +456,7 @@ class LocalAgentClient {
                 this.registeredSocket = socket;
                 this.registeredSessionId = msg.sessionId;
                 this.artifactTransferNegotiated = msg.supportsArtifactTransfer === true && !!this.stagedArtifactBinding;
+                this.gitWriteNegotiated = msg.supportsGitWrite === true && !!this.executorConfig.stagedGitWriteBinding;
                 if (this.registrationTimer)
                     clearTimeout(this.registrationTimer);
                 this.registrationTimer = undefined;
@@ -519,7 +538,7 @@ class LocalAgentClient {
                     });
                 }
             };
-            if (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read') {
+            if (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read' || task.capability === 'local:git_write') {
                 // Policy may have changed since the claim poll. Never execute with stale config.
                 const admission = task.metadata?.executionAdmission;
                 const revision = this.currentExecutionPolicyRevision();
@@ -527,6 +546,19 @@ class LocalAgentClient {
                     admission?.policyRevision !== revision || !this.currentExecutionCapabilities([task.capability]).includes(task.capability)) {
                     throw new Error('EXECUTION_POLICY_CHANGED: Local execution policy is unavailable or no longer permits this capability.');
                 }
+            }
+            if (task.capability === 'local:git_write') {
+                const allowed = () => !!socket && socket === this.ws && socket === this.registeredSocket &&
+                    socket.readyState === ws_1.WebSocket.OPEN && this.gitWriteNegotiated &&
+                    this.activeTasks.get(task.taskId) === task && this.taskSockets.get(task.taskId) === socket &&
+                    task.targetDeviceId === this.config.deviceId && task.lease?.claimedSessionId === this.registeredSessionId &&
+                    task.metadata?.executionAdmission?.policyRevision === this.currentExecutionPolicyRevision();
+                if (!allowed() || task.metadata?.stagedAdmission?.kind !== 'git_write' || !task.activeAttemptId)
+                    throw new Error('STAGED_GIT_WRITE_AGENT_ADMISSION_DENIED');
+                const result = await this.executor.executeTask(task, () => { });
+                await (0, git_write_completion_1.exchangeGitWriteCompletion)(socket, { type: 'GIT_WRITE_COMPLETE',
+                    messageId: crypto.randomUUID(), taskId: task.taskId, attemptId: task.activeAttemptId, result }, allowed);
+                return;
             }
             if (task.metadata?.artifactTransfer) {
                 const binding = this.stagedArtifactBinding;
@@ -569,7 +601,7 @@ class LocalAgentClient {
                 });
                 return;
             }
-            if ((errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED|ARTIFACT_LOCAL_CLEANUP_UNCERTAIN)$/.test(errCode))) {
+            if (task.capability === 'local:git_write' || (errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED|ARTIFACT_LOCAL_CLEANUP_UNCERTAIN)$/.test(errCode))) {
                 // Leave the attempt in flight for lease-expiry recovery. Never advertise
                 // normal failure/completion or release the local agent lock.
                 retainTaskForAudit = true;
@@ -587,7 +619,7 @@ class LocalAgentClient {
                     this.ws?.terminate();
                 }
                 catch { }
-                this.notifyPolicyRejected(errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' ? 'LOCAL_PROCESS_TREE_UNCERTAIN: Manual task and process-tree reconciliation required.' : errCode + ': Manual task and artifact reconciliation required.');
+                this.notifyPolicyRejected(task.capability === 'local:git_write' ? 'GIT_WRITE_RECONCILIATION_REQUIRED: Manual task and repository reconciliation required.' : errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' ? 'LOCAL_PROCESS_TREE_UNCERTAIN: Manual task and process-tree reconciliation required.' : errCode + ': Manual task and artifact reconciliation required.');
                 return;
             }
             sendForAttempt({
