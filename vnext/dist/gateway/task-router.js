@@ -25,6 +25,7 @@ class TaskRouter {
         this.connectionManager = connectionManager;
         this.authManager = authManager;
         this.stagedRules = Object.freeze((0, staged_toolchain_admission_1.normalizeStagedToolchainRules)(stagedRules));
+        this.taskStore.setStagedDispatchGuard(task => this.stagedPolicyAllows(task));
     }
     setConnectionManager(cm) {
         this.connectionManager = cm;
@@ -37,6 +38,19 @@ class TaskRouter {
     }
     getAuthManager() {
         return this.authManager;
+    }
+    stagedPolicyAllows(task) {
+        const actorId = task.metadata?.stagedAdmission?.actorId;
+        const deviceId = task.targetDeviceId;
+        const rule = this.stagedRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === deviceId &&
+            rule.projectId === task.payload?.projectId && rule.profileId === task.payload?.profileId);
+        const device = this.authManager?.getDevice?.(deviceId);
+        return !!rule && !!device && device.status !== 'revoked' &&
+            task.backend === 'local' && task.capability === (0, staged_toolchain_admission_1.stagedToolchainCapability)(rule.profileId) &&
+            task.requiredScope === scope_checker_1.ScopeChecker.getRequiredScopeForCapability(task.capability) &&
+            JSON.stringify(task.metadata?.artifactTransfer?.approved) === JSON.stringify(rule.approvedArtifacts) &&
+            !this.killSwitch.isClientRevoked(actorId) && this.killSwitch.isExecutionAllowed('local', deviceId).allowed &&
+            !this.authManager?.listClients?.()?.some(client => client.clientId === actorId && client.status === 'revoked');
     }
     hasStagedToolchainRules() {
         return this.stagedRules.length > 0;
@@ -91,6 +105,12 @@ class TaskRouter {
             this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'TASK_SUBMIT_DENIED', result: 'DENY', details: { reason: killCheck.reason, capability: options.capability } });
             throw new Error(`KILL_SWITCH_ACTIVE: ${killCheck.reason}`);
         }
+        // Generic submission cannot choose a staged execution profile or namespace.
+        if (options.taskId?.startsWith('task-staged-') ||
+            (options.backend === 'local' && ['local:run_tests', 'local:build_project'].includes(options.capability) &&
+                Object.prototype.hasOwnProperty.call(options.payload || {}, 'profileId')))
+            throw new Error('STAGED_TOOLCHAIN_DEDICATED_ROUTE_REQUIRED');
+
         // Reserved mutation/network names remain closed on every backend until
         // the isolated runtime and credential broker have independent acceptance.
         if (options.capability === 'local:git_write' || options.capability === 'local:git_network') {

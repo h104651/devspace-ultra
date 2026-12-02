@@ -56,6 +56,7 @@ export class TaskStore {
   private admissionDir?: string;
   private memoryAdmissions = new Map<string, DeviceAdmissionState>();
   private tasks: Map<string, DurableTask> = new Map();
+  private stagedDispatchGuard?: (task: DurableTask) => boolean;
   private defaultLeaseDurationMs: number;
   private storageAdapter?: IStorageAdapter;
   // Never resume local dispatch in a process that has lost durable state.
@@ -533,6 +534,22 @@ export class TaskStore {
     return !!sessionId && !!policyRevision && admission?.sessionId === sessionId && admission?.policyRevision === policyRevision;
   }
 
+  public setStagedDispatchGuard(guard: (task: DurableTask) => boolean): void {
+      if (this.stagedDispatchGuard)
+          throw new Error('STAGED_DISPATCH_GUARD_ALREADY_SET');
+      this.stagedDispatchGuard = guard;
+  }
+  private stagedDispatchAllowed(task: DurableTask): boolean {
+      if (!task.metadata?.stagedAdmission)
+          return true;
+      try {
+          return this.stagedDispatchGuard?.(task) === true;
+      }
+      catch {
+          return false;
+      }
+  }
+
   public claimTask(
     deviceId: string,
     supportedCapabilities: string[],
@@ -557,6 +574,7 @@ export class TaskStore {
         if (t.status !== 'queued') return false;
         if (!supportedCapabilities.includes(t.capability)) return false;
         if (t.metadata?.artifactTransfer && (!supportsArtifactTransfer || !supportsAttemptFencing)) return false;
+        if (!this.stagedDispatchAllowed(t)) return false;
         if (t.backend === 'local') {
           if (!t.targetDeviceId || t.targetDeviceId !== deviceId) return false;
           // Legacy wire clients cannot distinguish multiple executions of one task.
@@ -581,6 +599,7 @@ export class TaskStore {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== 'queued') return undefined;
     if (task.metadata?.artifactTransfer && !supportsArtifactTransfer) return undefined;
+    if (!this.stagedDispatchAllowed(task)) return undefined;
     if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) return undefined;
     if (task.backend === 'local' && this.getDeviceAdmission(deviceId).closed) return undefined;
     if (task.backend === 'local' && (!task.targetDeviceId || task.targetDeviceId !== deviceId)) return undefined;
@@ -823,7 +842,7 @@ export class TaskStore {
   public ownsArtifactAttempt(identity: ArtifactAttemptIdentity): boolean {
       const task = this.tasks.get(identity.taskId);
       const policy = task?.metadata?.artifactTransfer;
-      return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed &&
+      return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed && this.stagedDispatchAllowed(task) &&
           task.status === 'running' && task.targetDeviceId === identity.deviceId &&
           !this.getPendingExecutionCancellation(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId) &&
           !!task.lease && task.lease.leaseExpiresAt > Date.now() &&

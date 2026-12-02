@@ -64,6 +64,7 @@ class TaskStore {
     admissionDir;
     memoryAdmissions = new Map();
     tasks = new Map();
+    stagedDispatchGuard;
     defaultLeaseDurationMs;
     storageAdapter;
     // Never resume local dispatch in a process that has lost durable state.
@@ -574,6 +575,21 @@ class TaskStore {
         const admission = task.metadata?.executionAdmission;
         return !!sessionId && !!policyRevision && admission?.sessionId === sessionId && admission?.policyRevision === policyRevision;
     }
+    setStagedDispatchGuard(guard) {
+        if (this.stagedDispatchGuard)
+            throw new Error('STAGED_DISPATCH_GUARD_ALREADY_SET');
+        this.stagedDispatchGuard = guard;
+    }
+    stagedDispatchAllowed(task) {
+        if (!task.metadata?.stagedAdmission)
+            return true;
+        try {
+            return this.stagedDispatchGuard?.(task) === true;
+        }
+        catch {
+            return false;
+        }
+    }
     claimTask(deviceId, supportedCapabilities, leaseDurationMs, sessionId, supportsAttemptFencing = true, executionPolicyRevision, supportsArtifactTransfer = false) {
         if (this.localPersistenceFailed)
             throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
@@ -594,6 +610,8 @@ class TaskStore {
                 return false;
             if (t.metadata?.artifactTransfer && (!supportsArtifactTransfer || !supportsAttemptFencing))
                 return false;
+            if (!this.stagedDispatchAllowed(t))
+                return false;
             if (t.backend === 'local') {
                 if (!t.targetDeviceId || t.targetDeviceId !== deviceId)
                     return false;
@@ -613,6 +631,8 @@ class TaskStore {
         if (!task || task.status !== 'queued')
             return undefined;
         if (task.metadata?.artifactTransfer && !supportsArtifactTransfer)
+            return undefined;
+        if (!this.stagedDispatchAllowed(task))
             return undefined;
         if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision))
             return undefined;
@@ -849,7 +869,7 @@ class TaskStore {
     ownsArtifactAttempt(identity) {
         const task = this.tasks.get(identity.taskId);
         const policy = task?.metadata?.artifactTransfer;
-        return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed &&
+        return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed && this.stagedDispatchAllowed(task) &&
             task.status === 'running' && task.targetDeviceId === identity.deviceId &&
             !this.getPendingExecutionCancellation(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId) &&
             !!task.lease && task.lease.leaseExpiresAt > Date.now() &&

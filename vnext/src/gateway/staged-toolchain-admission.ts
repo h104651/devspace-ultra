@@ -25,7 +25,7 @@ function exact(value: any, keys: string[]): boolean {
 }
 export function parseStagedToolchainRequest(value: any) {
     if (!exact(value, ['targetDeviceId', 'clientRequestId', 'projectId', 'profileId']) ||
-        typeof value.targetDeviceId !== 'string' || !/^[a-z0-9_.-]{3,64}$/.test(value.targetDeviceId) ||
+        typeof value.targetDeviceId !== 'string' || !/^[a-z0-9_-]{3,64}$/.test(value.targetDeviceId) ||
         typeof value.clientRequestId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(value.clientRequestId) ||
         typeof value.projectId !== 'string' || !/^[a-z0-9_.-]{1,128}$/.test(value.projectId) ||
         typeof value.profileId !== 'string' || !Object.prototype.hasOwnProperty.call(profiles, value.profileId))
