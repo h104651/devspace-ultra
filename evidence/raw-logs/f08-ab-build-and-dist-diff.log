@@ -1,0 +1,53 @@
+Created At: 2026-12-02T15:39:10+08:00
+Completed At: 2026-12-02T15:39:12+08:00
+Command exited with code 0.
+
+Command output:
+HEAD is now at c8b1359 test(vnext): exercise daemon-owned reservation and independent stable-session check (#29)
+c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+
+    Directory: <ISOLATED_WORKTREE>\vnext\scripts\wi
+ndows
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+-a---         2026/12/2 下午 03:39          25286 agent-daemon.js
+-a---         2026/12/2 下午 03:39           1689 check-status.ps1
+-a---         2026/12/2 下午 03:39            155 Disable-AutoStart.bat
+-a---         2026/12/2 下午 03:39            152 Enable-AutoStart.bat
+-a---         2026/12/2 下午 03:39           8496 ipc-control.js
+-a---         2026/12/2 下午 03:39           4830 ipc-private-acl.ps1
+-a---         2026/12/2 下午 03:39           4484 ipc-security.js
+-a---         2026/12/2 下午 03:39            841 launch-daemon.vbs
+-a---         2026/12/2 下午 03:39           5209 monitor-agent-health.js
+-a---         2026/12/2 下午 03:39           2851 register-agent-task.ps1
+-a---         2026/12/2 下午 03:39           1735 register-health-monitor-task.ps1
+-a---         2026/12/2 下午 03:39            142 Restart-Agent.bat
+-a---         2026/12/2 下午 03:39           1405 restart-agent.ps1
+-a---         2026/12/2 下午 03:39           5530 service-common.ps1
+-a---         2026/12/2 下午 03:39           4453 service-config.js
+-a---         2026/12/2 下午 03:39            193 service-config.json.example
+-a---         2026/12/2 下午 03:39           2098 session-recovery-budget.js
+-a---         2026/12/2 下午 03:39            138 Start-Agent.bat
+-a---         2026/12/2 下午 03:39           1665 start-agent.ps1
+-a---         2026/12/2 下午 03:39            140 Status-Agent.bat
+-a---         2026/12/2 下午 03:39            136 Stop-Agent.bat
+-a---         2026/12/2 下午 03:39           3247 stop-agent.ps1
+-a---         2026/12/2 下午 03:39            623 unregister-agent-task.ps1
+
+    Directory: <ISOLATED_WORKTREE>\vnext\tests
+
+Mode                 LastWriteTime         Length Name
+----                 -------------         ------ ----
+d----         2026/12/2 下午 03:39                cloudflare
+d----         2026/12/2 下午 03:39                integration
+d----         2026/12/2 下午 03:39                mcp
+d----         2026/12/2 下午 03:39                oauth
+d----         2026/12/2 下午 03:39                security
+d----         2026/12/2 下午 03:39                unit
+-a---         2026/12/2 下午 03:39          10012 run-all-tests.ts
+-a---         2026/12/2 下午 03:39           6351 run-integration-tests.ts
+-a---         2026/12/2 下午 03:39           1152 run-issue29-windows-tests.ts
+-a---         2026/12/2 下午 03:39           2151 run-security-tests.ts
+-a---         2026/12/2 下午 03:39           4180 run-unit-tests.ts
+

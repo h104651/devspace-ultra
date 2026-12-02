@@ -1,0 +1,30 @@
+Command exited with code 1.
+
+Command output:
+=== F08-E Health Monitor Scheduled Task Isolated Verification ===
+[PASS] F08-E-REG register-health-monitor-task.ps1 Contract & Task Settings: Interval=PT1M, LogonType=Interactive, RunLevel=Limited, MultipleInstances=IgnoreNew
+[PASS] F08-E-PERIODIC-HEALTHY 1-Min Periodic Scheduled Task Trigger & Healthy Status: run1=2026-12-02T16:04:00.0000000+08:00, run2=2026-12-02T16:05:01.0000000+08:00, exit=0, phase=HEALTHY
+[CLEANUP] tasksRemoved=false (DevSpaceUltra_HealthMonitor_F08E_Reg_c3353667, DevSpaceUltra_HealthMonitor_F08E_Exec_c3353667), dirRemoved=true
+F08E_FAILED: AssertionError [ERR_ASSERTION]: �L�k�N "2147946720" ���ഫ�� "System.Int32" ���O�C���~: "�ƭȹ� Int32 �Ө��Ӥj�ΤӤp�C"
+��� �u��:5 �r��:5
++     [PSCustomObject]@{
++     ~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidArgument: (:) []�ARuntimeException
+    + FullyQualifiedErrorId : InvalidCastIConvertible
+ 
+
+
+1 !== 0
+
+    at getTaskMeta (<SCRATCH_DIR>\run-f08-e-scheduled-task.js:99:10)
+    at <SCRATCH_DIR>\run-f08-e-scheduled-task.js:243:17
+    at waitFor (<SCRATCH_DIR>\run-f08-e-scheduled-task.js:60:15)
+    at main (<SCRATCH_DIR>\run-f08-e-scheduled-task.js:242:11) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 1,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+EXIT_F08E=1

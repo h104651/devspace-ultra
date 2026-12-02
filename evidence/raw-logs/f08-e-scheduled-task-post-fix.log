@@ -1,0 +1,13 @@
+Command exited with code 0.
+
+Command output:
+=== F08-E Health Monitor Scheduled Task Isolated Verification ===
+[PASS] F08-E-REG register-health-monitor-task.ps1 Contract & Task Settings: Interval=PT1M, LogonType=Interactive, RunLevel=Limited, MultipleInstances=IgnoreNew
+[PASS] F08-E-PERIODIC-HEALTHY 1-Min Periodic Scheduled Task Trigger & Healthy Status: run1=2026-12-02T16:14:21.0000000+08:00, run2=2026-12-02T16:15:22.0000000+08:00, exit=0, phase=HEALTHY
+[PASS] F08-E-IGNORE-NEW Scheduled Task MultipleInstances=IgnoreNew Verified: MultipleInstances=IgnoreNew, lastTaskResult=0
+[PASS] F08-E-EXPECTED-STOP Manual Graceful Stop -> EXPECTED_STOP (No False Alarm, No Restart): exit=0, phase=EXPECTED_STOP, reason=OPERATOR_STOP
+[PASS] F08-E-5M-ALERT 5-Minute Persistent Unhealthy -> ALERT via Scheduled Task (Simulated 5m Clock): exit=1, phase=ALERT, reason=DAEMON_UNAVAILABLE
+[PASS] F08-E-FAILCLOSED-NOOP Fail-Closed Immediate ALERT & Zero Lock/Budget/Agent Mutation: exit=1, phase=ALERT, lockIntact=true, budgetIntact=true, agentRestarted=false
+[CLEANUP] tasksRemoved=false (DevSpaceUltra_HealthMonitor_F08E_Reg_4aa35ab7, DevSpaceUltra_HealthMonitor_F08E_Exec_4aa35ab7), dirRemoved=true
+ALL_F08E_PASSED=6
+EXIT_F08E=0

@@ -1,0 +1,10 @@
+[2026-12-02T08:35:36.600Z] === F08-B-2 Real-Time 60+120+300s Cooldown & 4th Fail-Closed Verification ===
+[2026-12-02T08:36:09.839Z] Initial daemon & worker (pid=24396) registered and ACKed.
+[2026-12-02T08:36:09.997Z] Fence #1 reserved: count=1, expectedDelayMs=60000, notBefore=2026-12-02T08:37:09.854Z
+[2026-12-02T08:37:40.436Z] [PASS] Cooldown #1 (60000ms) elapsed in real time (90596ms); worker reconnected & ACKed.
+[2026-12-02T08:37:46.036Z] Fence #2 reserved: count=2, expectedDelayMs=120000, notBefore=2026-12-02T08:39:45.974Z
+[2026-12-02T08:40:16.541Z] [PASS] Cooldown #2 (120000ms) elapsed in real time (156104ms); worker reconnected & ACKed.
+[2026-12-02T08:40:20.661Z] Fence #3 reserved: count=3, expectedDelayMs=300000, notBefore=2026-12-02T08:45:20.487Z
+[2026-12-02T08:45:36.173Z] [PASS] Cooldown #3 (300000ms) elapsed in real time (319631ms); worker reconnected & ACKed.
+[2026-12-02T08:45:38.775Z] [PASS] 4th fence failed closed in 2599ms: daemonExit=0, health=FAIL_CLOSED/POLICY_REJECTED, workerExit=12
+[2026-12-02T08:45:38.776Z] [PASS] F08-B-2 COMPLETE (60s+120s+300s real cooldowns + 4th fail-closed)

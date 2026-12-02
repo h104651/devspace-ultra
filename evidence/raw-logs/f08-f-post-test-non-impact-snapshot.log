@@ -1,0 +1,115 @@
+Created At: 2026-12-02T16:16:45+08:00
+Completed At: 2026-12-02T16:16:48+08:00
+Command exited with code 0.
+
+Command output:
+=== REMAINING F08E/HEALTH MONITOR TASKS ===
+
+TaskName                 TaskPath State
+--------                 -------- -----
+DevSpaceUltra_LocalAgent \        Ready
+
+=== PROD TASK DETAILS ===
+
+TaskName          : DevSpaceUltra_LocalAgent
+State             : Ready
+Principal         : <OPERATOR_USER> / Interactive / Limited
+Action            : C:\Windows\System32\wscript.exe "<PROD_RELEASE_DIR>\vnext\scrip
+                    ts\windows\launch-daemon.vbs"
+MultipleInstances : IgnoreNew
+LastRunTime       : 2026-12-02T14:08:06.0000000+08:00
+LastTaskResult    : 0
+
+=== NODE PROCESSES ===
+
+ProcessId       : 20568
+ParentProcessId : 4364
+CreationDate    : 2026/12/1 下午 02:20:42
+CommandLine     : "C:\Program Files\nodejs\node.exe" <USER_HOME>\AppData\Local\npm-cache\_npx\1919570b910cc3db\no
+<REDACTED_UNRELATED_USER_PROCESS>
+
+ProcessId       : 42080
+ParentProcessId : 4364
+CreationDate    : 2026/12/1 下午 02:20:42
+<REDACTED_UNRELATED_USER_PROCESS>
+
+ProcessId       : 41184
+ParentProcessId : 40480
+CreationDate    : 2026/12/1 下午 02:21:15
+CommandLine     : "C:\Program Files\nodejs\node.exe" "C:\Program Files\nodejs/node_modules/npm/bin/npm-cli.js" run dev 
+                  -- --port 5173
+
+ProcessId       : 32376
+ParentProcessId : 27684
+CreationDate    : 2026/12/1 下午 02:21:17
+<REDACTED_UNRELATED_USER_PROCESS>
+
+=== ~/.devspace-ultra SNAPSHOT ===
+2026-12-02T15:22:32.1280825+08:00 | 1 | agent-control
+2026-12-02T15:22:32.0875741+08:00 | 1 | agent-locks
+2026-12-02T14:08:29.8592192+08:00 | 1 | 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.04033ca18cd2a41d6333a974642ec454.ipc
+2026-11-26T13:39:01.0060465+08:00 | 1 | 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.07d3f204505716df1793abeee37192fb.ipc
+2026-11-25T16:52:21.2961997+08:00 | 1 | 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.ce253ab49f2cf08d3945fe575249e6a4.ipc
+=== devspace-ultra-config SNAPSHOT ===
+2026-11-25T16:32:59.4229531+08:00 | 1 | logs
+2026-11-25T16:08:19.1852194+08:00 | 579 | .env
+2026-09-24T15:18:50.0179483+08:00 | 1845 | projects.json
+2026-12-02T15:22:32.1280825+08:00 | 9546 | agent-daemon.log
+=== LEFTOVER DSU-* TEST DIRS IN HOME ===
+=== GIT ISOLATION CHECK ===
+ M vnext/dist/cli/agent-cli.js
+ M vnext/dist/cli/gateway-cli.js
+ M vnext/dist/cloudflare/gateway-durable-object.js
+ M vnext/dist/cloudflare/r2-artifact-storage.js
+ M vnext/dist/cloudflare/r2-usage-guard.js
+ M vnext/dist/cloudflare/sqlite-storage-adapter.js
+ M vnext/dist/cloudflare/worker.js
+ M vnext/dist/gateway/connection-health-policy.js
+ M vnext/dist/gateway/connection-manager.js
+ M vnext/dist/gateway/lease-monitor.js
+ M vnext/dist/gateway/server.js
+ M vnext/dist/gateway/task-router.js
+ M vnext/dist/index.js
+ M vnext/dist/kaggle/backend.js
+ M vnext/dist/kaggle/client.js
+ M vnext/dist/kaggle/http-client.js
+ M vnext/dist/kaggle/kaggle-client.interface.js
+ M vnext/dist/kaggle/notebook-builder.js
+ M vnext/dist/kaggle/project-manager.js
+ M vnext/dist/kaggle/workspace-manager.js
+ M vnext/dist/local-agent/capabilities.js
+ M vnext/dist/local-agent/client.js
+ M vnext/dist/local-agent/environment-probe.js
+ M vnext/dist/local-agent/project-registry.js
+ M vnext/dist/local-agent/service-exit-codes.js
+ M vnext/dist/local-agent/task-executor.js
+ M vnext/dist/mcp/handlers.js
+ M vnext/dist/mcp/protocol.js
+ M vnext/dist/mcp/reliability-tools.js
+ M vnext/dist/mcp/tools.js
+ M vnext/dist/oauth/oauth-manager.js
+ M vnext/dist/security/audit-logger.js
+ M vnext/dist/security/auth-manager.js
+ M vnext/dist/security/kill-switch.js
+ M vnext/dist/security/path-sanitizer.js
+ M vnext/dist/security/rate-limiter.js
+ M vnext/dist/security/redactor.js
+ M vnext/dist/security/scope-checker.js
+ M vnext/dist/storage/artifact-store.js
+ M vnext/dist/storage/idempotency-store.js
+ M vnext/dist/storage/storage-adapter.interface.js
+ M vnext/dist/storage/task-store.js
+ M vnext/dist/swarm/chat-swarm-compat.js
+ M vnext/dist/swarm/swarm-orchestrator.js
+ M vnext/dist/swarm/wake-bridge.js
+ M vnext/dist/types/artifacts.js
+ M vnext/dist/types/audit.js
+ M vnext/dist/types/auth.js
+ M vnext/dist/types/gateway.js
+ M vnext/dist/types/kaggle.js
+ M vnext/dist/types/swarm.js
+ M vnext/dist/types/task.js
+ M vnext/package-lock.json
+c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+983bce1afe10c996632320c9a45a5573fdb71090
+c8b1359e661f357e06f1adbe6baaf2a030fa7de2

@@ -1,0 +1,142 @@
+Command exited with code 0.
+
+Command output:
+
+> devspace-ultra@2.1.0 test
+> ts-node tests/run-all-tests.ts
+
+====================================================
+       DevSpace Ultra — Automated Test Suite        
+====================================================
+
+▶ Running Unit: Auth & Token Management                           (node:43204) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS (6 tests, 7ms)
+▶ Running Unit: Scopes & Permissions                              PASS (4 tests, 0ms)
+▶ Running Unit: Task State & Transitions                          PASS (13 tests, 262ms)
+▶ Running Unit: Legacy In-Flight Attempt Migration                PASS (1 tests, 3ms)
+▶ Running Unit: Bounded Task Log Retention                        PASS (1 tests, 19ms)
+▶ Running Unit: Secret & PII Redactor                             PASS (3 tests, 2ms)
+▶ Running Unit: Path Sanitizer & Sandbox                          PASS (4 tests, 1ms)
+▶ Running Unit: Artifacts & Integrity                             PASS (4 tests, 10ms)
+▶ Running Unit: Local Project Registry & Path Security            [AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Ignoring invalid changed project configuration; keeping last good executor: LOCAL_PROJECT_CONFIG_INVALID: Failed to parse JSON configuration file '<LOCAL_TEMP>\devspace-project-registry-test-1796197393029\live_projects.json': Expected property name or '}' in JSON at position 2 (line 1 column 3)
+PASS (22 tests, 33ms)
+▶ Running Unit: Local Agent Environment Probe Capabilities        PASS (2 tests, 4333ms)
+▶ Running Unit: Device Status Live Capabilities & Eligibility     PASS (7 tests, 4ms)
+▶ Running Unit: Local Fast Tools Bounded Direct Results           PASS (15 tests, 1640ms)
+▶ Running Protocol: MCP 2026-07-28 Wire Validation                PASS (11 tests, 101ms)
+▶ Running Integration: Gateway Flow (REST + WS Agent)             PASS (3 tests, 1231ms)
+▶ Running Integration: Remote MCP Transport (HTTP POST /mcp)      PASS (8 tests, 118ms)
+▶ Running Integration: Agent Lifecycle & Durability               PASS (20 tests, 7913ms)
+▶ Running Integration: Local Multi-Project Named Routing          PASS (29 tests, 1963ms)
+▶ Running Integration: Multi-Device Targeted Routing & Registration [AGENT] Session rejected by gateway (DEVICE_REVOKED: Test revocation); restart manually after resolving duplicate or revoked identity.
+PASS (35 tests, 4244ms)
+▶ Running Integration: Local Workspace Discovery & Nested Operations 
+Local Workspace Discovery Integration Tests: 15 passed, 0 failed
+
+PASS (15 tests, 42364ms)
+▶ Running Integration: Kaggle Mock Backend                        PASS (3 tests, 123ms)
+▶ Running Integration: Pre-Migration Kaggle Restart Recovery      PASS (1 tests, 1ms)
+▶ Running Integration: Kaggle Persistent Project Control v1       PASS (100 tests, 75ms)
+▶ Running Integration: Kaggle Large Project Workspace Mode        PASS (34 tests, 14852ms)
+▶ Running Integration: Kaggle Dataset File Direct Read            PASS (18 tests, 5ms)
+▶ Running Integration: Kaggle Durable Persistence & Cold-Start Reconcile   [PASS] persists_external_run_across_sqlite_round_trip
+  [PASS] stale_recovery_must_preserve_kaggle_remote_tasks
+  [PASS] dangling_reconciliation_survives_cold_start
+  [PASS] kaggle_log_nullable_parsing (logNullable)
+  [PASS] kaggle_log_nullable_parsing (legacy data.log compatibility)
+  [PASS] no_duplicate_kaggle_submit_after_restart
+  [PASS] concurrent_reconcile_finalizes_once
+  [PASS] cancel_during_reconcile_does_not_finalize
+  [PASS] concurrent_reconcile_preserves_reschedule_intent
+  [PASS] old_schema_without_externalRunJson_migrates
+Failed to parse externalRunJson for task task-malformed-01: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at CloudflareSqliteStorageAdapter.rowToTask (<ISOLATED_WORKTREE>\vnext\src\cloudflare\sqlite-storage-adapter.ts:170:28)
+    at CloudflareSqliteStorageAdapter.getTaskSync (<ISOLATED_WORKTREE>\vnext\src\cloudflare\sqlite-storage-adapter.ts:101:23)
+    at CloudflareSqliteStorageAdapter.getTask (<ISOLATED_WORKTREE>\vnext\src\cloudflare\sqlite-storage-adapter.ts:105:17)
+    at Object.runKaggleDurableReconciliationTests [as runner] (<ISOLATED_WORKTREE>\vnext\tests\integration\kaggle-durable-reconciliation.test.ts:749:36)
+    at async main (<ISOLATED_WORKTREE>\vnext\tests\run-all-tests.ts:106:22)
+  [PASS] malformed_externalRunJson_does_not_break_task_load
+  [PASS] logNullable_matrix: LOG_NULL
+  [PASS] logNullable_matrix: LOG_UNDEFINED
+  [PASS] logNullable_matrix: LOG_PLAIN_STRING
+  [PASS] logNullable_matrix: LOG_DIRECT_ARRAY
+  [PASS] logNullable_matrix: LEGACY_LOG_STRING
+  [PASS] logNullable_matrix: LEGACY_LOG_ARRAY
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LOG_NULLABLE
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LEGACY_LOG
+  [PASS] logNullable_test_matrix (all 8 cases passed)
+PASS (12 tests, 262ms)
+▶ Running Integration: Chat Swarm & Wake Bridge                   PASS (4 tests, 6ms)
+▶ Running Integration: Stale Task Recovery                        PASS (3 tests, 293ms)
+▶ Running Integration: Idempotency & Replays                      PASS (4 tests, 3ms)
+▶ Running Cloudflare: Workers Runtime & SQLite DO & R2 Adapter    Unhandled exception in GatewayDurableObject fetch: Error: Database connection failed: user=admin secret=SUPER_SECRET_INTERNAL_VALUE_DO_NOT_LEAK path=/var/internal/secrets
+    at TaskRouter.durableObject.taskRouter.routeTaskSubmit (<ISOLATED_WORKTREE>\vnext\tests\cloudflare\workers-runtime.test.ts:358:13)
+    at GatewayDurableObject.fetch (<ISOLATED_WORKTREE>\vnext\src\cloudflare\gateway-durable-object.ts:1136:48)
+    at async Object.runWorkersRuntimeTests [as runner] (<ISOLATED_WORKTREE>\vnext\tests\cloudflare\workers-runtime.test.ts:366:22)
+    at async main (<ISOLATED_WORKTREE>\vnext\tests\run-all-tests.ts:106:22)
+Failed to hydrate durable kill switch state (failing closed): Error: Simulated SQLite disk corruption
+    at Object.getKillSwitchState (<ISOLATED_WORKTREE>\vnext\tests\cloudflare\workers-runtime.test.ts:438:47)
+    at KillSwitch.hydrate (<ISOLATED_WORKTREE>\vnext\src\security\kill-switch.ts:48:53)
+    at Object.runWorkersRuntimeTests [as runner] (<ISOLATED_WORKTREE>\vnext\tests\cloudflare\workers-runtime.test.ts:442:24)
+    at async main (<ISOLATED_WORKTREE>\vnext\tests\run-all-tests.ts:106:22)
+PASS (12 tests, 14ms)
+▶ Running Cloudflare: Non-destructive Recovery Singleton Routing  PASS (1 tests, 0ms)
+▶ Running Cloudflare: Production remote_task_wait MCP Surface     PASS (2 tests, 2ms)
+▶ Running Cloudflare: Durable Task Execution Metadata Persistence PASS (1 tests, 10ms)
+▶ Running Cloudflare: R2 Cost Guard & Hard Quota Limits           --- Running R2 Hard Cost Guard & Usage Safety Tests ---
+PASS (21 tests, 51ms)
+▶ Running Cloudflare: Browser Swarm E2E & DO Restart              PASS (5 tests, 43ms)
+▶ Running Cloudflare: Chat Swarm Durable Storage Efficiency       PASS (4 tests, 26ms)
+▶ Running Cloudflare: Cold-Start Storage Efficiency & Lazy History PASS (3 tests, 2ms)
+▶ Running Cloudflare: MCP OAuth Insufficient-Scope Step-Up        PASS (3 tests, 4ms)
+▶ Running Cloudflare: OAuth 2.1 & Protected Resource Metadata     PASS (20 tests, 2ms)
+▶ Running Security: Zero Trust, Injections, Shell & Rate Limits   PASS (13 tests, 77ms)
+▶ Running Security: Bootstrap Token Security & Redaction          PASS (3 tests, 2ms)
+▶ Running Unit: Read-Only Task Inventory & Preflight Verification 
+--- Running Unit: Read-Only Task Inventory & Preflight Verification Tests ---
+Unit: Read-Only Task Inventory: 91 passed, 0 failed
+PASS (91 tests, 4ms)
+▶ Running Unit: GitHub Actions Deployment Gate & Authorization    
+--- Running Unit: GitHub Actions Production Deployment Gate Tests ---
+Unit: GitHub Actions Deployment Gate: 32 passed, 0 failed
+PASS (32 tests, 1ms)
+▶ Running Unit: Windows Agent Service Standardization & Security  PASS (6 tests, 79ms)
+▶ Running Integration: Connection Lifecycle & Fencing (T01-T24)   
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Failed to hydrate durable session authority: Error: injected authority storage failure
+    at Object.ctx.storage.get (<ISOLATED_WORKTREE>\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1005:55)
+    at GatewayDurableObject.initializeFromDurableStorage (<ISOLATED_WORKTREE>\vnext\src\cloudflare\gateway-durable-object.ts:239:50)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 2/3 after 120000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 3/3 after 300000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT] Session rejected by gateway (SESSION_FENCED: Authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: test); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Unknown policy); restart manually after resolving duplicate or revoked identity.
+Failed to load task file corrupted-task.json: SyntaxError: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+    at JSON.parse (<anonymous>)
+    at TaskStore.loadAll (<ISOLATED_WORKTREE>\vnext\src\storage\task-store.ts:77:44)
+    at new TaskStore (<ISOLATED_WORKTREE>\vnext\src\storage\task-store.ts:49:14)
+    at Object.runConnectionLifecycleFencingTests [as runner] (<ISOLATED_WORKTREE>\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1285:21)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (<ISOLATED_WORKTREE>\vnext\tests\run-all-tests.ts:106:22)
+Connection Lifecycle & Session Fencing Tests: 42 passed, 0 failed
+
+PASS (42 tests, 9681ms)
+▶ Running Integration: Windows Service Daemon & IPC Lifecycle     PASS (7 tests, 117849ms)
+
+====================================================
+Total Tests Passed: 648
+Total Tests Failed: 0
+====================================================
+All test suites passed successfully!
+
+EXIT_NPM_TEST=0

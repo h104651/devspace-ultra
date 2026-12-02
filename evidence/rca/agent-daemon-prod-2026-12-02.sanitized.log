@@ -1,0 +1,112 @@
+[2026-11-25T08:32:59.420Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-11-25T08:32:59.423Z] Release Directory  : <PRIOR_PROD_RELEASE_DIR>\vnext
+[2026-11-25T08:32:59.423Z] Config Directory   : <PROD_CONFIG_DIR>
+[2026-11-25T08:32:59.423Z] Log Directory      : <PROD_CONFIG_DIR>\logs
+[2026-11-25T08:32:59.424Z] Device ID          : win11-arm64-workstation
+[2026-11-25T08:32:59.424Z] Device Name        : Workstation-1
+[2026-11-25T08:33:00.092Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-11-25T08:33:00.093Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-11-25T08:33:00.126Z] [DAEMON] Agent worker started with PID: 9272
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <PROD_CONFIG_DIR>
+Projects Config    : <PROD_CONFIG_DIR>\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=9272)
+[AGENT] Local Agent connected outbound. Waiting for tasks...
+[2026-11-25T08:33:03.536Z] [DAEMON] Lock ownership confirmed for PID 9272 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+[STDERR] [AGENT] Session rejected by gateway (Duplicate active device session); restart manually after resolving duplicate or revoked identity.
+
+[AGENT] Received gateway policy rejection (Duplicate active device session), stopping agent gracefully (timeout=3000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-11-25T09:50:37.491Z] [DAEMON] Agent worker PID 9272 exited (code=12, signal=null, reason=POLICY_REJECTED, lived=4657s).
+[2026-11-25T09:50:37.491Z] [DAEMON][FAIL_CLOSED] Non-retryable termination (POLICY_REJECTED, code=12). Auto-restart halted; Lock exists=false. Exiting daemon with 0.
+[2026-11-25T13:24:56.428Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-11-25T13:24:56.433Z] Release Directory  : <PRIOR_PROD_RELEASE_DIR>\vnext
+[2026-11-25T13:24:56.433Z] Config Directory   : <PROD_CONFIG_DIR>
+[2026-11-25T13:24:56.433Z] Log Directory      : <PROD_CONFIG_DIR>\logs
+[2026-11-25T13:24:56.433Z] Device ID          : win11-arm64-workstation
+[2026-11-25T13:24:56.434Z] Device Name        : Workstation-1
+[2026-11-25T13:24:56.685Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-11-25T13:24:56.685Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-11-25T13:24:56.692Z] [DAEMON] Agent worker started with PID: 21772
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <PROD_CONFIG_DIR>
+Projects Config    : <PROD_CONFIG_DIR>\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=21772)
+[AGENT] Local Agent connected outbound. Waiting for tasks...
+[2026-11-25T13:24:57.871Z] [DAEMON] Lock ownership confirmed for PID 21772 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+[2026-11-26T00:52:28.301Z] [DAEMON][STOP] Initiating graceful shutdown (IPC SHUTDOWN, timeout=10000ms). Auto-restart disabled.
+
+[AGENT] Received IPC SHUTDOWN, stopping agent gracefully (timeout=10000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-11-26T00:52:30.332Z] [DAEMON] Agent worker PID 21772 exited (code=0, signal=null, reason=CLEAN_STOP, lived=41254s).
+[2026-11-26T00:52:30.335Z] [DAEMON][STOP_COMPLETE] Worker PID 21772 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false).
+[2026-11-26T05:36:41.833Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-11-26T05:36:41.850Z] Release Directory  : <PROD_RELEASE_DIR>\vnext
+[2026-11-26T05:36:41.850Z] Config Directory   : <PROD_CONFIG_DIR>
+[2026-11-26T05:36:41.850Z] Log Directory      : <PROD_CONFIG_DIR>\logs
+[2026-11-26T05:36:41.851Z] Device ID          : win11-arm64-workstation
+[2026-11-26T05:36:41.851Z] Device Name        : Workstation-1
+[2026-11-26T05:36:42.412Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-11-26T05:36:42.412Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-11-26T05:36:42.428Z] [DAEMON] Agent worker started with PID: 8236
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <PROD_CONFIG_DIR>
+Projects Config    : <PROD_CONFIG_DIR>\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=8236)
+[AGENT] Local Agent connected outbound. Waiting for tasks...
+[2026-11-26T05:36:46.272Z] [DAEMON] Lock ownership confirmed for PID 8236 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+[STDERR] [AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+
+[AGENT] Received gateway policy rejection (Session fenced), stopping agent gracefully (timeout=3000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-12-01T08:30:29.249Z] [DAEMON] Agent worker PID 8236 exited (code=12, signal=null, reason=POLICY_REJECTED, lived=442427s).
+[2026-12-01T08:30:29.250Z] [DAEMON][FAIL_CLOSED] Non-retryable termination (POLICY_REJECTED, code=12). Auto-restart halted; Lock exists=false. Exiting daemon with 0.
+[2026-12-02T06:08:07.314Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-02T06:08:07.318Z] Release Directory  : <PROD_RELEASE_DIR>\vnext
+[2026-12-02T06:08:07.319Z] Config Directory   : <PROD_CONFIG_DIR>
+[2026-12-02T06:08:07.319Z] Log Directory      : <PROD_CONFIG_DIR>\logs
+[2026-12-02T06:08:07.319Z] Device ID          : win11-arm64-workstation
+[2026-12-02T06:08:07.319Z] Device Name        : Workstation-1
+[2026-12-02T06:08:08.101Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-02T06:08:08.102Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-12-02T06:08:08.121Z] [DAEMON] Agent worker started with PID: 36828
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <PROD_CONFIG_DIR>
+Projects Config    : <PROD_CONFIG_DIR>\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=36828)
+[AGENT] Local Agent connected outbound. Waiting for tasks...
+[2026-12-02T06:08:12.019Z] [DAEMON] Lock ownership confirmed for PID 36828 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+[STDERR] [AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+
+[AGENT] Received gateway policy rejection (Session fenced), stopping agent gracefully (timeout=3000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-12-02T07:22:32.122Z] [DAEMON] Agent worker PID 36828 exited (code=12, signal=null, reason=POLICY_REJECTED, lived=4464s).
+[2026-12-02T07:22:32.123Z] [DAEMON][FAIL_CLOSED] Non-retryable termination (POLICY_REJECTED, code=12). Auto-restart halted; Lock exists=false. Exiting daemon with 0.

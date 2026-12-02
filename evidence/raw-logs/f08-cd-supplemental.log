@@ -1,0 +1,18 @@
+Command exited with code 0.
+
+Command output:
+=== F08-C & F08-D Supplemental Isolated Verification ===
+[PASS] F08-C-ACL Windows PowerShell 5.1 Private IPC ACL & Fail-Closed: PS=5.1.28000.2952, protected=true, sids=S-1-5-18,S-1-5-21-3495889587-2993447374-3618865335-1000,S-1-5-32-544, negativeChecks=3/3
+[AGENT] Session rejected by gateway (Duplicate active device instance); restart manually after resolving duplicate or revoked identity.
+[PASS] F08-C-DUP Loopback Duplicate Session Rejection: Incumbent remained online; duplicate rejected with: Duplicate active device instance
+[PASS] F08-D-1 1st Recovery = 60s & Atomic State Save (Real Clock): count=1, remainingMs~=59875, tmpFiles=0
+[PASS] F08-D-2 2nd Recovery = 120s Across Real Daemon Restart (Real Clock): d2 preserved count=1 and advanced to count=2, remainingMs~=119981, oldMutationExecutions=1
+[PASS] F08-D-DAEMON-RESTART Daemon Restart Preserves Active Cooldown & Count (Real Clock): d3 passed --supervised-recovery-delay-ms 114168 with count=2
+[PASS] F08-D-WORKER-RESTART Worker Restart Preserves Recovery Budget: Worker1(39040) exited(1) -> same daemon restarted Worker2(27360) with --supervised-recovery-delay-ms 102611, count=2
+[PASS] F08-D-3 3rd Recovery = 300s (Simulated Cooldown Elapsed Between Real Processes): count=3, remainingMs~=299873
+[PASS] F08-D-EXHAUST 4th Recovery Exceeds Budget -> Fail-Closed (Real Daemon + Worker): daemonExit=0, healthPhase=FAIL_CLOSED, reason=POLICY_REJECTED, workerExitCode=12
+[PASS] F08-D-CORRUPT Unverified/Corrupted/Clock-Tampered Recovery State Fails Closed Without Auto-Reset: Corrupted/invalid/tampered states produced RECOVERY_STATE_UNVERIFIED/RECOVERY_STATE_UNVERIFIED/clock-audit error without reset
+[PASS] F08-D-NO-REEXEC Old/Uncertain Mutation Task Not Re-Executed Across Recovery: Stale mutation remained stale; execution log count remained 1
+[PASS] F08-C-MON-5M Cross-Process Health Monitor 5-Min Persistent Alert (Simulated Clock): 1st=PENDING(exit=0) -> 2nd=ALERT(exit=1)
+ALL_SUPPLEMENTAL_PASSED=11
+EXIT_SUPPLEMENTAL=0

@@ -1,0 +1,13 @@
+[2026-12-02T08:51:30.439Z] === F08-B-3 Real-Time 5-Minute Monitor Scheduled Task ALERT Verification ===
+[2026-12-02T08:52:15.112Z] Isolated daemon+worker healthy and ACKed.
+[2026-12-02T08:53:26.606Z] Scheduled Task Run 1: phase=HEALTHY, lastTaskResult=0, lastRunTime=2026-12-02T16:52:36.0000000+08:00
+[2026-12-02T08:53:40.231Z] Loopback gateway stopped; daemon reports recentAck=false. Waiting for natural 1-min Scheduled Task triggers across >= 5 real minutes...
+[2026-12-02T08:54:16.665Z] Scheduled Task Run 2: phase=PENDING, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=0
+[2026-12-02T08:55:29.483Z] Scheduled Task Run 3: phase=PENDING, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=69362
+[2026-12-02T08:56:13.230Z] Scheduled Task Run 4: phase=PENDING, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=113959
+[2026-12-02T08:57:35.496Z] Scheduled Task Run 5: phase=PENDING, reason=STATUS_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=195331
+[2026-12-02T08:58:01.908Z] Scheduled Task Run 6: phase=PENDING, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=223825
+[2026-12-02T08:59:10.956Z] Scheduled Task Run 7: phase=PENDING, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=0, unhealthyElapsedMs=292806
+[2026-12-02T08:59:50.887Z] Scheduled Task Run 8: phase=ALERT, reason=GATEWAY_OR_WORKER_UNVERIFIED, lastTaskResult=1, unhealthyElapsedMs=336093
+[2026-12-02T09:00:02.813Z] [PASS] F08-B-3 COMPLETE (runs=8, firstUnhealthyAt=2026-12-02T08:54:09.779Z)
+[CLEANUP] taskRemoved=true (DevSpaceUltra_HealthMonitor_F08B3_0987fa70), dirRemoved=true
