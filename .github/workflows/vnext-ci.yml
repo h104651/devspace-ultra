@@ -54,6 +54,8 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: TypeScript build
         run: npm run build
+      - name: Verify tracked hotfix compiled artifacts
+        run: git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
       - name: Unit, integration, protocol and security tests
         run: npm test
       - name: Cloudflare deploy dry-run
