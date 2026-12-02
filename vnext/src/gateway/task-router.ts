@@ -11,7 +11,11 @@ import { KaggleTaskPayload } from '../types/kaggle';
 import { parseGitReadTask } from '../local-agent/git-read-plan';
 import { StagedToolchainRule, normalizeStagedToolchainRules, parseStagedToolchainRequest, stagedToolchainCapability, stagedTaskId } from './staged-toolchain-admission';
 
+import { StagedGitWriteRule, normalizeStagedGitWriteRules, parseStagedGitWriteRequest, permitsGitWrite } from './staged-git-write-admission';
+import { parseGitWriteIntent } from '../local-agent/git-write-intent';
+
 export class TaskRouter {
+  private readonly stagedGitRules: readonly StagedGitWriteRule[];
   private readonly stagedRules: readonly StagedToolchainRule[];
   constructor(
     private taskStore: TaskStore,
@@ -22,9 +26,11 @@ export class TaskRouter {
     private auditLogger: AuditLogger,
     private connectionManager?: { getConnectedAgents(): Array<{ deviceId: string }> } | any,
     private authManager?: any,
-    stagedRules?: readonly StagedToolchainRule[]
+    stagedRules?: readonly StagedToolchainRule[],
+    stagedGitRules?: readonly StagedGitWriteRule[]
   ) {
     this.stagedRules = Object.freeze(normalizeStagedToolchainRules(stagedRules));
+    this.stagedGitRules = Object.freeze(normalizeStagedGitWriteRules(stagedGitRules));
     this.taskStore.setStagedDispatchGuard?.(task => this.stagedPolicyAllows(task));
   }
 
@@ -45,6 +51,8 @@ export class TaskRouter {
   }
 
   private stagedPolicyAllows(task: DurableTask): boolean {
+      if (task.metadata?.stagedAdmission?.kind === 'git_write')
+          return this.stagedGitPolicyAllows(task);
       const actorId = task.metadata?.stagedAdmission?.actorId;
       const deviceId = task.targetDeviceId;
       const rule = this.stagedRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === deviceId &&
@@ -56,6 +64,60 @@ export class TaskRouter {
           JSON.stringify(task.metadata?.artifactTransfer?.approved) === JSON.stringify(rule.approvedArtifacts) &&
           !this.killSwitch.isClientRevoked(actorId) && this.killSwitch.isExecutionAllowed('local', deviceId).allowed &&
           !this.authManager?.listClients?.()?.some(client => client.clientId === actorId && client.status === 'revoked');
+  }
+
+  public hasStagedGitWriteRules(): boolean {
+      return this.stagedGitRules.length > 0;
+  }
+  public allowsStagedGitWriteDevice(deviceId: string): boolean {
+      return this.stagedGitRules.some(rule => rule.targetDeviceId === deviceId);
+  }
+  private stagedGitPolicyAllows(task: DurableTask): boolean {
+      const actorId = task.metadata?.stagedAdmission?.actorId;
+      const device = this.authManager?.getDevice?.(task.targetDeviceId);
+      const intent = parseGitWriteIntent(task.payload);
+      const rule = this.stagedGitRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === task.targetDeviceId &&
+          rule.projectId === intent.projectId);
+      return task.backend === 'local' && task.capability === 'local:git_write' && task.requiredScope === 'local:git:write' &&
+          !!device && device.status !== 'revoked' && device.capabilities?.includes('local:git_write') &&
+          !this.killSwitch.isClientRevoked(actorId) && this.killSwitch.isExecutionAllowed('local', task.targetDeviceId).allowed &&
+          !this.authManager?.listClients?.()?.some(client => client.clientId === actorId && client.status === 'revoked') &&
+          permitsGitWrite(rule, intent);
+  }
+  public submitStagedGitWrite(input: unknown, callerScopes: string[], actorId: string) {
+      if (!this.hasStagedGitWriteRules())
+          throw new Error('LOCAL_GIT_ACTIVATION_HELD');
+      if (!callerScopes.includes('tasks:submit') || !callerScopes.includes('local:git:write'))
+          throw new Error('AUTH_FORBIDDEN: Explicit Git write scopes required.');
+      const request = parseStagedGitWriteRequest(input);
+      const rule = this.stagedGitRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === request.targetDeviceId &&
+          rule.projectId === request.intent.projectId);
+      if (!permitsGitWrite(rule, request.intent) || this.killSwitch.isClientRevoked(actorId) ||
+          !this.killSwitch.isExecutionAllowed('local', request.targetDeviceId).allowed)
+          throw new Error('STAGED_GIT_WRITE_POLICY_DENIED');
+      const taskId = stagedTaskId(actorId, request.clientRequestId);
+      const prior = this.taskStore.getTask(taskId);
+      if (prior) {
+          if (prior.metadata?.stagedAdmission?.actorId !== actorId || prior.metadata?.stagedAdmission?.kind !== 'git_write' ||
+              prior.capability !== 'local:git_write' || prior.targetDeviceId !== request.targetDeviceId ||
+              prior.clientRequestId !== request.clientRequestId || JSON.stringify(prior.payload) !== JSON.stringify(request.intent))
+              throw new Error('IDEMPOTENCY_CONFLICT: Git write request differs from durable admission.');
+          return { taskId, status: prior.status, task: prior, isReplay: true };
+      }
+      const device = this.authManager?.getDevice?.(request.targetDeviceId);
+      const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter(agent =>
+          agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
+          agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_write' &&
+          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+      if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_write') || eligible.length !== 1)
+          throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
+      const agent = eligible[0];
+      const task = this.taskStore.createTask({ taskId, backend: 'local', capability: 'local:git_write', requiredScope: 'local:git:write',
+          payload: request.intent, targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId,
+          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } }, { kind: 'git_write', actorId });
+      this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_GIT_WRITE_SUBMIT', taskId,
+          resource: 'local:git_write', scopeUsed: 'local:git:write', result: 'SUCCESS' });
+      return { taskId, status: task.status, task, isReplay: false };
   }
 
   public hasStagedToolchainRules(): boolean {

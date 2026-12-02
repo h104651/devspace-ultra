@@ -448,7 +448,7 @@ class TaskStore {
         if (taskId.startsWith('task-staged-') && (!staged || !/^task-staged-[a-f0-9]{64}$/.test(taskId)))
             throw new Error('STAGED_TASK_ID_DENIED');
         if (staged && (!taskId.startsWith('task-staged-') || this.getTask(taskId) || options.backend !== 'local' ||
-            !['local:build_project', 'local:run_tests'].includes(options.capability) || !options.targetDeviceId ||
+            !(('kind' in staged) ? staged.kind === 'git_write' && options.capability === 'local:git_write' : ['local:build_project', 'local:run_tests'].includes(options.capability)) || !options.targetDeviceId ||
             !options.metadata?.executionAdmission || (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed))
             throw new Error('ARTIFACT_ADMISSION_DENIED');
         const requiredScope = options.requiredScope || scope_checker_1.ScopeChecker.getRequiredScopeForCapability(options.capability);
@@ -459,8 +459,13 @@ class TaskStore {
             delete metadata.stagedAdmission;
         }
         if (staged) {
-            metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
-            metadata.stagedAdmission = { actorId: staged.actorId };
+            if ('kind' in staged) {
+                metadata.stagedAdmission = { actorId: staged.actorId, kind: staged.kind };
+            }
+            else {
+                metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
+                metadata.stagedAdmission = { actorId: staged.actorId };
+            }
         }
         const task = {
             taskId,

@@ -63,7 +63,7 @@ export class ScopeChecker {
 
   static canAccessTask(grantedScopes: string[], task?: { capability: string; requiredScope?: string; metadata?: Record<string, any> }): boolean {
       if (task?.metadata?.stagedAdmission)
-          return ['local:execute:test', 'local:execute:build'].includes(task.requiredScope) &&
+          return ['local:execute:test', 'local:execute:build', 'local:git:write'].includes(task.requiredScope) &&
               grantedScopes.includes(task.requiredScope);
       return this.canAccessGitTask(grantedScopes, task?.capability);
   }
