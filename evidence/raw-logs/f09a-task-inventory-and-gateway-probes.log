@@ -1,0 +1,26 @@
+﻿=== F09-A Production Task Inventory & Gateway Probes ===
+Timestamp: 2026-12-02T19:59:05.3584959+08:00
+HostRole: Workstation-2
+
+--- Command: npx --no-install ts-node scripts/inventory-tasks.ts (no ADMIN_SECRET) ---
+========================================================================================
+           DevSpace Ultra vNext — Preflight Task Inventory (BLOCKED)                    
+========================================================================================
+Gateway URL: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+Status: [PREFLIGHT BLOCKED] Missing ADMIN_SECRET.
+Reason: Administrative authorization is required to inspect protected tasks.
+Action: Set ADMIN_SECRET in environment or pass via --admin-secret.
+
+Under Zero Trust protocol, production deployment is: NO-GO until verified.
+========================================================================================
+EXIT_CODE=2
+
+--- Probe: Unauthenticated GET /admin/tasks?view=inventory ---
+HTTP 401 (fail-closed as expected)
+
+--- Probes: Public Gateway /health, OAuth Discovery, Unauth POST /mcp ---
+GET /health -> HTTP 200 : {"ok":true}
+GET /.well-known/oauth-authorization-server -> HTTP 200 : {"issuer":"https://devspace-ultra-gateway.abdul-hsu.workers.dev","authorization_endpoint":"https://devspace-ultra-gateway.abdul-hsu.workers.dev/oauth/authorize","token_endpoint":"https://devspace-ultra-gateway.abdul-hsu.workers.dev/oauth/token","registration_endpoint":"https://devspace-ultra-gateway.abdul-hsu.workers.dev/oauth/register","response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none"],"code_challenge_methods_supported":["S256"],"scopes_supported":["offline_access","mcp:access","tasks:submit","tasks:read","artifacts:read","kaggle:submit","kaggle:read","local:read","local:write","local:test","swarm:dispatch"],"authorization_response_iss_parameter_supported":true}
+GET /.well-known/oauth-protected-resource -> HTTP 200 : {"resource":"https://devspace-ultra-gateway.abdul-hsu.workers.dev/mcp","authorization_servers":["https://devspace-ultra-gateway.abdul-hsu.workers.dev"],"scopes_supported":["offline_access","mcp:access","tasks:submit","tasks:read","artifacts:read","kaggle:submit","kaggle:read","local:read","local:write","local:test","swarm:dispatch"],"bearer_methods_supported":["header"]}
+GET /.well-known/oauth-protected-resource/mcp -> HTTP 200 : {"resource":"https://devspace-ultra-gateway.abdul-hsu.workers.dev/mcp","authorization_servers":["https://devspace-ultra-gateway.abdul-hsu.workers.dev"],"scopes_supported":["offline_access","mcp:access","tasks:submit","tasks:read","artifacts:read","kaggle:submit","kaggle:read","local:read","local:write","local:test","swarm:dispatch"],"bearer_methods_supported":["header"]}
+POST /mcp -> HTTP 401 WWW-Authenticate: Bearer resource_metadata="https://devspace-ultra-gateway.abdul-hsu.workers.dev/.well-known/oauth-protected-resource/mcp"

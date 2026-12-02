@@ -1,0 +1,76 @@
+﻿=== F09-A GitHub CI, Branch, Secrets & Pre-Deployment Audit ===
+Timestamp: 2026-12-02T19:59:10.0382047+08:00
+
+--- git rev-parse origin/main & candidate ---
+origin/main: 983bce1afe10c996632320c9a45a5573fdb71090
+candidate HEAD: c8b1359e661f357e06f1adbe6baaf2a030fa7de2
+
+--- git diff --stat 983bce1..c8b1359 ---
+ .github/workflows/vnext-ci.yml                     |  32 +++-
+ vnext/dist/cli/agent-cli.js                        |  48 +++++-
+ vnext/dist/cloudflare/gateway-durable-object.js    |  30 +++-
+ vnext/dist/local-agent/client.js                   | 130 ++++++++++++++--
+ vnext/docs/ISSUE_29_SESSION_RECOVERY.md            |  23 +++
+ vnext/docs/WINDOWS_SERVICE_SOP.md                  |  27 ++++
+ vnext/scripts/windows/agent-daemon.js              |  98 +++++++++++-
+ vnext/scripts/windows/check-status.ps1             |  13 +-
+ vnext/scripts/windows/ipc-control.js               |  25 +++-
+ vnext/scripts/windows/monitor-agent-health.js      |  93 ++++++++++++
+ .../windows/register-health-monitor-task.ps1       |  22 +++
+ vnext/scripts/windows/session-recovery-budget.js   |  48 ++++++
+ vnext/src/cli/agent-cli.ts                         |  43 +++++-
+ vnext/src/cloudflare/gateway-durable-object.ts     |  28 +++-
+ vnext/src/local-agent/client.ts                    | 116 +++++++++++++--
+ .../connection-lifecycle-fencing.test.ts           | 165 +++++++++++++++++++++
+ .../integration/windows-service-daemon.test.ts     | 111 +++++++++++++-
+ vnext/tests/run-issue29-windows-tests.ts           |  20 +++
+ .../unit/windows-service-standardization.test.ts   |  30 ++++
+ 19 files changed, 1056 insertions(+), 46 deletions(-)
+
+--- PR #30 & PR #28 metadata ---
+{"baseRefName":"main","headRefName":"fix/vnext-issue-29-session-recovery","headRefOid":"c8b1359e661f357e06f1adbe6baaf2a030fa7de2","isDraft":true,"mergeStateStatus":"UNSTABLE","mergeable":"MERGEABLE","number":30,"reviewDecision":"","state":"OPEN","title":"fix(vnext): bounded recovery from missing session authority (#29)"}
+{"baseRefName":"main","headRefName":"feat/vnext-local-development-capabilities","headRefOid":"bdec75125331829f26dd24a7740a4f6de7ece17f","isDraft":true,"number":28,"state":"OPEN","title":"feat(vnext): local development execution and maintenance foundation"}
+
+--- gh secret list (names & timestamps only) ---
+CLOUDFLARE_ACCOUNT_ID	2026-09-04T03:16:14Z
+CLOUDFLARE_API_TOKEN	2026-09-04T03:16:25Z
+
+--- PR #30 vNext CI (46832165179) & Root CI (46832166362) jobs ---
+id name                                      status    conclusion started_at           completed_at        
+          -- ----                                      ------    ---------- ----------           ------------        
+143291679705 vNext Windows native service verification completed success    2026-12-02T07:22:55Z 2026-12-02T07:24:16Z
+143291680325 verify-vnext                              completed success    2026-12-02T07:22:55Z 2026-12-02T07:24:46Z
+143292531362 Deploy Cloudflare production              completed skipped    2026-12-02T07:24:46Z 2026-12-02T07:24:46Z
+id name                          status    conclusion started_at           completed_at        
+          -- ----                          ------    ---------- ----------           ------------        
+143356111144 macos-latest / Node 24.x      completed cancelled  2026-12-02T09:27:43Z 2026-12-02T09:42:45Z
+143356113240 windows-latest / Node 22.19.0 completed success    2026-12-02T07:22:56Z 2026-12-02T07:23:52Z
+143356171028 ubuntu-latest / Node 24.x     completed success    2026-12-02T07:22:56Z 2026-12-02T07:23:19Z
+143356174572 windows-latest / Node 26.x    completed success    2026-12-02T07:23:00Z 2026-12-02T07:24:06Z
+143356174802 ubuntu-latest / Node 22.19.0  completed success    2026-12-02T07:22:56Z 2026-12-02T07:23:24Z
+143356184840 macos-latest / Node 26.x      completed success    2026-12-02T07:36:56Z 2026-12-02T07:37:42Z
+143356193987 ubuntu-latest / Node 26.x     completed success    2026-12-02T07:22:56Z 2026-12-02T07:23:21Z
+143356201897 macos-latest / Node 22.19.0   completed success    2026-12-02T08:32:57Z 2026-12-02T08:33:44Z
+143356206374 windows-latest / Node 24.x    completed success    2026-12-02T07:22:56Z 2026-12-02T07:23:57Z
+
+--- Historical workflow_dispatch runs on vnext-ci.yml ---
+conclusion createdAt             databaseId headSha                                  status   
+---------- ---------             ---------- -------                                  ------   
+success    2026-11-26T05:28:47Z 45761859495 983bce1afe10c996632320c9a45a5573fdb71090 completed
+success    2026-11-25T01:12:19Z 45523979985 a5ef275a7d688bc82b8a308741e0f7fc021bac95 completed
+success    2026-11-24T04:51:38Z 45329282825 62f1b76376817e7bcc357e0883a988d08f394ab2 completed
+
+--- Historical deploy run 45761859495 job 139714119025 Wrangler deploy lines ---
+2026-11-26T05:30:39.6694580Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:40.8137760Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:40.8491712Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:43.3297036Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:45.6867783Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:45.7490372Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:46.0534442Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:46.2508438Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:30:59.9896405Z Uploaded devspace-ultra-gateway (2.53 sec)
+2026-11-26T05:31:01.1736120Z Deployed devspace-ultra-gateway triggers (1.19 sec)
+2026-11-26T05:31:01.1737037Z   https://devspace-ultra-gateway.abdul-hsu.workers.dev
+2026-11-26T05:31:01.1737887Z Current Version ID: 47035760-9a78-4027-be86-b9a57870aee1
+2026-11-26T05:31:01.2578968Z   PRODUCTION_ORIGIN: https://devspace-ultra-gateway.abdul-hsu.workers.dev

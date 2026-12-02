@@ -1,0 +1,61 @@
+﻿=== F09-A Workstation-2 Baseline & Non-Impact Snapshot ===
+Timestamp: 2026-12-02T19:59:19.4870837+08:00
+--- Scheduled Task ---
+{
+    "Execute":  "C:\\Windows\\System32\\wscript.exe",
+    "LastTaskResult":  267009,
+    "LastRunTime":  "2026-11-27T12:01:37.0000000+08:00",
+    "Arguments":  "\"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\launch-daemon.vbs\"",
+    "TaskName":  "DevSpaceUltra_LocalAgent",
+    "State":  "Running"
+}
+--- Processes ---
+[
+    {
+        "ProcessId":  19008,
+        "ParentProcessId":  2884,
+        "Name":  "wscript.exe",
+        "CreationDate":  "\/Date(1795752097591)\/",
+        "CommandLine":  "\"C:\\Windows\\System32\\wscript.exe\" \"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\launch-daemon.vbs\""
+    },
+    {
+        "ProcessId":  24320,
+        "ParentProcessId":  19008,
+        "Name":  "node.exe",
+        "CreationDate":  "\/Date(1795752097689)\/",
+        "CommandLine":  "\"C:\\Program Files\\nodejs\\node.exe\"  \"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\agent-daemon.js\""
+    },
+    {
+        "ProcessId":  4108,
+        "ParentProcessId":  24320,
+        "Name":  "node.exe",
+        "CreationDate":  "\/Date(1795752098461)\/",
+        "CommandLine":  "\"C:\\Program Files\\nodejs\\node.exe\" C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\dist\\cli\\agent-cli.js"
+    }
+]
+--- TCP 443 ---
+{
+    "LocalAddress":  "192.168.183.243",
+    "LocalPort":  60229,
+    "RemoteAddress":  "104.21.73.12",
+    "RemotePort":  443,
+    "State":  5,
+    "OwningProcess":  4108
+}
+--- ~/.devspace-ultra & devspace-ultra-config metadata (no secret reads) ---
+Name          Mode   Length LastWriteTime         
+----          ----   ------ -------------         
+agent-control d-----        11/27/2026 12:01:38 PM
+agent-locks   d-----        11/27/2026 12:01:38 PM
+Name          Mode   Length LastWriteTime         
+----          ----   ------ -------------         
+logs          d-----        11/26/2026 1:43:21 PM 
+.env          -a---- 526    11/25/2026 5:39:15 PM 
+projects.json -a---- 2181   11/27/2026 12:01:25 PM
+Name             Mode   Length LastWriteTime         
+----             ----   ------ -------------         
+agent-daemon.log -a----   4226 11/27/2026 12:01:38 PM
+--- Cloudflare/Admin credential check (existence only, zero values read) ---
+Matching Env Keys: (none)
+Wrangler/CF CLI in PATH: (none)
+Wrangler/CF config dirs present: False, False, False
