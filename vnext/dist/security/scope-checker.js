@@ -65,6 +65,12 @@ class ScopeChecker {
         const scope = this.getProtectedGitTaskScope(capability);
         return !scope || this.hasScope(grantedScopes, scope);
     }
+    static canAccessTask(grantedScopes, task) {
+        if (task?.metadata?.stagedAdmission)
+            return ['local:execute:test', 'local:execute:build'].includes(task.requiredScope) &&
+                grantedScopes.includes(task.requiredScope);
+        return this.canAccessGitTask(grantedScopes, task?.capability);
+    }
     static getRequiredScopeForCapability(capability) {
         if (capability.startsWith('kaggle:')) {
             if (capability.includes('status') || capability.includes('logs') || capability.includes('result') || capability.includes('artifacts') || capability.includes('read')) {

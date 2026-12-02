@@ -145,9 +145,8 @@ class McpHandlers {
         const task = this.gateway.taskStore.getTask(args.taskId);
         if (!task)
             throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
-        const protectedGitScope = scope_checker_1.ScopeChecker.getProtectedGitTaskScope(task?.capability);
-        if (protectedGitScope)
-            this.requireScope(auth, protectedGitScope);
+        if (!scope_checker_1.ScopeChecker.canAccessTask(auth.scopes, task))
+            throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
         return {
             taskId: task.taskId,
             backend: task.backend,
@@ -174,9 +173,8 @@ class McpHandlers {
         const task = this.gateway.taskStore.getTask(args.taskId);
         if (!task)
             throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
-        const protectedGitScope = scope_checker_1.ScopeChecker.getProtectedGitTaskScope(task?.capability);
-        if (protectedGitScope)
-            this.requireScope(auth, protectedGitScope);
+        if (!scope_checker_1.ScopeChecker.canAccessTask(auth.scopes, task))
+            throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
         const limit = args.limit || 100;
         return {
             taskId: task.taskId,
@@ -188,9 +186,8 @@ class McpHandlers {
         const auth = this.requireCaller(caller);
         this.requireScope(auth, 'artifacts:read', 'tasks:read');
         const task = this.gateway.taskStore.getTask(args.taskId);
-        const protectedGitScope = scope_checker_1.ScopeChecker.getProtectedGitTaskScope(task?.capability);
-        if (protectedGitScope)
-            this.requireScope(auth, protectedGitScope);
+        if (!scope_checker_1.ScopeChecker.canAccessTask(auth.scopes, task))
+            throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
         const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId).filter(a => this.gateway.taskStore.isArtifactVisible(args.taskId, a.id));
         return {
             taskId: args.taskId,
@@ -210,9 +207,8 @@ class McpHandlers {
         const auth = this.requireCaller(caller);
         this.requireScope(auth, 'tasks:submit');
         const task = this.gateway.taskStore.getTask(args.taskId);
-        const protectedGitScope = scope_checker_1.ScopeChecker.getProtectedGitTaskScope(task?.capability);
-        if (protectedGitScope)
-            this.requireScope(auth, protectedGitScope);
+        if (!scope_checker_1.ScopeChecker.canAccessTask(auth.scopes, task))
+            throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
         if (task?.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project')) {
             this.requireScope(auth, scope_checker_1.ScopeChecker.getRequiredScopeForCapability(task.capability));
             if (['claimed', 'acknowledged', 'running'].includes(task.status)) {

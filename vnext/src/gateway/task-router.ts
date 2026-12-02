@@ -25,7 +25,7 @@ export class TaskRouter {
     stagedRules?: readonly StagedToolchainRule[]
   ) {
     this.stagedRules = Object.freeze(normalizeStagedToolchainRules(stagedRules));
-    this.taskStore.setStagedDispatchGuard(task => this.stagedPolicyAllows(task));
+    this.taskStore.setStagedDispatchGuard?.(task => this.stagedPolicyAllows(task));
   }
 
   public setConnectionManager(cm: any): void {
@@ -334,7 +334,7 @@ export class TaskRouter {
     const task = this.taskStore.getTask(taskId);
     if (!task) throw new Error(`TASK_NOT_FOUND: ${taskId}`);
 
-    if (!ScopeChecker.canAccessGitTask(callerScopes, task.capability)) {
+    if (!ScopeChecker.canAccessTask(callerScopes, task)) {
       throw new Error('AUTH_FORBIDDEN: Explicit Git task scope required.');
     }
     const cancelled = this.taskStore.cancelTask(taskId, reason);

@@ -435,7 +435,7 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
-            if (!scope_checker_1.ScopeChecker.canAccessGitTask(req.auth.scopes, task.capability))
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
                 return res.status(403).json({ error: 'FORBIDDEN' });
             res.json(task);
         });
@@ -453,7 +453,7 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
-            if (!scope_checker_1.ScopeChecker.canAccessGitTask(req.auth.scopes, task.capability))
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
                 return res.status(403).json({ error: 'FORBIDDEN' });
             const limit = parseInt(req.query.limit) || 1000;
             res.json({ taskId: task.taskId, logs: task.logs.slice(-limit) });
@@ -462,16 +462,16 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
-            if (!scope_checker_1.ScopeChecker.canAccessGitTask(req.auth.scopes, task.capability))
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
                 return res.status(403).json({ error: 'FORBIDDEN' });
-            res.json({ taskId: task.taskId, artifacts: task.artifacts.filter(item => this.taskStore.isArtifactVisible(task.taskId, typeof item === 'string' ? item : item.id)).map(id => this.artifactStore.getArtifactMetadata(id)).filter(Boolean) });
+            res.json({ taskId: task.taskId, artifacts: task.artifacts.filter(item => this.taskStore.isArtifactVisible(task.taskId, typeof item === 'string' ? item : item.id)).map(item => this.artifactStore.getArtifactMetadata(typeof item === 'string' ? item : item.id)).filter(Boolean) });
         });
         this.app.get('/api/artifacts/:artifactId', this.authenticate('artifacts:read'), (req, res) => {
             const meta = this.artifactStore.getArtifactMetadata(req.params.artifactId);
             if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id))
                 return res.status(404).json({ error: 'ARTIFACT_NOT_FOUND' });
             const parentTask = this.taskStore.getTask(meta.taskId);
-            if (!scope_checker_1.ScopeChecker.canAccessGitTask(req.auth.scopes, parentTask?.capability))
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, parentTask))
                 return res.status(403).json({ error: 'FORBIDDEN' });
             const content = this.artifactStore.getArtifactContent(req.params.artifactId);
             if (content === undefined)
