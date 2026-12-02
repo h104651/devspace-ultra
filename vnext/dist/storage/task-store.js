@@ -34,6 +34,7 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TaskStore = void 0;
+exports.approvedArtifactNames = approvedArtifactNames;
 const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const crypto = __importStar(require("crypto"));
@@ -41,6 +42,18 @@ const artifact_chunks_1 = require("./artifact-chunks");
 const task_1 = require("../types/task");
 const scope_checker_1 = require("../security/scope-checker");
 const capabilities_1 = require("../local-agent/capabilities");
+function approvedArtifactNames(names) {
+    if (!Array.isArray(names) || names.length < 1 || names.length > 32)
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    const approved = [...names];
+    if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
+        name === '.' || name === '..' || name.endsWith('.') ||
+        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
+        new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    }
+    return approved;
+}
 const ACTIVE_ATTEMPT_STATUSES = new Set(['claimed', 'acknowledged', 'running']);
 const TASK_LOG_MAX_LINES = 2000;
 const TASK_LOG_MAX_ENTRY_BYTES = 4096;
@@ -426,16 +439,27 @@ class TaskStore {
             throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Device admission transition unconfirmed; dispatch blocked.');
         }
     }
-    createTask(options) {
+    createTask(options, staged) {
         if (options.backend === 'local' && options.targetDeviceId && this.getDeviceAdmission(options.targetDeviceId.trim()).closed) {
             throw new Error('DEVICE_ADMISSION_CLOSED: Device is draining; no new local task accepted.');
         }
         const taskId = options.taskId || `task-${crypto.randomBytes(8).toString('hex')}`;
+        if (taskId.startsWith('task-staged-') && (!staged || !/^task-staged-[a-f0-9]{64}$/.test(taskId)))
+            throw new Error('STAGED_TASK_ID_DENIED');
+        if (staged && (!taskId.startsWith('task-staged-') || this.getTask(taskId) || options.backend !== 'local' ||
+            !['local:build_project', 'local:run_tests'].includes(options.capability) || !options.targetDeviceId ||
+            !options.metadata?.executionAdmission || (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed))
+            throw new Error('ARTIFACT_ADMISSION_DENIED');
         const requiredScope = options.requiredScope || scope_checker_1.ScopeChecker.getRequiredScopeForCapability(options.capability);
-        const metadata = options.metadata ? { ...options.metadata } : undefined;
+        const metadata = options.metadata || staged ? { ...options.metadata } : undefined;
         if (metadata) {
             delete metadata.executionCancellation;
             delete metadata.artifactTransfer;
+            delete metadata.stagedAdmission;
+        }
+        if (staged) {
+            metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
+            metadata.stagedAdmission = { actorId: staged.actorId };
         }
         const task = {
             taskId,
@@ -818,13 +842,7 @@ class TaskStore {
             !Array.isArray(names) || names.length < 1 || names.length > 32) {
             throw new Error('ARTIFACT_ADMISSION_DENIED');
         }
-        const approved = [...names];
-        if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
-            name === '.' || name === '..' || name.endsWith('.') ||
-            /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
-            new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
-            throw new Error('ARTIFACT_ADMISSION_DENIED');
-        }
+        const approved = approvedArtifactNames(names);
         task.metadata = { ...task.metadata, artifactTransfer: { approved } };
         this.saveTask(task);
     }

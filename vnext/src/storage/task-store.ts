@@ -17,6 +17,19 @@ import { ScopeChecker } from '../security/scope-checker';
 import { isSideEffectCapability } from '../local-agent/capabilities';
 import { IStorageAdapter, TaskInventorySource, DeviceAdmissionState } from './storage-adapter.interface';
 
+export function approvedArtifactNames(names: readonly string[]): string[] {
+    if (!Array.isArray(names) || names.length < 1 || names.length > 32)
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    const approved = [...names];
+    if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
+        name === '.' || name === '..' || name.endsWith('.') ||
+        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
+        new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    }
+    return approved;
+}
+
 export interface ArtifactAttemptIdentity {
   taskId: string;
   deviceId: string;
@@ -377,17 +390,28 @@ export class TaskStore {
     }
   }
 
-  public createTask<TPayload = any>(options: CreateTaskOptions<TPayload>): DurableTask<TPayload> {
+  public createTask<TPayload = any>(options: CreateTaskOptions<TPayload>, staged?: { approved: readonly string[]; actorId: string }): DurableTask<TPayload> {
     if (options.backend === 'local' && options.targetDeviceId && this.getDeviceAdmission(options.targetDeviceId.trim()).closed) {
       throw new Error('DEVICE_ADMISSION_CLOSED: Device is draining; no new local task accepted.');
     }
     const taskId = options.taskId || `task-${crypto.randomBytes(8).toString('hex')}`;
+    if (taskId.startsWith('task-staged-') && (!staged || !/^task-staged-[a-f0-9]{64}$/.test(taskId)))
+        throw new Error('STAGED_TASK_ID_DENIED');
+    if (staged && (!taskId.startsWith('task-staged-') || this.getTask(taskId) || options.backend !== 'local' ||
+        !['local:build_project', 'local:run_tests'].includes(options.capability) || !options.targetDeviceId ||
+        !options.metadata?.executionAdmission || (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed))
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
     const requiredScope = options.requiredScope || ScopeChecker.getRequiredScopeForCapability(options.capability);
 
-    const metadata = options.metadata ? { ...options.metadata } : undefined;
+    const metadata = options.metadata || staged ? { ...options.metadata } : undefined;
     if (metadata) {
       delete metadata.executionCancellation;
       delete metadata.artifactTransfer;
+      delete metadata.stagedAdmission;
+    }
+    if (staged) {
+      metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
+      metadata.stagedAdmission = { actorId: staged.actorId };
     }
     const task: DurableTask<TPayload> = {
       taskId,
@@ -792,13 +816,7 @@ export class TaskStore {
           !Array.isArray(names) || names.length < 1 || names.length > 32) {
           throw new Error('ARTIFACT_ADMISSION_DENIED');
       }
-      const approved = [...names];
-      if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
-          name === '.' || name === '..' || name.endsWith('.') ||
-          /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
-          new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
-          throw new Error('ARTIFACT_ADMISSION_DENIED');
-      }
+      const approved = approvedArtifactNames(names);
       task.metadata = { ...task.metadata, artifactTransfer: { approved } };
       this.saveTask(task);
   }
