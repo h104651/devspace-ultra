@@ -384,6 +384,17 @@ class ConnectionManager {
             }).catch(() => { });
             return;
         }
+        if (msg.type === 'GIT_WRITE_COMPLETE') {
+            let ok = false;
+            try {
+                ok = supportsAttemptFencing && agent.capabilities.length === 1 && agent.capabilities[0] === 'local:git_write' &&
+                    this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                    this.taskStore.completeStagedGitWrite(msg.taskId, msg.result, authenticatedDeviceId, sessionId, agent.executionPolicyRevision, msg.attemptId);
+            }
+            catch { }
+            socket.send(JSON.stringify({ type: 'GIT_WRITE_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+            return;
+        }
         if (msg.type === 'TASK_COMPLETE') {
             if (!ownsAttempt(msg.taskId, msg.attemptId)) {
                 this.auditLogger.log({
@@ -402,7 +413,7 @@ class ConnectionManager {
                 }));
                 return;
             }
-            if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId, agent.executionPolicyRevision, msg.attemptId)) {
+            if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, sessionId)) {
                 socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: Date.now(), error: 'TASK_COMPLETION_DENIED' }));
                 return;
             }

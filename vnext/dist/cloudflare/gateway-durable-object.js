@@ -1445,12 +1445,23 @@ class GatewayDurableObject {
                 }
                 return;
             }
+            if (msg.type === 'GIT_WRITE_COMPLETE') {
+                let ok = false;
+                try {
+                    ok = supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_write' &&
+                        this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                        this.taskStore.completeStagedGitWrite(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
+                }
+                catch { }
+                ws.send(JSON.stringify({ type: 'GIT_WRITE_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+                return;
+            }
             if (msg.type === 'TASK_COMPLETE') {
                 if (!ownsAttempt(msg.taskId, msg.attemptId)) {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
                     return;
                 }
-                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId)) {
+                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
                 }
                 return;

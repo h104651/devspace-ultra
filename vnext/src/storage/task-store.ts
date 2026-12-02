@@ -944,9 +944,54 @@ export class TaskStore {
       return { ...receipt, artifactIds: [...receipt.artifactIds] };
   }
 
+  // Explicit terminal receipt, including same-attempt replay after a lost ACK.
+  public completeStagedGitWrite(taskId: string, result: any, deviceId: string, sessionId: string, policyRevision?: string, attemptId?: string): boolean {
+      const task = this.getTask(taskId);
+      if (!task || task.metadata?.stagedAdmission?.kind !== 'git_write' || task.capability !== 'local:git_write' ||
+          !attemptId || !deviceId || !sessionId || !policyRevision || this.localPersistenceFailed ||
+          task.targetDeviceId !== deviceId || !this.executionAdmissionMatches(task, sessionId, policyRevision) ||
+          !this.stagedDispatchAllowed(task))
+          return false;
+      const admission = task.metadata.stagedAdmission;
+      if (task.status === 'succeeded')
+          return admission.receipt?.attemptId === attemptId && admission.receipt?.deviceId === deviceId &&
+              admission.receipt?.sessionId === sessionId && admission.receipt?.policyRevision === policyRevision &&
+              JSON.stringify(task.result) === JSON.stringify(result);
+      if (task.status !== 'running' || !task.lease || task.lease.leaseExpiresAt <= Date.now() ||
+          !this.ownsLocalAttempt(taskId, deviceId, sessionId, attemptId, true))
+          return false;
+      const intent = task.payload;
+      if (!result || typeof result !== 'object' || Array.isArray(result) ||
+          result.operation !== intent.operation || result.branch !== intent.branch ||
+          typeof result.head !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(result.head) || /^0+$/.test(result.head))
+          return false;
+      if (intent.operation === 'git_branch_create' || intent.operation === 'git_switch') {
+          const expected = intent.operation === 'git_branch_create' ? intent.expectedHead : intent.expectedTargetHead;
+          if (Object.keys(result).length !== 4 || result.projectId !== intent.projectId || result.head !== expected)
+              return false;
+      }
+      else if (intent.operation === 'git_stage' || intent.operation === 'git_commit') {
+          const paths = intent.operation === 'git_stage' ? intent.files.map(file => file.path) : intent.paths;
+          if (Object.keys(result).length !== 5 || !/^[a-f0-9]{40}$/.test(result.tree || '') ||
+              /^0+$/.test(result.tree) || result.head.length !== 40 || JSON.stringify(result.paths) !== JSON.stringify(paths) ||
+              (intent.operation === 'git_stage' ? result.head !== intent.expectedHead : result.head === intent.expectedHead || result.tree !== intent.expectedTree))
+              return false;
+      }
+      else
+          return false;
+      admission.receipt = { attemptId, deviceId, sessionId, policyRevision };
+      this.finishActiveAttempt(task, 'succeeded');
+      task.status = 'succeeded';
+      task.result = result;
+      task.completedAt = Date.now();
+      task.lease = undefined;
+      this.saveTask(task);
+      return true;
+  }
+
   public completeTask(taskId: string, result: any, deviceId?: string, sessionId?: string): boolean {
     const task = this.tasks.get(taskId);
-    if (task?.metadata?.artifactTransfer) return false;
+    if (task?.metadata?.artifactTransfer || task?.metadata?.stagedAdmission?.kind === 'git_write') return false;
     if (!task || TERMINAL_TASK_STATUSES.has(task.status)) return false;
     if (deviceId && task.lease && task.lease.claimedBy !== deviceId) return false;
     if (sessionId && task.lease?.claimedSessionId && task.lease.claimedSessionId !== sessionId) return false;

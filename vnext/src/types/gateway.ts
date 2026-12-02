@@ -153,7 +153,16 @@ export interface ArtifactTransferAck {
   cleanupPending?: boolean;
 }
 
+export interface GitWriteCompleteMessage {
+  type: 'GIT_WRITE_COMPLETE'; messageId: string; taskId: string; attemptId: string; result: any;
+}
+export interface GitWriteAckMessage {
+  type: 'GIT_WRITE_ACK'; messageId: string; taskId: string; attemptId: string; ok: boolean;
+}
+
 export type GatewayMessage =
+  | GitWriteCompleteMessage
+  | GitWriteAckMessage
   | ArtifactTransferRequest
   | ArtifactTransferAck
   | AgentRegisterMessage
