@@ -345,7 +345,7 @@ async function main() {
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
     protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts:{node_version:['result.txt']}});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
-    kaggleMockMode:true,enableStagedArtifactTransfer:true});
+    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:[{actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId:'node_version',approvedArtifacts:['result.txt']}]});
   let agent;
   try {
     await gateway.start();
@@ -364,10 +364,17 @@ async function main() {
       await new Promise(resolve=>setTimeout(resolve,50));
     }
     assert.ok(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision,'Agent must negotiate staged transfer');
-    const task=gateway.taskStore.createTask({backend:'local',capability:'local:run_tests',targetDeviceId:dev.deviceId,
-      payload:{projectId:'fixture',profileId:'node_version'},metadata:{executionAdmission:{sessionId:registered.sessionId,
-        policyRevision:registered.executionPolicyRevision}}});
-    gateway.taskStore.configureArtifactTransfer(task.taskId,['result.txt']);
+    const token=gateway.authManager.generateToken('native-artifact-client','client',['mcp:access','tasks:submit','tasks:read','local:execute:test']).token;
+    const submission=await fetch('http://127.0.0.1:'+gateway.httpServer.address().port+'/mcp',{
+      method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'local_staged_toolchain',
+        arguments:{targetDeviceId:dev.deviceId,clientRequestId:'native-artifact-run',projectId:'fixture',profileId:'node_version'}}})
+    });
+    const submitted=await submission.json();
+    assert.equal(submission.status,200,JSON.stringify(submitted));
+    const task=JSON.parse(submitted.result.content[0].text);
+    assert.equal(task.isReplay,false);
+    assert.equal(task.task.metadata.stagedAdmission.actorId,'native-artifact-client');
     const completed=await gateway.taskStore.waitForTask(task.taskId,{timeoutMs:30000});
     assert.equal(completed.timedOut,false);
     assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
@@ -379,6 +386,7 @@ async function main() {
     while(agent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
     assert.equal(agent.hasInFlightTasks(),false,'Agent terminal ACK and cleanup must complete');
     assert.deepEqual(fs.readdirSync(spoolRoot),[]);
+    console.log('STAGED_TOOLCHAIN_NATIVE_MCP_AGENT PASS',process.arch);
     console.log('STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS',process.arch);
   } finally {
     await agent?.stop({timeoutMs:3000});

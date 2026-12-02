@@ -93,8 +93,7 @@ class TaskRouter {
         const agent = eligible[0];
         const task = this.taskStore.createTask({ taskId, backend: 'local', capability, requiredScope, payload,
             targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId, maxRetries: 0, requeueOnStale: false,
-            metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } },
-        { approved: rule.approvedArtifacts, actorId });
+            metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } }, { approved: rule.approvedArtifacts, actorId });
         this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_TOOLCHAIN_SUBMIT', taskId,
             resource: capability, scopeUsed: requiredScope, result: 'SUCCESS' });
         return { taskId, status: task.status, task, isReplay: false };
@@ -110,7 +109,6 @@ class TaskRouter {
             (options.backend === 'local' && ['local:run_tests', 'local:build_project'].includes(options.capability) &&
                 Object.prototype.hasOwnProperty.call(options.payload || {}, 'profileId')))
             throw new Error('STAGED_TOOLCHAIN_DEDICATED_ROUTE_REQUIRED');
-
         // Reserved mutation/network names remain closed on every backend until
         // the isolated runtime and credential broker have independent acceptance.
         if (options.capability === 'local:git_write' || options.capability === 'local:git_network') {
