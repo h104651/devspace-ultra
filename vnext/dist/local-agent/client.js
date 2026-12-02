@@ -61,6 +61,8 @@ class LocalAgentClient {
     registeredSocket;
     taskSockets = new Map();
     lastPolicyError;
+    fenceRecoveryCount = 0;
+    registeredSince = 0;
     policyRejectedNotified = false;
     constructor(config) {
         this.config = {
@@ -260,6 +262,8 @@ class LocalAgentClient {
             if (this.pollTimer)
                 clearInterval(this.pollTimer);
             const closeReason = reason?.toString() || '';
+            if (this.tryRecoverFencedSession(wasRegistered, code, closeReason))
+                return;
             if (wasRegistered && code === 1006)
                 this.legacyRetryAvailable = true;
             // Compatibility with an old gateway only: wait out its heartbeat TTL once.
@@ -268,9 +272,7 @@ class LocalAgentClient {
                 this.scheduleReconnect(46_000);
                 return;
             }
-            const policyReason = (code === 1008 && /duplicate|superseded|fenced|already registered|revoked|invalid reconnect identity|stale reconnect sequence|authentication failed/i.test(closeReason))
-                ? closeReason
-                : this.lastPolicyError;
+            const policyReason = this.lastPolicyError || (code === 1008 ? (closeReason || 'Unknown policy rejection') : undefined);
             // Policy rejection is not a transient transport failure. Require operator
             // action rather than allowing two processes to continuously evict each other.
             if (policyReason) {
@@ -285,6 +287,24 @@ class LocalAgentClient {
         socket.on('error', (err) => {
             // Handled by close event
         });
+    }
+    tryRecoverFencedSession(wasRegistered, code, closeReason) {
+        const error = this.lastPolicyError;
+        const authorityMissing = 'SESSION_FENCED: Authority missing';
+        const recoverableClose = code === 1008 && closeReason === 'Session fenced: authority missing';
+        const recoverableError = error === authorityMissing && code === 1006;
+        if (!this.isRunning || this.isStopping || !wasRegistered || (error && error !== authorityMissing) || (!recoverableClose && !recoverableError))
+            return false;
+        if (this.registeredSince && Date.now() - this.registeredSince >= 30 * 60_000)
+            this.fenceRecoveryCount = 0;
+        const delay = [60_000, 120_000, 300_000][this.fenceRecoveryCount];
+        if (delay === undefined)
+            return false;
+        this.fenceRecoveryCount++;
+        this.legacyRetryAvailable = false;
+        console.warn(`[AGENT][SESSION_RECOVERY] Authority missing; retry ${this.fenceRecoveryCount}/3 after ${delay}ms`);
+        this.scheduleReconnect(delay);
+        return true;
     }
     scheduleReconnect(minDelayMs = 0) {
         this.reconnectAttempts++;
@@ -356,17 +376,23 @@ class LocalAgentClient {
     handleGatewayMessage(msg, socket = this.ws) {
         if (!socket || socket !== this.ws)
             return;
+        if (this.lastPolicyError && msg.type !== 'ERROR')
+            return;
         if (msg.type === 'ERROR') {
             const errText = typeof msg.error === 'string' ? msg.error : '';
             if (/^(AUTH_FAILED|DEVICE_REVOKED|TOKEN_SUPERSEDED|SESSION_FENCED)\b/i.test(errText)) {
                 this.lastPolicyError = errText;
-                this.isRunning = false;
+                if (errText !== 'SESSION_FENCED: Authority missing' || this.registeredSocket !== socket)
+                    this.isRunning = false;
+                // Terminate even when a close frame is lost; close owns the recovery decision.
+                socket.terminate();
             }
             return;
         }
         if (msg.type === 'AGENT_REGISTERED') {
             if (msg.deviceId === this.config.deviceId) {
                 this.registeredSocket = socket;
+                this.registeredSince = Date.now();
                 if (this.registrationTimer)
                     clearTimeout(this.registrationTimer);
                 this.registrationTimer = undefined;

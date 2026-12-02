@@ -993,6 +993,32 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     failed++;
   }
 
+  // Issue #29: explicitly missing authority is recoverable, but conflict/revocation is not.
+  try {
+    const client: any = Object.create(LocalAgentClient.prototype);
+    const delays: number[] = [];
+    Object.assign(client, { isRunning: true, isStopping: false, fenceRecoveryCount: 0,
+      registeredSince: Date.now(), scheduleReconnect: (delay: number) => delays.push(delay) });
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced'), false);
+    assert.strictEqual(client.tryRecoverFencedSession(false, 1008, 'Session fenced: authority missing'), false);
+    client.lastPolicyError = 'AUTH_FAILED: invalid';
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), false);
+    client.lastPolicyError = undefined;
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), true);
+    client.lastPolicyError = 'SESSION_FENCED: Authority missing';
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1006, ''), true);
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Superseded by new registration'), false);
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), true);
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), false);
+    assert.deepStrictEqual(delays, [60_000, 120_000, 300_000]);
+    client.registeredSince = Date.now() - 30 * 60_000;
+    assert.strictEqual(client.tryRecoverFencedSession(true, 1008, 'Session fenced: authority missing'), true);
+    passed++;
+  } catch (err) {
+    console.error('Issue #29 recovery budget FAILED:', err);
+    failed++;
+  }
+
   // R06/R07: an assignment may already have side effects even if ACK/RUNNING is lost.
   try {
     for (const stage of ['claimed', 'acknowledged', 'running'] as const) {
