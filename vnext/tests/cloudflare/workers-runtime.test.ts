@@ -455,7 +455,7 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
         setAlarm:async()=>{},deleteAlarm:async()=>{}},getWebSockets:()=>[sock],
         blockConcurrencyWhile:async(fn:()=>Promise<void>)=>{await fn();}});
       const bucket=new MockR2Bucket();
-      const environment={GATEWAY_DO:{},MASTER_SECRET:testMasterSecret,ARTIFACTS_R2:bucket,STAGED_ARTIFACT_TRANSFER_ENABLED:'true'};
+      const environment={GATEWAY_DO:{},MASTER_SECRET:testMasterSecret,ARTIFACTS_R2:bucket,STAGED_ARTIFACT_TRANSFER_ENABLED:'true',STAGED_TOOLCHAIN_RULES_JSON:JSON.stringify([{actorId:'artifact-do-client',targetDeviceId:'artifact-do-fixture',projectId:'fixture',profileId:'npm_build',approvedArtifacts:['result.bin']}])};
       try {
         let target=new GatewayDurableObject(context(),environment);
         await (target as any).ready;
@@ -471,10 +471,23 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
           supportsArtifactTransfer:true,executionPolicyRevision:policyRevision});
         assert.equal(registration.type,'AGENT_REGISTERED');
         assert.equal(registration.supportsArtifactTransfer,true);
-        const tasks=(target as any).taskStore;
-        const task=tasks.createTask({backend:'local',capability:'local:build_project',targetDeviceId:deviceId,
-          payload:{projectId:'fixture',profileId:'npm_build'},metadata:{executionAdmission:{sessionId:registration.sessionId,policyRevision}}});
-        tasks.configureArtifactTransfer(task.taskId,['result.bin']);
+        const actorId='artifact-do-client';
+        const authToken=(target as any).authManager.generateToken(actorId,'client',['mcp:access','tasks:submit','tasks:read','local:execute:build']).token;
+        const mcp=async(name:string,args:any,bearer=authToken)=>{
+          const response=await target.fetch(new Request('https://gateway.workers.dev/mcp',{method:'POST',
+            headers:{'Content-Type':'application/json',Authorization:'Bearer '+bearer},
+            body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}));
+          return await response.json() as any;
+        };
+        const input={targetDeviceId:deviceId,clientRequestId:'do-build-1',projectId:'fixture',profileId:'npm_build'};
+        const adminToken=(target as any).authManager.generateToken(actorId,'client',['admin']).token;
+        assert.match(JSON.stringify(await mcp('local_staged_toolchain',input,adminToken)),/AUTH_FORBIDDEN/);
+        const admission=JSON.parse((await mcp('local_staged_toolchain',input)).result.content[0].text);
+        assert.equal(admission.isReplay,false);
+        const task=(target as any).taskStore.getTask(admission.taskId);
+        assert.deepStrictEqual(task.metadata.artifactTransfer.approved,['result.bin']);
+        assert.equal(JSON.parse((await mcp('local_staged_toolchain',input)).result.content[0].text).isReplay,true);
+        console.log('STAGED_TOOLCHAIN_MCP_DO_ADMISSION PASS');
         const assignment=await call({type:'TASK_CLAIM_POLL',messageId:'poll',timestamp:Date.now(),deviceId,
           supportedCapabilities:['local:build_project'],executionPolicyRevision:policyRevision});
         assert.equal(assignment.type,'TASK_ASSIGNED');

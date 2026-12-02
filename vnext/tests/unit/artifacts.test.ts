@@ -191,7 +191,10 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
 
     // Real Node WebSocket route, durable coordinator, protected spool and uploader.
     const wireRoot=testDir+'/wire';
-    const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:wireRoot,masterSecret:'artifact-test-secret',kaggleMockMode:true,enableStagedArtifactTransfer:true});
+    const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:wireRoot,masterSecret:'artifact-test-secret',kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:[
+      {actorId:'wire-client',targetDeviceId:'artifact-wire-device',projectId:'fixture',profileId:'npm_build',approvedArtifacts:['result.bin']},
+      {actorId:'wire-client',targetDeviceId:'other-wire-device',projectId:'fixture',profileId:'npm_build',approvedArtifacts:['result.bin']}
+    ]});
     let socket: WebSocket | undefined;
     try {
       await gateway.start();
@@ -214,9 +217,35 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
         platform:'windows',capabilities:['local:build_project'],token:dev.token,supportsAttemptFencing:true,supportsArtifactTransfer:true,
         executionPolicyRevision:policyRevision},'AGENT_REGISTERED');
       assert.equal(session.supportsArtifactTransfer,true);
-      const wireTask=gateway.taskStore.createTask({backend:'local',capability:'local:build_project',targetDeviceId:dev.deviceId,
-        payload:{projectId:'fixture',profileId:'npm_build'},metadata:{executionAdmission:{sessionId:session.sessionId,policyRevision}}});
-      gateway.taskStore.configureArtifactTransfer(wireTask.taskId,['result.bin']);
+      gateway.authManager.registerDevice('Other Fixture','windows',['local:execute:build'],'other-wire-device');
+      const scopes=['mcp:access','tasks:submit','tasks:read','local:execute:build'];
+      const token=gateway.authManager.generateToken('wire-client','client',scopes).token;
+      const generic=gateway.authManager.generateToken('wire-client','client',['admin']).token;
+      const wrong=gateway.authManager.generateToken('wrong-client','client',scopes).token;
+      const mcp=async(name:string,args:any,bearer=token)=>{
+        const response=await fetch('http://127.0.0.1:'+(gateway.httpServer.address() as any).port+'/mcp',{
+          method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+bearer},
+          body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+        return await response.json() as any;
+      };
+      const input={targetDeviceId:dev.deviceId,clientRequestId:'wire-build-1',projectId:'fixture',profileId:'npm_build'};
+      const tool='local_staged_toolchain';
+      assert.match(JSON.stringify(await mcp(tool,input,generic)),/AUTH_FORBIDDEN/);
+      assert.match(JSON.stringify(await mcp(tool,input,wrong)),/STAGED_TOOLCHAIN_POLICY_DENIED/);
+      assert.match(JSON.stringify(await mcp(tool,{...input,approvedArtifacts:['injected.bin']})),/STAGED_TOOLCHAIN_REQUEST_DENIED/);
+      assert.match(JSON.stringify(await mcp(tool,{...input,targetDeviceId:'other-wire-device'})),/EXECUTION_TARGET_NOT_ELIGIBLE/);
+      assert.match(JSON.stringify(await mcp('remote_task_submit',{backend:'local',capability:'local:build_project',payload:{projectId:'fixture',profileId:'npm_build'},targetDeviceId:dev.deviceId})),/STAGED_TOOLCHAIN_DEDICATED_ROUTE_REQUIRED/);
+      const parsed=JSON.parse((await mcp(tool,input)).result.content[0].text);
+      const wireTask=gateway.taskStore.getTask(parsed.taskId)!;
+      assert.equal(parsed.isReplay,false);
+      assert.deepStrictEqual(wireTask.metadata?.artifactTransfer.approved,['result.bin']);
+      assert.equal(wireTask.retryPolicy.maxRetries,0);
+      assert.equal(JSON.parse((await mcp(tool,input)).result.content[0].text).isReplay,true);
+      assert.equal(new TaskStore(wireRoot).getTask(wireTask.taskId)?.metadata?.stagedAdmission.actorId,'wire-client');
+      assert.equal(new TaskStore(wireRoot).claimTaskById(wireTask.taskId,dev.deviceId,60000,session.sessionId,policyRevision,true),undefined);
+      assert.equal(gateway.taskStore.claimTaskById(wireTask.taskId,'other-wire-device',60000,session.sessionId,policyRevision,true),undefined);
+      assert.match(JSON.stringify(await mcp('remote_task_status',{taskId:wireTask.taskId},generic)),/AUTH_FORBIDDEN/);
+      console.log('STAGED_TOOLCHAIN_MCP_NODE_ADMISSION PASS');
       const assigned=await message({type:'TASK_CLAIM_POLL',messageId:'poll',timestamp:Date.now(),deviceId:dev.deviceId,
         supportedCapabilities:['local:build_project'],executionPolicyRevision:policyRevision},'TASK_ASSIGNED');
       const claimed=assigned.task;
