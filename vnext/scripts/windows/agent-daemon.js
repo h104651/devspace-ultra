@@ -156,6 +156,7 @@ function main() {
   const lockPath = path.join(lockDir, `${deviceHash}.lock`);
   const controlPath = path.join(controlDir, `${deviceHash}.control.json`);
   const ownerPath = path.join(controlDir, `${deviceHash}.daemon.lock`);
+  const healthPath = path.join(controlDir, `${deviceHash}.health.json`);
   const ownerRecord = JSON.stringify({ daemonPid: process.pid, deviceId, instanceId, startedAt: Date.now() });
 
   // Exclusive publication ownership. Never take over unverifiable stale records.
@@ -190,6 +191,23 @@ function main() {
   let shutdownPromise = null;
   let mailboxTimer = null;
   let mailboxBusy = false;
+
+  // Diagnostic only: this record is never used to authorize a restart or a task.
+  // Only the exclusive daemon owner can publish it. Do not include tokens, IPC secrets or logs.
+  function writeHealth(phase, reason, exitCode = null) {
+    try {
+      if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) return;
+      atomicJson(healthPath, {
+        version: 1, deviceId, instanceId, daemonPid: process.pid,
+        workerPid: activeAgentPid, phase, reason, exitCode,
+        recordedAt: new Date().toISOString()
+      });
+    } catch {
+      try { logger.log('[DAEMON][HEALTH_WRITE_FAILED] Unable to persist diagnostic state.'); } catch {}
+    }
+  }
+
+  writeHealth('STARTING', 'DAEMON_INITIALIZING');
 
   function writeControlFile() {
     const payload = {
@@ -228,12 +246,14 @@ function main() {
     } catch { /* Preserve unreconciled owner/control state for operator audit. */ }
   }
 
-  function cleanupAndExit(exitCode = 0) {
+  function cleanupAndExit(exitCode = 0, phase = 'STOPPED', reason = 'OPERATOR_STOP', workerExitCode = null) {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
     }
     if (mailboxTimer) { clearInterval(mailboxTimer); mailboxTimer = null; }
+    if (phase === 'STOPPED' && fs.existsSync(lockPath)) { phase = 'STOPPED_UNCLEAN'; reason = 'LOCK_RETAINED'; }
+    writeHealth(phase, reason, workerExitCode);
     removeOwnControlFile();
     if (ipcServer) {
       try { ipcServer.close(); } catch {}
@@ -319,6 +339,7 @@ function main() {
     activeChild = child;
     activeAgentPid = child.pid;
     logger.log(`[DAEMON] Agent worker started with PID: ${child.pid}`);
+    writeHealth('STARTING', 'WORKER_SPAWNED');
 
     child.stdout.on('data', (d) => {
       logger.appendRaw(d.toString());
@@ -341,6 +362,7 @@ function main() {
         activeAgentPid = child.pid;
         try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
         logger.log(`[DAEMON] Lock ownership confirmed for PID ${activeAgentPid} (${msg.lockPath || lockPath}).`);
+        writeHealth('WORKER_RUNNING', 'LOCAL_LOCK_CONFIRMED');
       }
     });
 
@@ -360,7 +382,7 @@ function main() {
 
       if (code !== null && NON_RETRYABLE_EXIT_CODES.has(code)) {
         logger.log(`[DAEMON][FAIL_CLOSED] Non-retryable termination (${reason}, code=${code}). Auto-restart halted; Lock exists=${fs.existsSync(lockPath)}. Exiting daemon with 0.`);
-        cleanupAndExit(0);
+        cleanupAndExit(0, 'FAIL_CLOSED', reason, code);
         return;
       }
 
@@ -369,12 +391,13 @@ function main() {
 
       if (consecutiveRapidExits >= cfg.maxRapidRestarts) {
         logger.log(`[DAEMON][CIRCUIT_BREAKER] Detected ${consecutiveRapidExits} unexpected worker exits (limit=${cfg.maxRapidRestarts}). Halting auto-restart fail-closed; exiting daemon with 0.`);
-        cleanupAndExit(0);
+        cleanupAndExit(0, 'CIRCUIT_BREAKER', reason, code);
         return;
       }
 
       const delay = Math.min(30000, Math.round(3000 * Math.pow(1.5, Math.max(0, consecutiveRapidExits - 1))));
       logger.log(`[DAEMON][RESTART] Transient failure (${reason}); restarting in ${(delay / 1000).toFixed(1)}s (rapidCrashCount=${consecutiveRapidExits}/${cfg.maxRapidRestarts})...`);
+      writeHealth('RESTART_BACKOFF', reason, code);
       restartTimer = setTimeout(() => {
         restartTimer = null;
         startAgent();
@@ -413,7 +436,8 @@ function main() {
 
   function failClosed(reason) {
     logger.log(`[DAEMON][FAIL_CLOSED] ${reason}; stopping target worker.`);
-    void initiateGracefulShutdown(reason).then(() => cleanupAndExit(0));
+    writeHealth('FAIL_CLOSED', reason);
+    void initiateGracefulShutdown(reason).then(result => cleanupAndExit(0, 'FAIL_CLOSED', reason, result.exitCode ?? null));
   }
 
   if (ipcTransport === 'mailbox') {

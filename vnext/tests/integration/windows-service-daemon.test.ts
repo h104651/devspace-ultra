@@ -378,6 +378,11 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(daemon.exitCode, 0, 'Daemon must exit 0 on policy rejection so Task Scheduler does not loop');
       const logContent = fs.readFileSync(path.join(dirs.logDir, 'agent-daemon.log'), 'utf8');
       assert.ok(logContent.includes('POLICY_REJECTED') && logContent.includes('FAIL_CLOSED'));
+      const health = JSON.parse(fs.readFileSync(controlPathFor(dirs.controlDir, reg.deviceId).replace('.control.json', '.health.json'), 'utf8'));
+      assert.strictEqual(health.phase, 'FAIL_CLOSED');
+      assert.strictEqual(health.reason, 'POLICY_REJECTED');
+      assert.strictEqual(health.exitCode, 12);
+      assert.ok(!JSON.stringify(health).includes(reg.token));
       assert.strictEqual(fs.existsSync(lockPathFor(dirs.lockDir, reg.deviceId)), false);
       passed++;
     } catch (err) {
@@ -497,6 +502,9 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
 
       const combinedLogs = logFiles.map(f => fs.readFileSync(path.join(dirs.logDir, f), 'utf8')).join('\n');
       assert.ok(combinedLogs.includes('CIRCUIT_BREAKER'));
+      const health = JSON.parse(fs.readFileSync(controlPathFor(dirs.controlDir, 'crash-test-dev').replace('.control.json', '.health.json'), 'utf8'));
+      assert.strictEqual(health.phase, 'CIRCUIT_BREAKER');
+      assert.strictEqual(health.exitCode, 1);
       assert.ok(!combinedLogs.includes('dsu_device_secret123'));
       passed++;
     } catch (err) {

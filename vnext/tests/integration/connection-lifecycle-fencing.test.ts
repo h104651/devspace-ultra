@@ -993,6 +993,32 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     failed++;
   }
 
+  // Issue #29: gateway must distinguish a missing authoritative session from a competing one.
+  try {
+    const { gateway, webSockets } = setupTestDO();
+    await (gateway as any).ready;
+    const { deviceId, token } = (gateway as any).authManager.registerDevice('Recovery fixture', 'windows', ['local:read_file']);
+    const ws = new MockDOWebSocket();
+    webSockets.push(ws);
+    await gateway.webSocketMessage(ws as any, JSON.stringify({ type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'] }));
+    assert.ok(ws.deserializeAttachment()?.sessionId);
+    const peer = new MockDOWebSocket();
+    peer.serializeAttachment({ ...ws.deserializeAttachment(), sessionId: 'competing-session' });
+    (gateway as any).sessionAuthority.delete(deviceId);
+    webSockets.push(peer);
+    assert.strictEqual((gateway as any).sessionFenceReason(deviceId, ws), 'Session fenced');
+    peer.close();
+    await gateway.webSocketMessage(ws as any, JSON.stringify({ type: 'AGENT_HEARTBEAT', deviceId }));
+    assert.strictEqual(ws.closeCode, 1008);
+    assert.strictEqual(ws.closeReason, 'Session fenced: authority missing');
+    assert.strictEqual(ws.sentMessages[ws.sentMessages.length - 1].error, 'SESSION_FENCED: Authority missing');
+    assert.strictEqual((gateway as any).sessionAuthority.has(deviceId), false);
+    passed++;
+  } catch (err) {
+    console.error('Issue #29 gateway fencing classification FAILED:', err);
+    failed++;
+  }
+
   // Issue #29: explicitly missing authority is recoverable, but conflict/revocation is not.
   try {
     const client: any = Object.create(LocalAgentClient.prototype);

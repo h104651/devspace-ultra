@@ -46,7 +46,23 @@ function resolveControlFile(opts) {
     const hash = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
     const controlPath = path.join(controlDir, `${hash}.control.json`);
     if (!fs.existsSync(controlPath)) {
-      return { error: `CONTROL_NOT_FOUND: No active control record for device '${deviceId}' at '${controlPath}'.` };
+      const result = { error: `CONTROL_NOT_FOUND: No active control record for device '${deviceId}' at '${controlPath}'.` };
+      // Historical diagnostic only; never make an offline control request successful.
+      if (opts.command === 'status') {
+        try {
+          const healthPath = path.join(controlDir, `${hash}.health.json`);
+          assertPrivateDirectory(controlDir);
+          assertPrivateFile(healthPath);
+          const health = readBoundedJson(healthPath, 4096);
+          if (health.version === 1 && typeof health.deviceId === 'string' && health.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+              ['STARTING', 'WORKER_RUNNING', 'RESTART_BACKOFF', 'FAIL_CLOSED', 'CIRCUIT_BREAKER', 'STOPPED', 'STOPPED_UNCLEAN'].includes(health.phase) &&
+              typeof health.reason === 'string' && /^[A-Z0-9_]{1,80}$/.test(health.reason) &&
+              typeof health.recordedAt === 'string' && Number.isFinite(Date.parse(health.recordedAt))) {
+            result.lastKnownHealth = { phase: health.phase, reason: health.reason, recordedAt: new Date(health.recordedAt).toISOString(), exitCode: Number.isInteger(health.exitCode) ? health.exitCode : null };
+          }
+        } catch { /* Missing or unverifiable diagnostics must never hide offline status. */ }
+      }
+      return result;
     }
     assertPrivateDirectory(controlDir);
     assertPrivateFile(controlPath);
@@ -122,8 +138,11 @@ async function main() {
     resolved = { error: 'IPC_CONTROL_UNVERIFIED: private path, identity, or ownership validation failed.' };
   }
   if (resolved.error) {
-    if (opts.json) console.log(JSON.stringify({ ok: false, error: resolved.error }));
-    else console.error(resolved.error);
+    if (opts.json) console.log(JSON.stringify({ ok: false, error: resolved.error, ...(resolved.lastKnownHealth ? { lastKnownHealth: resolved.lastKnownHealth } : {}) }));
+    else {
+      console.error(resolved.error);
+      if (resolved.lastKnownHealth) console.error('Last known local health:', JSON.stringify(resolved.lastKnownHealth));
+    }
     process.exit(1);
   }
 

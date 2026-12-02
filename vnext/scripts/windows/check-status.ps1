@@ -12,6 +12,11 @@ if ($task) { Assert-ServiceTask $task $ctx; Write-Host "[TASK] $TaskName : $($ta
 $st = Get-ServiceIpcStatus $ctx
 if (-not $st -or -not $st.ok) {
     Write-Host '[NOT_VERIFIED] Target daemon unavailable. Inspect target log and lock before recovery.' -ForegroundColor Yellow
+    if ($st -and $st.lastKnownHealth) {
+        $h = $st.lastKnownHealth
+        Write-Host "[LAST_KNOWN_HEALTH] $($h.phase) | $($h.reason) | $($h.recordedAt) | worker exit: $($h.exitCode)" -ForegroundColor Yellow
+    }
+    Write-Host "Configured log: $(Join-Path $ctx.logDir 'agent-daemon.log')"
     exit 1
 }
 Assert-ServiceStatus $st $ctx -RequireWorker
