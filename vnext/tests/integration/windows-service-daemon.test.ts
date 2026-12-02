@@ -517,6 +517,25 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       const afterAgentPid = JSON.parse(fs.readFileSync(cp, 'utf8')).agentPid;
       assert.strictEqual(afterAgentPid, originalAgentPid, 'Worker PID must remain identical across transient WS reconnect');
 
+      // Real supervised worker: explicit recoverable close must durably reserve the retry before reconnect.
+      const active = server.connectionManager.getConnectedAgents()[0];
+      const ctrl = JSON.parse(fs.readFileSync(cp, 'utf8'));
+      const denied = await sendRawIpc(ctrl.ipcEndpoint, JSON.stringify({ action: 'SESSION_RECOVERY_RESERVE', token: ctrl.ipcSecret, deviceId: reg.deviceId }) + '\n');
+      assert.strictEqual(denied.error, 'FORBIDDEN_ACTION');
+      active.socket.close(1008, 'Session fenced: authority missing');
+      const recoveryPath = cp.replace('.control.json', '.session-recovery.json');
+      await waitFor(() => fs.existsSync(recoveryPath), STARTUP_TIMEOUT);
+      const reservation = JSON.parse(fs.readFileSync(recoveryPath, 'utf8'));
+      assert.strictEqual(reservation.version, 1);
+      assert.strictEqual(reservation.count, 1);
+      assert.ok(reservation.notBefore > Date.now());
+      await waitFor(async () => {
+        const st = await sendRawIpc(ctrl.ipcEndpoint, JSON.stringify({ action: 'STATUS', token: ctrl.ipcSecret, deviceId: reg.deviceId }) + '\n');
+        return st.ok && st.agentPid === originalAgentPid && st.gatewayConnection?.state === 'RECONNECT_BACKOFF';
+      }, IS_WINDOWS ? 45000 : 10000);
+      assert.strictEqual(server.connectionManager.getConnectedAgents().length, 0);
+      assert.ok(fs.existsSync(lockPathFor(dirs.lockDir, reg.deviceId)));
+
       const stopRes = await stopDaemonGracefully(dirs, daemon, reg.deviceId);
       assert.strictEqual(stopRes.clean, true);
       passed++;

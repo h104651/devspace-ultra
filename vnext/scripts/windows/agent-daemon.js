@@ -346,6 +346,7 @@ function main() {
       return;
     }
     let lastRecoveryRequest = null;
+    let registeredTick = null;
 
     const launchTime = Date.now();
     logger.log(`[DAEMON] Starting agent-cli process (lockPath=${lockPath})...`);
@@ -382,13 +383,15 @@ function main() {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId || typeof msg.stable !== 'boolean' ||
             typeof msg.requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(msg.requestId)) return;
         // Only one grant for each disconnected worker session; external STATUS/SHUTDOWN IPC cannot reserve.
-        if (lastRecoveryRequest !== null || connectionState !== 'DISCONNECTED') return;
+        if (lastRecoveryRequest !== null || registeredTick === null || connectionState !== 'DISCONNECTED') return;
         lastRecoveryRequest = msg.requestId;
         let reservation;
         try {
           const lock = readBoundedJson(lockPath, 4096);
           if (lock.pid !== child.pid || lock.deviceId !== deviceId || !isProcessAlive(child.pid)) throw new Error('Worker ownership mismatch');
-          reservation = recoveryBudget.reserve(msg.stable);
+          const now = performance.now();
+          const stable = msg.stable && now - registeredTick >= 30 * 60_000 && lastAckTick !== null && now - lastAckTick <= 45_000;
+          reservation = recoveryBudget.reserve(stable);
         } catch {
           logger.log('[DAEMON][SESSION_RECOVERY] Durable reservation denied; operator audit required.');
         }
@@ -401,7 +404,11 @@ function main() {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId ||
             !['CONNECTING', 'REGISTERED', 'HEARTBEAT_ACK', 'DISCONNECTED', 'RECONNECT_BACKOFF', 'FENCED', 'POLICY_REJECTED', 'STOPPED'].includes(msg.state)) return;
         connectionState = msg.state;
-        if (msg.state === 'REGISTERED') lastRecoveryRequest = null;
+        if (msg.state === 'CONNECTING') { registeredTick = null; lastAckTick = null; lastAckAt = null; }
+        if (msg.state === 'REGISTERED') {
+          lastRecoveryRequest = null;
+          registeredTick = performance.now();
+        }
         if (msg.state === 'HEARTBEAT_ACK') {
           lastAckAt = new Date().toISOString();
           lastAckTick = performance.now();
