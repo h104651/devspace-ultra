@@ -96,6 +96,9 @@ class TaskRouter {
                 throw new Error('IDEMPOTENCY_CONFLICT: Git write request differs from durable admission.');
             return { taskId, status: prior.status, task: prior, isReplay: true };
         }
+        const inventory = this.taskStore.taskInventory({ backend: 'local', targetDeviceId: request.targetDeviceId, limit: 1 });
+        if (inventory.total || inventory.summary.quarantinedLocalCount)
+            throw new Error('STAGED_GIT_WRITE_RECONCILIATION_REQUIRED');
         const device = this.authManager?.getDevice?.(request.targetDeviceId);
         const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter(agent =>
             agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&

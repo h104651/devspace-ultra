@@ -161,7 +161,7 @@ class ConnectionManager {
                 ? msg.executionPolicyRevision : undefined;
             const authorizedCaps = requestedCaps.filter(cap => {
                 // Dedicated opt-in Git writer advertises no generic execution capability.
-                if (requestedCaps.includes('local:git_write'))
+                if (msg.supportsGitWrite === true || requestedCaps.includes('local:git_write'))
                     return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
                         msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
                         this.allowsStagedGitWriteDevice(authoritativeDeviceId) && auth.payload.scopes.includes('local:git:write');

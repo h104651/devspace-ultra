@@ -180,20 +180,84 @@ async function main() {
     catch(error){console.error('STAGED_GIT_WRITE_TASK FAIL',diagnostics.join('\n'));throw error;}
   };
   const create={projectId:policy.projectId,operation:'git_branch_create',expectedBranch:'main',expectedHead:head,branch:'feat/native-fixture'};
-  await writeTask(create);
-  assert.equal(git(['rev-parse','refs/heads/feat/native-fixture']).trim(),head);
-  await writeTask({...create,operation:'git_switch',expectedTargetHead:head});
-  assert.equal(git(['symbolic-ref','--short','HEAD']).trim(),'feat/native-fixture');
-  fs.writeFileSync(path.join(repo,'fixture.txt'),'after\n');
-  const stage=await writeTask({projectId:policy.projectId,operation:'git_stage',branch:create.branch,expectedHead:head,
-    files:[{path:'fixture.txt',sha256:crypto.createHash('sha256').update('after\n').digest('hex')}]});
-  const commit=await writeTask({projectId:policy.projectId,operation:'git_commit',branch:create.branch,expectedHead:head,
-    paths:['fixture.txt'],expectedTree:stage.tree,message:'native fixture update'});
-  assert.equal(git(['rev-parse','HEAD']).trim(),commit.head);
-  assert.equal(git(['rev-parse','HEAD^']).trim(),head);
-  assert.equal(git(['show','HEAD:fixture.txt']),'after\n');
-  assert.equal(git(['status','--porcelain']),'');
-  assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
+  // The production-style admission and actual native writer now share the
+  // same disposable MCP -> Gateway -> Agent -> AppContainer route.
+  const {GatewayServer}=require('../dist/gateway/server');
+  const {LocalAgentClient}=require('../dist/local-agent/client');
+  const writerGatewayRoot=path.join(root,'protected','git-writer-gateway');
+  fs.mkdirSync(writerGatewayRoot);
+  const writerDeviceId='native-git-writer',writerActor='native-git-client';
+  const writerGateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:writerGatewayRoot,
+    masterSecret:'native-git-write-fixture-secret',kaggleMockMode:true,
+    stagedGitWriteRules:[{actorId:writerActor,targetDeviceId:writerDeviceId,projectId:policy.projectId,
+      branches:policy.approvedTargets,paths:policy.approvedPaths,operations:['git_branch_create','git_switch','git_stage','git_commit']}]});
+  let writerAgent,commit;
+  try {
+    await writerGateway.start();
+    // Trusted synthetic token only; public device registration still does not
+    // grant this reserved scope. No production authorization is changed.
+    const deviceToken=writerGateway.authManager.generateToken(writerDeviceId,'device',['device:connect','local:git:write']).token;
+    const clientToken=writerGateway.authManager.generateToken(writerActor,'client',['mcp:access','tasks:submit','tasks:read','local:git:write']).token;
+    const adminToken=writerGateway.authManager.generateToken(writerActor,'client',['admin']).token;
+    writerAgent=new LocalAgentClient({gatewayUrl:'ws://127.0.0.1:'+writerGateway.httpServer.address().port+'/ws/agent',
+      deviceId:writerDeviceId,token:deviceToken,projects:[{projectId:policy.projectId,root:policy.root,
+        permissions:{read:true,hostExecution:true,write:false,test:false,build:false}}],
+      windowsJobRunnerPath:host,windowsAppContainerSid:sid,stagedGitWriteBinding:createStagedGitWriteBinding(policy),
+      heartbeatIntervalMs:1000,pollIntervalMs:200});
+    writerAgent.start();
+    const deadline=Date.now()+10000;
+    let registered;
+    while(Date.now()<deadline) {
+      registered=writerGateway.connectionManager.getAgent(writerDeviceId);
+      if(registered?.executionPolicyRevision&&registered.capabilities.includes('local:git_write'))break;
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    assert.deepEqual(registered?.capabilities,['local:git_write']);
+    const call=async(name,args,bearer=clientToken)=>{
+      const response=await fetch('http://127.0.0.1:'+writerGateway.httpServer.address().port+'/mcp',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+bearer},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
+      return await response.json();
+    };
+    const request={targetDeviceId:writerDeviceId,clientRequestId:'create-fixture',intent:create};
+    assert.match(JSON.stringify(await call('local_git_write',request,adminToken)),/AUTH_FORBIDDEN/);
+    assert.match(JSON.stringify(await call('local_git_write',{...request,intent:{...create,branch:'feat/denied'}})),/STAGED_GIT_WRITE_POLICY_DENIED/);
+    assert.match(JSON.stringify(await call('remote_task_submit',{backend:'local',capability:'local:git_write',payload:create,targetDeviceId:writerDeviceId})),/LOCAL_GIT_ACTIVATION_HELD/);
+    let requestNo=0;
+    const remoteWrite=async intent=>{
+      const args={targetDeviceId:writerDeviceId,clientRequestId:'mutation-'+(++requestNo),intent};
+      const submission=await call('local_git_write',args);
+      const parsed=JSON.parse(submission.result.content[0].text);
+      assert.equal(parsed.isReplay,false,JSON.stringify(submission));
+      const completed=await writerGateway.taskStore.waitForTask(parsed.taskId,{timeoutMs:30000});
+      assert.equal(completed.timedOut,false);
+      assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
+      assert.equal(completed.task.metadata.stagedAdmission.receipt.attemptId,completed.task.attempts[0].id);
+      const ackDeadline=Date.now()+5000;
+      while(writerAgent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
+      assert.equal(writerAgent.hasInFlightTasks(),false);
+      assert.equal(JSON.parse((await call('local_git_write',args)).result.content[0].text).isReplay,true);
+      return completed.task.result;
+    };
+    await remoteWrite(create);
+    assert.equal(git(['rev-parse','refs/heads/feat/native-fixture']).trim(),head);
+    await remoteWrite({...create,operation:'git_switch',expectedTargetHead:head});
+    assert.equal(git(['symbolic-ref','--short','HEAD']).trim(),'feat/native-fixture');
+    fs.writeFileSync(path.join(repo,'fixture.txt'),'after\n');
+    const stage=await remoteWrite({projectId:policy.projectId,operation:'git_stage',branch:create.branch,expectedHead:head,
+      files:[{path:'fixture.txt',sha256:crypto.createHash('sha256').update('after\n').digest('hex')}]});
+    commit=await remoteWrite({projectId:policy.projectId,operation:'git_commit',branch:create.branch,expectedHead:head,
+      paths:['fixture.txt'],expectedTree:stage.tree,message:'native fixture update'});
+    assert.equal(git(['rev-parse','HEAD']).trim(),commit.head);
+    assert.equal(git(['rev-parse','HEAD^']).trim(),head);
+    assert.equal(git(['show','HEAD:fixture.txt']),'after\n');
+    assert.equal(git(['status','--porcelain']),'');
+    assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
+    console.log('STAGED_GIT_WRITE_NATIVE_MCP_AGENT PASS',process.arch);
+  } finally {
+    await writerAgent?.stop({timeoutMs:3000});
+    await writerGateway.stop();
+  }
   console.log('STAGED_GIT_WRITE_TASK_DISPATCH PASS',process.arch);
   console.log('APPCONTAINER_REAL_GIT_MUTATION PASS',process.arch);
   const {bindStagedGitNetworkBroker}=require('../scripts/native-staged-git-network');
