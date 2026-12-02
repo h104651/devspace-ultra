@@ -9,8 +9,10 @@ import { isLocalExecutableCapability, LOCAL_EXECUTABLE_CAPABILITIES } from '../l
 import { CreateTaskOptions, DurableTask } from '../types/task';
 import { KaggleTaskPayload } from '../types/kaggle';
 import { parseGitReadTask } from '../local-agent/git-read-plan';
+import { StagedToolchainRule, normalizeStagedToolchainRules, parseStagedToolchainRequest, stagedToolchainCapability, stagedTaskId } from './staged-toolchain-admission';
 
 export class TaskRouter {
+  private readonly stagedRules: readonly StagedToolchainRule[];
   constructor(
     private taskStore: TaskStore,
     private idempotencyStore: IdempotencyStore,
@@ -19,8 +21,11 @@ export class TaskRouter {
     private killSwitch: KillSwitch,
     private auditLogger: AuditLogger,
     private connectionManager?: { getConnectedAgents(): Array<{ deviceId: string }> } | any,
-    private authManager?: any
-  ) {}
+    private authManager?: any,
+    stagedRules?: readonly StagedToolchainRule[]
+  ) {
+    this.stagedRules = Object.freeze(normalizeStagedToolchainRules(stagedRules));
+  }
 
   public setConnectionManager(cm: any): void {
     this.connectionManager = cm;
@@ -36,6 +41,54 @@ export class TaskRouter {
 
   public getAuthManager(): any {
     return this.authManager;
+  }
+
+  public hasStagedToolchainRules(): boolean {
+      return this.stagedRules.length > 0;
+  }
+  // Synchronous admission + deterministic durable task ID: no await between
+  // final session validation and persistence, no duplicate work after restart.
+  public submitStagedToolchain(input: unknown, callerScopes: string[], actorId: string) {
+      if (!this.hasStagedToolchainRules())
+          throw new Error('STAGED_TOOLCHAIN_ACTIVATION_HELD');
+      const request = parseStagedToolchainRequest(input);
+      const capability = stagedToolchainCapability(request.profileId);
+      const requiredScope = ScopeChecker.getRequiredScopeForCapability(capability);
+      if (!callerScopes.includes('tasks:submit') || !callerScopes.includes(requiredScope))
+          throw new Error('AUTH_FORBIDDEN: Explicit staged execution scopes required.');
+      const rule = this.stagedRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === request.targetDeviceId &&
+          rule.projectId === request.projectId && rule.profileId === request.profileId);
+      if (!rule)
+          throw new Error('STAGED_TOOLCHAIN_POLICY_DENIED');
+      const device = this.authManager?.getDevice?.(request.targetDeviceId);
+      if (!device || device.status === 'revoked' || this.killSwitch.isClientRevoked(actorId) ||
+          !this.killSwitch.isExecutionAllowed('local', request.targetDeviceId).allowed)
+          throw new Error('STAGED_TOOLCHAIN_POLICY_DENIED');
+      const taskId = stagedTaskId(actorId, request.clientRequestId);
+      const payload = { projectId: request.projectId, profileId: request.profileId };
+      const prior = this.taskStore.getTask(taskId);
+      if (prior) {
+          if (prior.metadata?.stagedAdmission?.actorId !== actorId || prior.targetDeviceId !== request.targetDeviceId ||
+              prior.clientRequestId !== request.clientRequestId || prior.capability !== capability ||
+              JSON.stringify(prior.payload) !== JSON.stringify(payload) ||
+              JSON.stringify(prior.metadata?.artifactTransfer?.approved) !== JSON.stringify(rule.approvedArtifacts))
+              throw new Error('IDEMPOTENCY_CONFLICT: Staged request differs from durable admission.');
+          return { taskId, status: prior.status, task: prior, isReplay: true };
+      }
+      const agents = this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
+      const eligible = agents.filter(agent => agent.deviceId === request.targetDeviceId && agent.supportsArtifactTransfer === true &&
+          agent.supportsAttemptFencing === true && agent.capabilities?.includes(capability) &&
+          typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+      if (eligible.length !== 1)
+          throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
+      const agent = eligible[0];
+      const task = this.taskStore.createTask({ taskId, backend: 'local', capability, requiredScope, payload,
+          targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId, maxRetries: 0, requeueOnStale: false,
+          metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } },
+      { approved: rule.approvedArtifacts, actorId });
+      this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_TOOLCHAIN_SUBMIT', taskId,
+          resource: capability, scopeUsed: requiredScope, result: 'SUCCESS' });
+      return { taskId, status: task.status, task, isReplay: false };
   }
 
   public async routeTaskSubmit<TPayload = any>(
