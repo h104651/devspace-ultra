@@ -329,11 +329,24 @@ async function main() {
     transferred=true;
   } finally {await transferFence.finish(transferred?'release':'quarantine');}
   console.log('STAGED_ARTIFACT_PROTECTED_TRANSFER PASS',process.arch);
-  // Recreate the artifact with the isolated probe. The agent executes the fixed
-  // node_version profile and captures this approved native fixture output.
-  // This tests the real Agent, native runner and upload path, not npm/Flutter output.
-  const refreshed=await toolchainExecutor.runStagedToolchainCandidate(tool,['--preserve-symlinks-main',probe,offline,port,packageName],workspace,10000,context);
-  assert.match(refreshed.stdout,/STAGED_TOOLCHAIN_ENV PASS/);
+  // The exact drained node_version stdout is the only approved diagnostic
+  // artifact; do not reuse an output from the earlier AppContainer probe.
+  // Prove a stale output is rejected without deletion or process launch.
+  const freshFence=path.join(root,'protected','fresh-fence'),freshSpool=path.join(root,'protected','fresh-spool');
+  fs.mkdirSync(freshFence);fs.mkdirSync(freshSpool);
+  const freshPolicy={projectId:'fixture',root:offline,protectedFenceDirectory:canon(freshFence),
+    protectedArtifactDirectory:canon(freshSpool),toolDirectories:context.toolDirectories,
+    planner:{tools:{node:tool},profiles:['node_version']},approvedArtifacts:{node_version:['stdout.txt']}};
+  const stale=path.join(workspace,'stdout.txt');
+  fs.writeFileSync(stale,'stale-fixture');
+  const beforeRuns=runNumber;
+  await assert.rejects(()=>executeStagedToolchainProfile({projectId:'fixture',profileId:'node_version'},freshPolicy,toolchainExecutor),/OUTPUT_ALREADY_EXISTS/);
+  assert.equal(runNumber,beforeRuns);
+  assert.equal(fs.readFileSync(stale,'utf8'),'stale-fixture');
+  assert.equal(fs.existsSync(path.join(freshFence,'git-mutation.lock')),false);
+  assert.deepEqual(fs.readdirSync(freshSpool),[]);
+  fs.unlinkSync(stale); // fixture-owned file, not production cleanup
+  console.log('STAGED_TOOLCHAIN_STALE_OUTPUT_DENIED PASS',process.arch);
   const {createStagedArtifactAgentBinding}=require('../scripts/execute-staged-toolchain');
   const {planOfflineRunners}=require('../scripts/plan-offline-runners');
   const {GatewayServer}=require('../dist/gateway/server');
@@ -343,9 +356,9 @@ async function main() {
   for(const dir of [fenceRoot,spoolRoot,gatewayRoot]) fs.mkdirSync(dir);
   const planner={tools:{node:tool},profiles:['node_version']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
-    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts:{node_version:['result.txt']}});
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts:{node_version:['stdout.txt']}});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
-    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:[{actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId:'node_version',approvedArtifacts:['result.txt']}]});
+    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:[{actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId:'node_version',approvedArtifacts:['stdout.txt']}]});
   let agent;
   try {
     await gateway.start();
@@ -379,7 +392,8 @@ async function main() {
     assert.equal(completed.timedOut,false);
     assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
     assert.equal(completed.task.artifacts.length,1);
-    assert.equal(gateway.artifactStore.getArtifactContent(completed.task.artifacts[0].id).toString(),'artifact-fixture');
+    assert.equal(gateway.artifactStore.getArtifactContent(completed.task.artifacts[0].id).toString().trim(),process.version);
+    assert.equal(fs.readFileSync(path.join(workspace,'stdout.txt'),'utf8').trim(),process.version);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
     assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
     const ackDeadline=Date.now()+5000;

@@ -5,6 +5,7 @@ import { planOfflineRunners } from './plan-offline-runners';
 import { acquireDurableStagedFence } from './git-mutation-fence';
 import { publishStagedArtifacts, readPublishedStagedArtifact, releasePublishedStagedArtifact } from './staged-artifact-spool';
 import { StagedArtifactAgentBinding } from '../src/local-agent/artifact-uploader';
+import { assertStagedArtifactOutputsAbsent } from './staged-artifact-manifest';
 
 // Locally supplied, protected provisioning policy. This dispatcher is not
 // registered as an MCP capability or reachable from an Agent task payload.
@@ -44,6 +45,8 @@ export function selectStagedToolchainProfile(payload:unknown,policy:StagedToolch
   const command=plan.commands[chosen.group]![chosen.id];
   const approved=Object.prototype.hasOwnProperty.call(policy.approvedArtifacts,chosen.id)?policy.approvedArtifacts[chosen.id]:[];
   if(!Array.isArray(approved)||approved.length>32) throw new Error('STAGED_ARTIFACT_POLICY_DENIED');
+  if(chosen.id==='node_version'&&approved.length&&JSON.stringify(approved)!=='["stdout.txt"]')
+    throw new Error('STAGED_VERSION_ARTIFACT_POLICY_DENIED');
   return {intent,chosen,command,artifacts:[...approved]};
 }
 function directDirectory(dir:string):string {
@@ -67,11 +70,23 @@ export async function executeStagedToolchainProfile(payload:unknown,policy:Stage
     throw new Error('STAGED_TOOLCHAIN_ARTIFACT_ROOT_DENIED');
   if(selected.artifacts.length&&!spool) throw new Error('STAGED_TOOLCHAIN_ARTIFACT_ROOT_REQUIRED');
   const fence=acquireDurableStagedFence(fenceDirectory,selected.intent.projectId,'toolchain');
-  let disposition:'release'|'quarantine'='quarantine';
+  let disposition:'release'|'quarantine'='release';
   try {
+    if(selected.artifacts.length)assertStagedArtifactOutputsAbsent(work,selected.artifacts,selected.artifacts);
+    if(signal?.aborted)throw new Error('ARTIFACT_ATTEMPT_FENCED');
+    disposition='quarantine';
     const result=await executor.runStagedToolchainCandidate(selected.command.executable,selected.command.args,cwd,selected.command.timeoutMs!,
       {root,toolDirectories},signal);
     if(result.exitCode!==0||result.outputTruncated) throw new Error('STAGED_TOOLCHAIN_RESULT_UNCERTAIN');
+    // Version diagnostics have no child-created file output. The only approved
+    // node_version artifact is the exact bounded stdout of this drained run.
+    // Never apply this exception to build profiles.
+    if(selected.intent.profileId==='node_version'&&selected.artifacts.length) {
+      if(!/^v[0-9]+\.[0-9]+\.[0-9]+\r?\n?$/.test(result.stdout))
+        throw new Error('STAGED_VERSION_OUTPUT_DENIED');
+      const fd=fs.openSync(path.join(work,'stdout.txt'),'wx',0o600);
+      try {fs.writeFileSync(fd,result.stdout,'utf8');fs.fsyncSync(fd);} finally {fs.closeSync(fd);}
+    }
     // Hold the shared writer fence through the post-drain artifact receipt.
     const artifactReceipt=selected.artifacts.length?publishStagedArtifacts(work,spool!,selected.intent.projectId,selected.intent.profileId,selected.artifacts,selected.artifacts):undefined;
     const artifacts=artifactReceipt?.files.map(({blob,...entry})=>entry)||[];

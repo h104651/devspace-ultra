@@ -6,7 +6,7 @@ import { publicBrokerIPv4,createPinnedGitHttpsTransport } from '../../scripts/gi
 import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 import { createStagedGitWriteBinding } from '../../scripts/staged-git-write-binding';
 import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
-import { collectStagedArtifactManifest } from '../../scripts/staged-artifact-manifest';
+import { collectStagedArtifactManifest, assertStagedArtifactOutputsAbsent } from '../../scripts/staged-artifact-manifest';
 import { executeGitNetworkIntent, GitNetworkBroker } from '../../scripts/execute-git-network';
 import { authorizeGitNetworkIntent, parseGitNetworkIntent, validateGitNetworkEndpoint } from '../../scripts/plan-git-network';
 import { createNativeStagedGitAdapter } from '../../scripts/native-staged-git-adapter';
@@ -497,6 +497,12 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-artifact-'));
     try {
       fs.writeFileSync(path.join(root,'result.txt'),'fixture');
+      assert.throws(()=>assertStagedArtifactOutputsAbsent(root,['result.txt'],['result.txt']),/OUTPUT_ALREADY_EXISTS/);
+      assert.equal(fs.readFileSync(path.join(root,'result.txt'),'utf8'),'fixture');
+      assert.doesNotThrow(()=>assertStagedArtifactOutputsAbsent(root,['new/dist/out.txt'],['new/dist/out.txt']));
+      assert.throws(()=>assertStagedArtifactOutputsAbsent(root,['result.txt/out'],['result.txt/out']),/PATH_DENIED/);
+      assert.throws(()=>assertStagedArtifactOutputsAbsent(root,['../out'],['../out']),/PATH_DENIED/);
+      assert.throws(()=>assertStagedArtifactOutputsAbsent(root,['new.txt','NEW.txt'],['new.txt','NEW.txt']),/PATH_DENIED/);
       const m=collectStagedArtifactManifest(root,['result.txt'],['result.txt']);
       assert.equal(m[0].sizeBytes,7);
       assert.equal(m[0].sha256,require('crypto').createHash('sha256').update('fixture').digest('hex'));
@@ -517,6 +523,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     const selected=selectStagedToolchainProfile(req,policy);
     assert.deepStrictEqual(selected.command.args,['--version']);
     assert.strictEqual(selected.chosen.group,'test');
+    assert.throws(()=>selectStagedToolchainProfile(req,{...policy,approvedArtifacts:{node_version:['old.txt']}}),/VERSION_ARTIFACT_POLICY_DENIED/);
     assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:'npm_build'},policy).artifacts,['dist/result.txt']);
     for(const extra of [{args:['-e','bad']},{env:{}},{root:'C:\\Other'},{artifacts:['secret.txt']}])
       assert.throws(()=>selectStagedToolchainProfile({...req,...extra},policy),/INTENT_DENIED/);
