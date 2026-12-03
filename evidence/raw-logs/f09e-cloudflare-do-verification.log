@@ -1,0 +1,52 @@
+=== F09-E Live Cloudflare Gateway & DO SQLite Verification (Read-Only, rows_written=0) ===
+AccountId: b4f4081af9a6dd35043aa665c6c7ed44
+Worker: devspace-ultra-gateway
+ActiveDeploymentId: ebc0f281-7274-4486-bc60-1bf1b3a1bc3f (100% -> Version #103: 20a944b9-9492-42a8-8f72-5eb758bddcf0, created_on=2026-12-03T01:48:02.99742Z)
+RollbackVersionId: 47035760-9a78-4027-be86-b9a57870aee1 (Version #102)
+DurableObjectNamespace: c287b91a8f0c4e5c8b2382f2162143b9
+DurableObjectSingleton: global-gateway-singleton-recovery-20260910 (309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf)
+
+--- 1. Pre-Upgrade Inventory (2026-12-03T04:05Z / 12:05+08:00) ---
+ActiveTasks (queued/claimed/acknowledged/running/retrying): 0 rows
+UnconfirmedMutations: 0
+kill_switch_state: [] (inactive)
+Devices:
+  - win11-arm64-node2 (Workstation-2): status=online, lastConnectedAt=1796266520058, lastHeartbeatAt=1796270702860, revokedAt=null
+    capabilitiesJson: ["local:list_projects","local:project_status","local:git_status","local:read_file","local:list_directory","local:find_files","local:search_text","local:find_repositories"]
+  - win11-arm64-workstation (Workstation-1): status=online, lastConnectedAt=1796266319393, lastHeartbeatAt=1796270703648, revokedAt=null
+Tasks Summary: local/succeeded=547, local/failed=33, local/cancelled=8, kaggle/succeeded=13, kaggle/failed=2, browser/cancelled=1, swarm/cancelled=1
+
+--- 2. Immediate Post-Switch Verification (2026-12-03T04:07Z / 12:07+08:00) ---
+Graceful Shutdown Audit Log:
+  - 1796270753770: win11-arm64-node2 AGENT_DISCONNECT (sessionId=d82eb3b4-9285-4bca-a7d4-3efcf1c116e7, code=1000, reason="Agent shutting down gracefully")
+Devices:
+  - win11-arm64-node2 (Workstation-2): status=online, lastConnectedAt=1796270799564, lastHeartbeatAt=1796270829581, revokedAt=null
+    capabilitiesJson: ["local:list_projects","local:project_status","local:git_status","local:read_file","local:list_directory","local:find_files","local:search_text","local:find_repositories"]
+  - win11-arm64-workstation (Workstation-1): status=online, lastConnectedAt=1796266319393, lastHeartbeatAt=1796270823760, revokedAt=null
+
+--- 3. Soak Checkpoint 1 (T+11.4m, 2026-12-03T04:18Z / 12:18+08:00) ---
+Devices:
+  - win11-arm64-node2: status=online, lastConnectedAt=1796271050474, lastHeartbeatAt=1796271480793, revokedAt=null
+  - win11-arm64-workstation: status=online, lastConnectedAt=1796266319393, lastHeartbeatAt=1796271474385, revokedAt=null
+ActiveTasks: 0 rows
+
+--- 4. Soak Checkpoint 2 (T+21.6m, 2026-12-03T04:28Z / 12:28+08:00) ---
+Devices:
+  - win11-arm64-node2: status=online, lastConnectedAt=1796271050474, lastHeartbeatAt=1796272091346, revokedAt=null
+  - win11-arm64-workstation: status=online, lastConnectedAt=1796266319393, lastHeartbeatAt=1796272094969, revokedAt=null
+ActiveTasks: 0 rows
+
+--- 5. Final Soak Checkpoint (T+32.9m, 2026-12-03T04:39Z / 12:39+08:00) ---
+ActiveDeploymentId: ebc0f281-7274-4486-bc60-1bf1b3a1bc3f (still 100% Version #103: 20a944b9-9492-42a8-8f72-5eb758bddcf0, unchanged)
+Devices:
+  - win11-arm64-node2 (Workstation-2): status=online, lastConnectedAt=1796271050474, lastHeartbeatAt=1796272771713, revokedAt=null
+  - win11-arm64-workstation (Workstation-1): status=online, lastConnectedAt=1796266319393, lastHeartbeatAt=1796272775762, revokedAt=null
+ActiveTasks: 0 rows
+Tasks Summary: local/succeeded=550 (+3 WS1 read-only tasks from ChatGPT client during transition window), local/failed=33, local/cancelled=8, kaggle/succeeded=13, kaggle/failed=2, browser/cancelled=1, swarm/cancelled=1
+
+--- 6. Audit Log Observations (timestamp >= 1796270750000) ---
+win11-arm64-node2:
+  - AGENT_DISCONNECT: 2 rows (1x graceful code=1000 shutdown of old 983bce1 at 1796270753770; 1x closing of superseded socket a4ccf3cf at 1796272092220 code=1006).
+  - AGENT_SESSION_SUPERSEDED: 1 row at 1796271050474 (oldSessionId=a4ccf3cf-55da-4f59-8481-caa55886f31a, reason="Duplicate registration") during seamless transport reconnect of Worker PID 39340 (IPv6 :50904 -> IPv4 :58469; zero process exit, zero POLICY_REJECTED).
+  - SESSION_FENCED_REJECT: 35 rows (result=DENY, reason="Session fenced", source="watchdog") emitted every 30s alarm against the superseded socket a4ccf3cf until its final close at 1796272092220; zero SESSION_FENCED_REJECT emitted after 1796272092220 through T+32.9m.
+  - POLICY_REJECTED / AGENT_ERROR: 0 rows.

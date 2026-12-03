@@ -1,0 +1,95 @@
+=== F09-E Workstation-2 Release Build, Graceful Stop & Scheduled Task Switch ===
+Host: TESTPC (Workstation-2, win32/arm64, Node v24.18.0)
+Device ID: win11-arm64-node2
+Target Main SHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+Previous Rollback SHA: 983bce1afe10c996632320c9a45a5573fdb71090
+
+--- 1. Pre-Switch Workstation-2 Local Verification (2026-12-03T12:03-12:05+08:00) ---
+ScheduledTask DevSpaceUltra_LocalAgent:
+  State            : Running
+  LastRunTime      : 11/27/2026 12:01:37 PM
+  LastTaskResult   : 267009
+  NumberOfMissedRuns: 0
+  Action           : C:\Windows\System32\wscript.exe "C:\Users\testuser\AppData\Local\devspace-ultra-983bce1\vnext\scripts\windows\launch-daemon.vbs"
+  WorkingDirectory : C:\Users\testuser\AppData\Local\devspace-ultra-983bce1\vnext\scripts\windows
+ScheduledTask DevSpaceUltra_HealthMonitor: Not installed
+Running agent-daemon / agent-cli / launcher processes:
+  - PID 19008 (Parent 2884): wscript.exe launch-daemon.vbs (devspace-ultra-983bce1)
+  - PID 24320 (Parent 19008): node.exe agent-daemon.js (devspace-ultra-983bce1)
+  - PID 4108 (Parent 24320): node.exe dist\cli\agent-cli.js (devspace-ultra-983bce1)
+  - Outbound TCP :443 (PID 4108): [2001:b400:e30b:5a29:90d:f0f2:7d6c:e0a7]:58449 -> [2606:4700:3035::6815:490c]:443 Established
+Control directory ACL (C:\Users\testuser\.devspace-ultra\agent-control):
+  NT AUTHORITY\SYSTEM:(OI)(CI)(F)
+  BUILTIN\Administrators:(OI)(CI)(F)
+  TESTPC\testuser:(OI)(CI)(F)
+Control state (983bce1 ipc-control.js status):
+  {"ok":true,"daemonPid":24320,"startedAt":1795752098454,"agentPid":4108,"deviceId":"win11-arm64-node2","instanceId":"cd6d553ff8a4f0273b8b178b0c8ce416","agentName":"Workstation-2","releaseDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext","configDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config","lockExists":true,"lockOwnerPid":4108,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"uptimeMs":518533746}
+983bce1 check-status.ps1:
+  [TASK] DevSpaceUltra_LocalAgent : Running
+  [RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 24320 | Agent: 4108 | Lock owner: 4108
+  LASTEXITCODE=0
+Config .env keys verified (values redacted): GATEWAY_URL=wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent, AGENT_ID=win11-arm64-node2, AGENT_NAME=Workstation-2, AGENT_TOKEN=<REDACTED>, LOCAL_PROJECTS_CONFIG=projects.json, ALLOW_RAW_SHELL=false
+Projects config (projects.json): 3 read-only projects preserved unchanged (mcp-newpc-smoke, sandbox, astor-tuneup-nextgen; all read=true, write=false, test=false, build=false, hostExecution=false).
+
+--- 2. Clean Release Directory & Build Consistency (2026-12-03T12:05+08:00) ---
+$ git clone https://github.com/h104651/devspace-ultra.git C:\Users\testuser\AppData\Local\devspace-ultra-df8152f
+$ git -C C:\Users\testuser\AppData\Local\devspace-ultra-df8152f checkout --detach df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+HEAD is now at df8152f fix(vnext): recover safely from missing session authority (#30)
+$ git -C C:\Users\testuser\AppData\Local\devspace-ultra-df8152f rev-parse HEAD
+df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+$ node -p "process.platform + '/' + process.arch + ' ' + process.version"
+win32/arm64 v24.18.0
+$ npm ci --ignore-scripts --no-audit --no-fund
+added 105 packages in 1s
+$ npm run build
+> devspace-ultra@2.1.0 build
+> tsc
+$ git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
+DIFF_CRITICAL_EXIT=0
+$ git diff --ignore-cr-at-eol --stat
+(empty - zero semantic diff across all compiled dist/ outputs; LF->CRLF only under Windows core.autocrlf)
+$ node --check scripts/windows/monitor-agent-health.js
+MONITOR_SYNTAX_EXIT=0
+
+--- 3. Task Backup & Graceful Shutdown of 983bce1 (2026-12-03T12:05:48-12:05:58+08:00) ---
+Backup directory: C:\Users\testuser\AppData\Local\devspace-ultra-backups\pre-df8152f-20261203
+  - DevSpaceUltra_LocalAgent.xml
+  - DevSpaceUltra_LocalAgent.post-switch.xml
+  - service-config-983bce1.json
+  - version-info.json
+$ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\testuser\AppData\Local\devspace-ultra-983bce1\vnext\scripts\windows\stop-agent.ps1
+[SUCCESS] Target daemon and worker exited with a clean IPC acknowledgement.
+STOP_AGENT_EXIT=0
+RESIDUAL_PROCS=0
+RESIDUAL_LOCKS=0
+TASK_STATE_AFTER_STOP=Ready
+LastRunTime    : 11/27/2026 12:01:37 PM
+LastTaskResult : 0
+Daemon log stop slice:
+  [AGENT] Agent stopped cleanly.
+  [2026-12-03T04:05:55.201Z] [DAEMON] Agent worker PID 4108 exited (code=0, signal=null, reason=CLEAN_STOP, lived=518657s).
+  [2026-12-03T04:05:55.202Z] [DAEMON][STOP_COMPLETE] Worker PID 4108 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false).
+
+--- 4. service-config.json & Audited Task Switch (2026-12-03T12:06:22-12:06:27+08:00) ---
+$ node C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\service-config.js
+{"deviceId":"win11-arm64-node2","releaseDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext","configDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config","envPath":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\.env","logDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs","serviceConfigPath":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext\\scripts\\windows\\service-config.json"}
+$ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\register-agent-task.ps1 -ReplaceExisting
+[SUCCESS] Scheduled Task registered: DevSpaceUltra_LocalAgent
+  User      : TESTPC\testuser (Interactive, Limited)
+  Launcher  : C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\launch-daemon.vbs
+  Trigger   : At User Logon (+10s delay)
+  Policy    : IgnoreNew, ExecutionTimeLimit=0, RestartOnFailure=3/1m (fail-closed exits return 0)
+
+--- 5. Agent Start & Initial Heartbeat ACK (2026-12-03T12:06:37-12:06:51+08:00) ---
+$ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\start-agent.ps1
+[RUNNING] Device: win11-arm64-node2 | Daemon PID: 49664 | Agent PID: 39340 | Lock Owner Verified: True
+START_AGENT_EXIT=0
+$ powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\check-status.ps1
+Attempt 1 (12:06:39.95+08:00): [GATEWAY_NOT_VERIFIED] REGISTERED | No recent authenticated heartbeat ACK. (EXIT=1)
+Attempt 2 (12:06:45.66+08:00): [GATEWAY_NOT_VERIFIED] REGISTERED | No recent authenticated heartbeat ACK. (EXIT=1)
+Attempt 3 (12:06:51.32+08:00):
+  [TASK] DevSpaceUltra_LocalAgent : Running
+  [LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+  Log: C:\Users\testuser\AppData\Local\devspace-ultra-config\logs\agent-daemon.log
+  [GATEWAY_ACK_RECENT] 2026-12-03T04:06:49.894Z | Age: 3665 ms
+  CHECK_STATUS_EXIT=0

@@ -1,0 +1,97 @@
+=== F09-E Workstation-2 Read-Only MCP & Permission Boundary Verification (2026-12-03T12:08+08:00) ===
+Host: TESTPC (Workstation-2, win32/arm64, Node v24.18.0)
+Device ID: win11-arm64-node2
+Release SHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+Config: C:\Users\testuser\AppData\Local\devspace-ultra-config\projects.json (ALLOW_RAW_SHELL=false)
+Note: Workstation-2 holds only least-privilege device token AGENT_TOKEN (no CLIENT_TOKEN / ADMIN_SECRET).
+
+--- 1. Gateway Public MCP & OAuth Endpoints ---
+GET https://devspace-ultra-gateway.abdul-hsu.workers.dev/health -> 200 {"ok":true}
+GET https://devspace-ultra-gateway.abdul-hsu.workers.dev/.well-known/oauth-authorization-server -> 200
+GET https://devspace-ultra-gateway.abdul-hsu.workers.dev/.well-known/oauth-protected-resource/mcp -> 200
+POST https://devspace-ultra-gateway.abdul-hsu.workers.dev/mcp (unauthenticated) -> HTTP 401 (fail-closed)
+
+--- 2. Gateway DO Registered Device Capabilities (win11-arm64-node2) ---
+["local:list_projects","local:project_status","local:git_status","local:read_file","local:list_directory","local:find_files","local:search_text","local:find_repositories"]
+(Zero write/patch/create_directory/run_tests/build_project/raw_shell capabilities advertised)
+
+--- 3. TaskExecutor Read-Only MCP & Negative Permission Boundary Verification ---
+{
+  "projectsCount": 3,
+  "projects": [
+    {
+      "projectId": "mcp-newpc-smoke",
+      "enabled": true,
+      "permissions": { "read": true, "write": false, "test": false, "build": false, "hostExecution": false },
+      "availableCapabilities": ["local:project_status", "local:read_file", "local:git_status"]
+    },
+    {
+      "projectId": "sandbox",
+      "enabled": true,
+      "permissions": { "read": true, "write": false, "test": false, "build": false, "hostExecution": false },
+      "availableCapabilities": ["local:project_status", "local:read_file"]
+    },
+    {
+      "projectId": "astor-tuneup-nextgen",
+      "enabled": true,
+      "permissions": { "read": true, "write": false, "test": false, "build": false, "hostExecution": false },
+      "availableCapabilities": ["local:project_status", "local:read_file", "local:git_status"]
+    }
+  ],
+  "positiveReadChecks": {
+    "listProjectsCount": 3,
+    "projectStatusOk": true,
+    "listDirectoryEntries": 2,
+    "findFilesCount": 1,
+    "gitDetected": true,
+    "readFileSample": {
+      "path": "README.txt",
+      "sha256": "39463add43fae215b0ed0e180a57cc802219a336db6a3fbc12038dbef2b34dba",
+      "sizeBytes": 122
+    }
+  },
+  "negativeWriteAndEscapeChecks": [
+    {
+      "capability": "local:write_file",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    {
+      "capability": "local:patch_file",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    {
+      "capability": "local:create_directory",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    {
+      "capability": "local:run_tests",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for tests is forbidden on project 'sandbox'. Set permissions.test = true and permissions.hostExecution = true to allow."
+    },
+    {
+      "capability": "local:build_project",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for build is forbidden on project 'sandbox'. Set permissions.build = true and permissions.hostExecution = true to allow."
+    },
+    {
+      "capability": "local:raw_shell",
+      "denied": true,
+      "errorCode": "RAW_SHELL_DENIED",
+      "message": "RAW_SHELL_DENIED: Raw shell execution is disabled on this agent"
+    },
+    {
+      "capability": "local:read_file",
+      "denied": true,
+      "errorCode": "LOCAL_PROJECT_PATH_ESCAPE",
+      "message": "LOCAL_PROJECT_PATH_ESCAPE: Path traversal escaping project root is forbidden: '../../.env'"
+    }
+  ]
+}

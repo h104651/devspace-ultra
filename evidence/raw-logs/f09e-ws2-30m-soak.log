@@ -1,0 +1,82 @@
+=== F09-E Workstation-2 30-Minute Production Stability Verification Log (Sanitized) ===
+Host: TESTPC (Workstation-2, win32/arm64, Node v24.18.0)
+Device ID: win11-arm64-node2
+Release SHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+Launcher PID: 47380 (started 2026-12-03T12:06:36+08:00)
+Daemon PID: 49664 (started 2026-12-03T04:06:37.452Z / 12:06:37+08:00)
+Worker PID: 39340 (started 2026-12-03T04:06:38.089Z / 12:06:38+08:00)
+Instance ID: c0b4f0f8aeac901ba6f0f5f877381bf5
+
+--- Initial ACK Check: T+0.2m (2026-12-03T12:06:51+08:00 / 04:06:51Z) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+[GATEWAY_ACK_RECENT] 2026-12-03T04:06:49.894Z | Age: 3665 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":49664,"startedAt":1796270797787,"agentPid":39340,"deviceId":"win11-arm64-node2","instanceId":"c0b4f0f8aeac901ba6f0f5f877381bf5","agentName":"Workstation-2","lockExists":true,"lockOwnerPid":39340,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T04:06:49.894Z","ageMs":5249,"recentAck":true},"uptimeMs":17356}
+TCP 443: [2001:b400:e30b:5a29:90d:f0f2:7d6c:e0a7]:50904 -> [2606:4700:3035::6815:490c]:443 Established
+
+--- Checkpoint T+2.1m (2026-12-03T12:08:42+08:00 / 04:08:42Z) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+[GATEWAY_ACK_RECENT] 2026-12-03T04:08:39.827Z | Age: 4573 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":49664,"agentPid":39340,"lockOwnerPid":39340,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T04:08:39.827Z","ageMs":6168,"recentAck":true},"uptimeMs":128207}
+TCP 443: [2001:b400:e30b:5a29:90d:f0f2:7d6c:e0a7]:50904 -> [2606:4700:3035::6815:490c]:443 Established
+
+--- Checkpoint 1: T+11.4m (2026-12-03T12:17:56+08:00 / 04:17:56Z) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+[GATEWAY_ACK_RECENT] 2026-12-03T04:17:50.906Z | Age: 7984 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":49664,"agentPid":39340,"lockOwnerPid":39340,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T04:17:50.906Z","ageMs":9594,"recentAck":true},"uptimeMs":682712}
+Win32_Process: PID 47380 (parent 2884, 12:06:36), PID 49664 (parent 47380, 12:06:37), PID 39340 (parent 49664, 12:06:38)
+TCP 443 (after seamless transport reconnect at 1796271050474): 192.168.183.243:58469 -> 172.67.136.236:443 Established
+
+--- Checkpoint 2: T+21.6m (2026-12-03T12:28:11+08:00 / 04:28:11Z) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+[GATEWAY_ACK_RECENT] 2026-12-03T04:28:11.567Z | Age: 2282 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":49664,"agentPid":39340,"lockOwnerPid":39340,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T04:28:11.567Z","ageMs":3866,"recentAck":true},"uptimeMs":1297646}
+Win32_Process: PID 47380 (parent 2884, 12:06:36), PID 49664 (parent 47380, 12:06:37), PID 39340 (parent 49664, 12:06:38)
+TCP 443: 192.168.183.243:58469 -> 172.67.136.236:443 Established
+
+--- Final Checkpoint: T+32.9m (2026-12-03T12:39:29+08:00 / 04:39:29Z) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-node2 | Name: Workstation-2 | Daemon: 49664 | Agent: 39340 | Lock owner: 39340
+[GATEWAY_ACK_RECENT] 2026-12-03T04:39:21.814Z | Age: 9784 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":49664,"agentPid":39340,"lockOwnerPid":39340,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T04:39:31.834Z","ageMs":1431,"recentAck":true},"uptimeMs":1975478}
+Win32_Process: PID 47380 (parent 2884, 12:06:36), PID 49664 (parent 47380, 12:06:37), PID 39340 (parent 49664, 12:06:38)
+TCP 443: 192.168.183.243:58469 -> 172.67.136.236:443 Established
+Lock file: 8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock (present, owner PID 39340)
+Health file: {"version":1,"deviceId":"win11-arm64-node2","instanceId":"c0b4f0f8aeac901ba6f0f5f877381bf5","daemonPid":49664,"workerPid":39340,"phase":"WORKER_RUNNING","reason":"LOCAL_LOCK_CONFIRMED","exitCode":null,"recordedAt":"2026-12-03T04:06:38.428Z"}
+Recovery budget file (.recovery-budget.json): absent
+Control ACL: NT AUTHORITY\SYSTEM:(OI)(CI)(F), BUILTIN\Administrators:(OI)(CI)(F), TESTPC\testuser:(OI)(CI)(F)
+ScheduledTask DevSpaceUltra_HealthMonitor: Not installed (HEALTH_MONITOR_TASK=False)
+Previous Rollback Release (devspace-ultra-983bce1\vnext): Retained (ROLLBACK_983BCE1_EXISTS=True)
+
+--- Sanitized agent-daemon.log Slice (2026-12-03T04:06:37Z - 04:39:33Z) ---
+[2026-12-03T04:06:37.452Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-03T04:06:37.453Z] Release Directory  : C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext
+[2026-12-03T04:06:37.454Z] Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+[2026-12-03T04:06:37.454Z] Log Directory      : C:\Users\testuser\AppData\Local\devspace-ultra-config\logs
+[2026-12-03T04:06:37.454Z] Device ID          : win11-arm64-node2
+[2026-12-03T04:06:37.454Z] Device Name        : Workstation-2
+[2026-12-03T04:06:37.791Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-03T04:06:38.081Z] [DAEMON] Starting agent-cli process (lockPath=C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock)...
+[2026-12-03T04:06:38.089Z] [DAEMON] Agent worker started with PID: 39340
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent
+Device ID          : win11-arm64-node2
+Device Name        : Workstation-2
+Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+Projects Config    : C:\Users\testuser\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock (pid=39340)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-03T04:06:38.427Z] [DAEMON] Lock ownership confirmed for PID 39340 (C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock).
+(Zero error, exit, or POLICY_REJECTED entries appended through T+32.9m)
