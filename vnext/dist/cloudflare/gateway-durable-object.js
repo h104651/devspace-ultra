@@ -241,6 +241,12 @@ class GatewayDurableObject {
                 if (typeof deadline === 'number')
                     this.watchdogDueAt = deadline;
             }
+        }
+        catch (err) {
+            console.error('Failed to hydrate durable session authority:', err);
+            throw err;
+        }
+        try {
             await this.rearmKaggleAlarm();
         }
         catch (err) {
@@ -342,15 +348,30 @@ class GatewayDurableObject {
         // Preserve the already due deadline; an unrelated rearm must not postpone it.
         await this.ctx.storage.setAlarm(Math.max(Date.now(), earliest));
     }
+    sessionFenceReason(deviceId, socket) {
+        // Missing authority is recoverable only with no competing registered socket.
+        if (!deviceId || this.sessionAuthority.has(deviceId) || this.killSwitch.isDeviceRevoked(deviceId) || this.authManager.getDevice(deviceId)?.status === 'revoked')
+            return 'Session fenced';
+        const peers = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
+        const competing = peers.some((peer) => {
+            if (peer === socket || peer.readyState !== undefined && peer.readyState !== 1)
+                return false;
+            const att = peer.deserializeAttachment?.();
+            return att?.deviceId === deviceId && !!att.sessionId;
+        });
+        return competing ? 'Session fenced' : 'Session fenced: authority missing';
+    }
     async runWatchdogStaleEviction(now = Date.now()) {
         const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
         for (const ws of sockets) {
             const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null);
             if (!att || !att.deviceId || !att.sessionId || this.sessionAuthority.get(att.deviceId) !== att.sessionId) {
+                const reason = att?.sessionId ? this.sessionFenceReason(att.deviceId, ws) : 'Session fenced';
                 try {
-                    ws.close(1008, 'Session fenced');
+                    ws.close(1008, reason);
                 }
                 catch { }
+                this.auditLogger.log({ actor: att?.deviceId || 'unknown', actorType: 'device', action: 'SESSION_FENCED_REJECT', result: 'DENY', details: { reason, source: 'watchdog' } });
                 continue;
             }
             if (!(0, connection_health_policy_1.isSessionHealthy)(att, now, connection_health_policy_1.HEARTBEAT_TTL_MS) || this.killSwitch.isDeviceRevoked(att.deviceId) || this.authManager.getDevice(att.deviceId)?.status === 'revoked') {
@@ -1330,9 +1351,10 @@ class GatewayDurableObject {
             // Session Fencing Check: delayed events from an old superseded session must be rejected
             const activeSession = this.getActiveSession(authenticatedDeviceId);
             if (!activeSession || activeSession.sessionId !== currentSessionId || activeSession.socket !== ws) {
-                ws.send(JSON.stringify({ type: 'ERROR', error: 'SESSION_FENCED: Session is no longer active' }));
+                const reason = this.sessionFenceReason(authenticatedDeviceId, ws);
+                ws.send(JSON.stringify({ type: 'ERROR', error: reason === 'Session fenced: authority missing' ? 'SESSION_FENCED: Authority missing' : 'SESSION_FENCED: Session is no longer active' }));
                 try {
-                    ws.close(1008, 'Session fenced');
+                    ws.close(1008, reason);
                 }
                 catch { }
                 this.auditLogger.log({
@@ -1340,7 +1362,7 @@ class GatewayDurableObject {
                     actorType: 'device',
                     action: 'SESSION_FENCED_REJECT',
                     result: 'DENY',
-                    details: { fencedSessionId: currentSessionId, activeSessionId: activeSession?.sessionId, messageType: msg.type }
+                    details: { fencedSessionId: currentSessionId, activeSessionId: activeSession?.sessionId, reason, messageType: msg.type }
                 });
                 return;
             }

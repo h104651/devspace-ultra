@@ -7,6 +7,7 @@ const crypto = require('crypto');
 
 const { resolveConfiguration, loadDotEnvFile } = require('./service-config');
 const { assertPrivateDirectory, assertPrivateFile, atomicJson, readBoundedJson, mailboxPath } = require('./ipc-security');
+const { createSessionRecoveryBudget } = require('./session-recovery-budget');
 
 function isProcessAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -156,6 +157,7 @@ function main() {
   const lockPath = path.join(lockDir, `${deviceHash}.lock`);
   const controlPath = path.join(controlDir, `${deviceHash}.control.json`);
   const ownerPath = path.join(controlDir, `${deviceHash}.daemon.lock`);
+  const healthPath = path.join(controlDir, `${deviceHash}.health.json`);
   const ownerRecord = JSON.stringify({ daemonPid: process.pid, deviceId, instanceId, startedAt: Date.now() });
 
   // Exclusive publication ownership. Never take over unverifiable stale records.
@@ -190,6 +192,32 @@ function main() {
   let shutdownPromise = null;
   let mailboxTimer = null;
   let mailboxBusy = false;
+  let connectionState = 'UNKNOWN';
+  let lastAckAt = null;
+  let lastAckTick = null;
+
+  function gatewayConnection() {
+    const ageMs = lastAckTick === null ? null : Math.max(0, Math.round(performance.now() - lastAckTick));
+    const recentAck = connectionState === 'HEARTBEAT_ACK' && ageMs !== null && ageMs <= 45_000;
+    return { state: connectionState, lastAckAt, ageMs, recentAck };
+  }
+
+  // Diagnostic only: this record is never used to authorize a restart or a task.
+  // Only the exclusive daemon owner can publish it. Do not include tokens, IPC secrets or logs.
+  function writeHealth(phase, reason, exitCode = null) {
+    try {
+      if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) return;
+      atomicJson(healthPath, {
+        version: 1, deviceId, instanceId, daemonPid: process.pid,
+        workerPid: activeAgentPid, phase, reason, exitCode,
+        recordedAt: new Date().toISOString()
+      });
+    } catch {
+      try { logger.log('[DAEMON][HEALTH_WRITE_FAILED] Unable to persist diagnostic state.'); } catch {}
+    }
+  }
+
+  writeHealth('STARTING', 'DAEMON_INITIALIZING');
 
   function writeControlFile() {
     const payload = {
@@ -228,12 +256,14 @@ function main() {
     } catch { /* Preserve unreconciled owner/control state for operator audit. */ }
   }
 
-  function cleanupAndExit(exitCode = 0) {
+  function cleanupAndExit(exitCode = 0, phase = 'STOPPED', reason = 'OPERATOR_STOP', workerExitCode = null) {
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
     }
     if (mailboxTimer) { clearInterval(mailboxTimer); mailboxTimer = null; }
+    if (phase === 'STOPPED' && fs.existsSync(lockPath)) { phase = 'STOPPED_UNCLEAN'; reason = 'LOCK_RETAINED'; }
+    writeHealth(phase, reason, workerExitCode);
     removeOwnControlFile();
     if (ipcServer) {
       try { ipcServer.close(); } catch {}
@@ -306,10 +336,21 @@ function main() {
 
   function startAgent() {
     if (isTerminating) return;
+    let recoveryBudget, initialDelay;
+    try {
+      recoveryBudget = createSessionRecoveryBudget(controlDir, deviceId, () => fs.readFileSync(ownerPath, 'utf8') === ownerRecord);
+      initialDelay = recoveryBudget.initialDelay();
+    } catch {
+      logger.log('[DAEMON][FAIL_CLOSED] Recovery state could not be verified.');
+      cleanupAndExit(0, 'FAIL_CLOSED', 'RECOVERY_STATE_UNVERIFIED', AGENT_EXIT_CODES.CONFIG_ERROR);
+      return;
+    }
+    let lastRecoveryRequest = null;
+    let registeredTick = null;
 
     const launchTime = Date.now();
     logger.log(`[DAEMON] Starting agent-cli process (lockPath=${lockPath})...`);
-    const child = spawn(process.execPath, [entryScript], {
+    const child = spawn(process.execPath, [entryScript, '--supervised-recovery-delay-ms', String(initialDelay)], {
       cwd: cfg.configDir,
       env: childEnv,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -318,7 +359,11 @@ function main() {
 
     activeChild = child;
     activeAgentPid = child.pid;
+    connectionState = 'UNKNOWN';
+    lastAckAt = null;
+    lastAckTick = null;
     logger.log(`[DAEMON] Agent worker started with PID: ${child.pid}`);
+    writeHealth('STARTING', 'WORKER_SPAWNED');
 
     child.stdout.on('data', (d) => {
       logger.appendRaw(d.toString());
@@ -333,6 +378,43 @@ function main() {
     });
 
     child.on('message', (msg) => {
+      if (activeChild !== child || isTerminating) return;
+      if (msg && msg.type === 'SESSION_RECOVERY_RESERVE') {
+        if (msg.pid !== child.pid || msg.deviceId !== deviceId || typeof msg.stable !== 'boolean' ||
+            typeof msg.requestId !== 'string' || !/^[a-f0-9-]{36}$/.test(msg.requestId)) return;
+        // Only one grant for each disconnected worker session; external STATUS/SHUTDOWN IPC cannot reserve.
+        if (lastRecoveryRequest !== null || registeredTick === null || connectionState !== 'DISCONNECTED') return;
+        lastRecoveryRequest = msg.requestId;
+        let reservation;
+        try {
+          const lock = readBoundedJson(lockPath, 4096);
+          if (lock.pid !== child.pid || lock.deviceId !== deviceId || !isProcessAlive(child.pid)) throw new Error('Worker ownership mismatch');
+          const now = performance.now();
+          const stable = msg.stable && now - registeredTick >= 30 * 60_000 && lastAckTick !== null && now - lastAckTick <= 45_000;
+          reservation = recoveryBudget.reserve(stable);
+        } catch {
+          logger.log('[DAEMON][SESSION_RECOVERY] Durable reservation denied; operator audit required.');
+        }
+        try {
+          child.send({ type: 'SESSION_RECOVERY_RESULT', requestId: msg.requestId, ...(reservation || {}) }, () => {});
+        } catch {}
+        return;
+      }
+      if (msg && msg.type === 'AGENT_CONNECTION_HEALTH') {
+        if (msg.pid !== child.pid || msg.deviceId !== deviceId ||
+            !['CONNECTING', 'REGISTERED', 'HEARTBEAT_ACK', 'DISCONNECTED', 'RECONNECT_BACKOFF', 'FENCED', 'POLICY_REJECTED', 'STOPPED'].includes(msg.state)) return;
+        connectionState = msg.state;
+        if (msg.state === 'CONNECTING') { registeredTick = null; lastAckTick = null; lastAckAt = null; }
+        if (msg.state === 'REGISTERED') {
+          lastRecoveryRequest = null;
+          registeredTick = performance.now();
+        }
+        if (msg.state === 'HEARTBEAT_ACK') {
+          lastAckAt = new Date().toISOString();
+          lastAckTick = performance.now();
+        }
+        return;
+      }
       if (msg && msg.type === 'AGENT_STARTED') {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId || msg.lockPath !== lockPath) {
           failClosed('WORKER_IDENTITY_MISMATCH');
@@ -341,6 +423,7 @@ function main() {
         activeAgentPid = child.pid;
         try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
         logger.log(`[DAEMON] Lock ownership confirmed for PID ${activeAgentPid} (${msg.lockPath || lockPath}).`);
+        writeHealth('WORKER_RUNNING', 'LOCAL_LOCK_CONFIRMED');
       }
     });
 
@@ -351,6 +434,7 @@ function main() {
       if (activeChild === child) {
         activeChild = null;
         activeAgentPid = null;
+        connectionState = 'DISCONNECTED';
         try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
       }
 
@@ -360,7 +444,7 @@ function main() {
 
       if (code !== null && NON_RETRYABLE_EXIT_CODES.has(code)) {
         logger.log(`[DAEMON][FAIL_CLOSED] Non-retryable termination (${reason}, code=${code}). Auto-restart halted; Lock exists=${fs.existsSync(lockPath)}. Exiting daemon with 0.`);
-        cleanupAndExit(0);
+        cleanupAndExit(0, 'FAIL_CLOSED', reason, code);
         return;
       }
 
@@ -369,12 +453,13 @@ function main() {
 
       if (consecutiveRapidExits >= cfg.maxRapidRestarts) {
         logger.log(`[DAEMON][CIRCUIT_BREAKER] Detected ${consecutiveRapidExits} unexpected worker exits (limit=${cfg.maxRapidRestarts}). Halting auto-restart fail-closed; exiting daemon with 0.`);
-        cleanupAndExit(0);
+        cleanupAndExit(0, 'CIRCUIT_BREAKER', reason, code);
         return;
       }
 
       const delay = Math.min(30000, Math.round(3000 * Math.pow(1.5, Math.max(0, consecutiveRapidExits - 1))));
       logger.log(`[DAEMON][RESTART] Transient failure (${reason}); restarting in ${(delay / 1000).toFixed(1)}s (rapidCrashCount=${consecutiveRapidExits}/${cfg.maxRapidRestarts})...`);
+      writeHealth('RESTART_BACKOFF', reason, code);
       restartTimer = setTimeout(() => {
         restartTimer = null;
         startAgent();
@@ -401,7 +486,7 @@ function main() {
         deviceId, instanceId, agentName: agentName || `Local-Agent-${os.hostname()}`,
         releaseDir: cfg.releaseDir, configDir: cfg.configDir, logFile: logger.logFile,
         lockPath, lockExists: fs.existsSync(lockPath), lockOwnerPid, isTerminating,
-        consecutiveRapidExits, lastExitClassification, uptimeMs: Date.now() - daemonStartedAt
+        consecutiveRapidExits, lastExitClassification, gatewayConnection: gatewayConnection(), uptimeMs: Date.now() - daemonStartedAt
       }};
     }
     if (req.action === 'SHUTDOWN') {
@@ -413,7 +498,8 @@ function main() {
 
   function failClosed(reason) {
     logger.log(`[DAEMON][FAIL_CLOSED] ${reason}; stopping target worker.`);
-    void initiateGracefulShutdown(reason).then(() => cleanupAndExit(0));
+    writeHealth('FAIL_CLOSED', reason);
+    void initiateGracefulShutdown(reason).then(result => cleanupAndExit(0, 'FAIL_CLOSED', reason, result.exitCode ?? null));
   }
 
   if (ipcTransport === 'mailbox') {
