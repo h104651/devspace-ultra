@@ -45,6 +45,9 @@ const kill_switch_1 = require("../security/kill-switch");
 const rate_limiter_1 = require("../security/rate-limiter");
 const audit_logger_1 = require("../security/audit-logger");
 const task_store_1 = require("../storage/task-store");
+const artifact_chunks_1 = require("../storage/artifact-chunks");
+const artifact_transfer_coordinator_1 = require("../gateway/artifact-transfer-coordinator");
+const artifact_transfer_protocol_1 = require("../gateway/artifact-transfer-protocol");
 const artifact_store_1 = require("../storage/artifact-store");
 const idempotency_store_1 = require("../storage/idempotency-store");
 const task_router_1 = require("../gateway/task-router");
@@ -76,6 +79,7 @@ class GatewayDurableObject {
     auditLogger;
     taskStore;
     artifactStore;
+    artifactTransfer;
     idempotencyStore;
     kaggleBackend;
     swarmOrchestrator;
@@ -134,7 +138,9 @@ class GatewayDurableObject {
                 this.ctx.waitUntil(pending);
             await pending;
         };
-        this.artifactStore = new artifact_store_1.ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload);
+        this.artifactStore = new artifact_store_1.ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload, (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
+        if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2)
+            this.artifactTransfer = new artifact_transfer_coordinator_1.ArtifactTransferCoordinator(this.taskStore, new artifact_chunks_1.SqliteArtifactChunkStore(ctx.storage.sql), this.artifactStore, identity => this.artifactSessionAllowed(identity));
         this.kaggleBackend = new backend_1.KaggleBackend(this.taskStore, this.artifactStore, this.kaggleHttpClient, undefined, DEFAULT_KAGGLE_POLL_MS, { schedule: (taskId, kernelSlug, delayMs) => this.scheduleKagglePoll(taskId, kernelSlug, delayMs) });
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
         const connectionManagerFacade = {
@@ -151,6 +157,10 @@ class GatewayDurableObject {
                         name: att.name || deviceId,
                         platform: att.platform || 'windows',
                         capabilities: att.capabilities || [],
+                        executionPolicyRevision: att.executionPolicyRevision,
+                        supportsExecutionCancellation: att.supportsExecutionCancellation === true,
+                        supportsAttemptFencing: att.supportsAttemptFencing === true,
+                        supportsArtifactTransfer: !!this.artifactTransfer && att.supportsArtifactTransfer === true,
                         connectedAt: att.connectedAt || now,
                         lastHeartbeatAt: lastHb,
                         socket: ws
@@ -168,7 +178,7 @@ class GatewayDurableObject {
                 });
             }
         };
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, connectionManagerFacade, this.authManager, this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined, env.STAGED_GIT_WRITE_RULES_JSON ? JSON.parse(env.STAGED_GIT_WRITE_RULES_JSON) : undefined);
         const gatewayFacade = {
             taskRouter: this.taskRouter,
             taskStore: this.taskStore,
@@ -279,6 +289,15 @@ class GatewayDurableObject {
         if (typeof this.ctx.storage?.put !== 'function')
             return;
         await this.ctx.storage.put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
+    }
+    artifactSessionAllowed(identity) {
+        const agent = this.getActiveSession(identity.deviceId);
+        const task = this.taskStore.getTask(identity.taskId);
+        return !!agent && !!task && agent.supportsArtifactTransfer === true &&
+            agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+            agent.capabilities.includes(task.capability) && (0, connection_health_policy_1.isSessionHealthy)(agent) &&
+            this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+            this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
     }
     getActiveSession(deviceId) {
         const authoritativeId = this.sessionAuthority.get(deviceId);
@@ -1128,6 +1147,9 @@ class GatewayDurableObject {
                 }
                 const taskId = decodeURIComponent(url.pathname.slice('/api/tasks/'.length));
                 const task = this.taskStore.getTask(taskId);
+                if (!scope_checker_1.ScopeChecker.canAccessTask(auth.payload.scopes, task)) {
+                    return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+                }
                 return task ? Response.json(task) : Response.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
             }
             if (url.pathname.startsWith('/api/artifacts/') && request.method === 'GET') {
@@ -1139,8 +1161,12 @@ class GatewayDurableObject {
                 }
                 const artifactId = decodeURIComponent(url.pathname.slice('/api/artifacts/'.length));
                 const meta = this.artifactStore.getArtifactMetadata(artifactId) || await this.storage.getArtifactMetadata(artifactId);
-                if (!meta)
+                if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id))
                     return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
+                const parentTask = this.taskStore.getTask(meta.taskId);
+                if (!scope_checker_1.ScopeChecker.canAccessTask(auth.payload.scopes, parentTask)) {
+                    return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+                }
                 const content = await this.r2Storage.getArtifact(meta);
                 if (content) {
                     return new Response(content, {
@@ -1197,10 +1223,23 @@ class GatewayDurableObject {
                 const requestedCaps = (Array.isArray(msg.capabilities) && msg.capabilities.length > 0)
                     ? msg.capabilities
                     : [...capabilities_1.LOCAL_EXECUTABLE_CAPABILITIES];
+                const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
+                    ? msg.executionPolicyRevision : undefined;
                 const authorizedCaps = requestedCaps.filter(cap => {
+                    // Dedicated opt-in Git writer advertises no generic execution capability.
+                    if (msg.supportsGitWrite === true || requestedCaps.includes('local:git_write'))
+                        return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                            msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                            this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload.scopes.includes('local:git:write');
                     if (!(0, capabilities_1.isLocalExecutableCapability)(cap))
                         return false;
+                    if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true))
+                        return false;
+                    if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision)
+                        return false;
                     const requiredScope = scope_checker_1.ScopeChecker.getRequiredScopeForCapability(cap);
+                    if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+                        return val.payload.scopes.includes(requiredScope);
                     return scope_checker_1.ScopeChecker.hasScope(val.payload.scopes, requiredScope);
                 });
                 // A healthy incumbent can only be replaced by the same authenticated process with a newer sequence.
@@ -1259,6 +1298,9 @@ class GatewayDurableObject {
                 const attachmentData = {
                     sessionId: newSessionId,
                     supportsAttemptFencing: msg.supportsAttemptFencing === true,
+                    supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                    executionPolicyRevision,
                     ...reconnectIdentity,
                     deviceId: authoritativeDeviceId,
                     name: msg.name || authoritativeDeviceId,
@@ -1289,7 +1331,9 @@ class GatewayDurableObject {
                     messageId: msg.messageId || crypto.randomUUID(),
                     timestamp: Date.now(),
                     deviceId: authoritativeDeviceId,
-                    sessionId: newSessionId
+                    sessionId: newSessionId,
+                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                    supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write'
                 }));
                 return;
             }
@@ -1332,6 +1376,7 @@ class GatewayDurableObject {
                 return;
             }
             if (msg.type === 'AGENT_HEARTBEAT') {
+                const cancellations = [];
                 const now = Date.now();
                 attachment.lastHeartbeatAt = Math.max(attachment.lastHeartbeatAt || 0, now);
                 ws.serializeAttachment(attachment);
@@ -1345,13 +1390,19 @@ class GatewayDurableObject {
                         const attemptId = Array.isArray(msg.activeTaskAttempts) ? msg.activeTaskAttempts.find(a => a.taskId === tid)?.attemptId : undefined;
                         if (ownsAttempt(tid, attemptId)) {
                             this.taskStore.renewLease(tid, authenticatedDeviceId, undefined, currentSessionId);
+                            if (attachment.supportsExecutionCancellation && attemptId) {
+                                const request = this.taskStore.getPendingExecutionCancellation(tid, authenticatedDeviceId, currentSessionId, attemptId);
+                                if (request)
+                                    cancellations.push(request);
+                            }
                         }
                     }
                 }
                 ws.send(JSON.stringify({
                     type: 'AGENT_HEARTBEAT_ACK',
                     messageId: msg.messageId || crypto.randomUUID(),
-                    timestamp: Date.now()
+                    timestamp: Date.now(),
+                    ...(cancellations.length ? { cancellations } : {})
                 }));
                 return;
             }
@@ -1361,7 +1412,17 @@ class GatewayDurableObject {
                     return;
                 }
                 this.taskStore.recoverStaleTasks();
-                const task = this.taskStore.claimTask(authenticatedDeviceId, authorizedCapabilities, undefined, currentSessionId, supportsAttemptFencing);
+                // Execution capabilities must be both session-authorized and currently requested by the agent.
+                if (attachment.executionPolicyRevision && msg.executionPolicyRevision !== attachment.executionPolicyRevision) {
+                    attachment.executionPolicyRevision = undefined;
+                    ws.serializeAttachment(attachment);
+                }
+                const claimCapabilities = authorizedCapabilities.filter(cap => {
+                    if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write')
+                        return true;
+                    return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
+                });
+                const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true);
                 if (task) {
                     ws.send(JSON.stringify({
                         type: 'TASK_ASSIGNED',
@@ -1393,12 +1454,44 @@ class GatewayDurableObject {
                 }
                 return;
             }
+            if ((0, artifact_transfer_protocol_1.isArtifactTransferRequest)(msg)) {
+                const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+                const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+                    this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+                const ack = await (0, artifact_transfer_protocol_1.handleArtifactTransferMessage)(this.artifactTransfer, msg, session, allowed);
+                if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+                    try {
+                        ws.send(JSON.stringify(ack));
+                    }
+                    catch { }
+                }
+                return;
+            }
+            if (msg.type === 'GIT_WRITE_COMPLETE') {
+                let ok = false;
+                try {
+                    ok = supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_write' &&
+                        this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                        this.taskStore.completeStagedGitWrite(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
+                }
+                catch { }
+                ws.send(JSON.stringify({ type: 'GIT_WRITE_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+                return;
+            }
             if (msg.type === 'TASK_COMPLETE') {
                 if (!ownsAttempt(msg.taskId, msg.attemptId)) {
                     ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
                     return;
                 }
-                this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId);
+                if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
+                    ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
+                }
+                return;
+            }
+            if (msg.type === 'TASK_CANCEL_CONFIRMED') {
+                if (attachment.supportsExecutionCancellation && ownsAttempt(msg.taskId, msg.attemptId)) {
+                    this.taskStore.confirmExecutionCancellation(msg.taskId, authenticatedDeviceId, currentSessionId, msg.attemptId, msg.requestId);
+                }
                 return;
             }
             if (msg.type === 'TASK_FAIL') {
@@ -1520,7 +1613,7 @@ class GatewayDurableObject {
         return { payload };
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL];
+        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
     }
     requireSwarmScope(auth) {
         if (!scope_checker_1.ScopeChecker.hasScope(auth.scopes, 'swarm:dispatch')) {
@@ -1699,6 +1792,9 @@ class GatewayDurableObject {
                         case 'remote_task_status':
                             result = await this.mcpHandlers.handleRemoteTaskStatus(args, caller);
                             break;
+                        case 'task_inventory':
+                            result = await this.mcpHandlers.handleTaskInventory(args, caller);
+                            break;
                         case 'remote_task_wait':
                             result = await (0, reliability_tools_1.handleRemoteTaskWait)(this.taskStore, args, caller.scopes);
                             break;
@@ -1792,6 +1888,15 @@ class GatewayDurableObject {
                         case 'local_git_status':
                             result = await this.mcpHandlers.handleLocalGitStatus(args, caller);
                             break;
+                        case 'local_git_read':
+                            result = await this.mcpHandlers.handleLocalGitRead(args, caller);
+                            break;
+                        case 'local_staged_toolchain':
+                            result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller);
+                            break;
+                        case 'local_git_write':
+                            result = await this.mcpHandlers.handleLocalGitWrite(args, caller);
+                            break;
                         case 'local_run_tests':
                             result = await this.mcpHandlers.handleLocalRunTests(args, caller);
                             break;
@@ -1808,7 +1913,16 @@ class GatewayDurableObject {
                             result = await this.mcpHandlers.handleChatSwarmRuntimeStatus(caller);
                             break;
                         case 'device_status':
-                            result = await this.mcpHandlers.handleDeviceStatus(caller);
+                            result = await this.mcpHandlers.handleDeviceStatus(args, caller);
+                            break;
+                        case 'device_maintenance_check':
+                            result = await this.mcpHandlers.handleDeviceMaintenanceCheck(args, caller);
+                            break;
+                        case 'device_drain':
+                            result = await this.mcpHandlers.handleDeviceAdmissionChange(args, caller, true);
+                            break;
+                        case 'device_resume':
+                            result = await this.mcpHandlers.handleDeviceAdmissionChange(args, caller, false);
                             break;
                         case 'kill_switch_trigger':
                             result = await this.mcpHandlers.handleKillSwitchTrigger(args, caller);

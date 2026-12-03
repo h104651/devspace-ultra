@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import { ArtifactMetadata } from '../types/artifacts';
 import { PathSanitizer } from '../security/path-sanitizer';
 import { IStorageAdapter } from './storage-adapter.interface';
+import { VerifiedArtifactBatch, VerifiedArtifactPayloadSink, prepareVerifiedArtifactBatch, sameVerifiedArtifact, persistArtifactSnapshot, verifiedArtifactPath, persistVerifiedArtifactFile } from './verified-artifact-batch';
 
 export type ArtifactPayloadSink = (metadata: ArtifactMetadata, bytes: Uint8Array) => void | Promise<void>;
 
@@ -15,16 +16,21 @@ export class ArtifactStore {
   private maxSizeBytes: number;
   private storageAdapter?: IStorageAdapter;
   private payloadSink?: ArtifactPayloadSink;
+  private verifiedPayloadSink?: VerifiedArtifactPayloadSink;
+  private verifiedPublishing = new Set<string>();
+  private metadataPersistenceFailed = false;
 
   constructor(
     storageDir?: string,
     maxSizeBytes = 50 * 1024 * 1024,
     storageAdapter?: IStorageAdapter,
-    payloadSink?: ArtifactPayloadSink
+    payloadSink?: ArtifactPayloadSink,
+    verifiedPayloadSink?: VerifiedArtifactPayloadSink
   ) {
     this.maxSizeBytes = maxSizeBytes;
     this.storageAdapter = storageAdapter;
     this.payloadSink = payloadSink;
+    this.verifiedPayloadSink = verifiedPayloadSink;
     if (storageDir && storageDir !== ':memory:') {
       this.baseDir = path.join(storageDir, 'artifacts');
       this.metadataFile = path.join(storageDir, 'artifacts_metadata.json');
@@ -51,6 +57,7 @@ export class ArtifactStore {
           this.artifacts.set(meta.id, meta);
         }
       } catch (err) {
+        this.metadataPersistenceFailed = true;
         console.error('Failed to load artifact metadata:', err);
       }
     }
@@ -60,10 +67,75 @@ export class ArtifactStore {
     if (!this.metadataFile) return;
     try {
       const list = Array.from(this.artifacts.values());
-      fs.writeFileSync(this.metadataFile, JSON.stringify(list, null, 2), 'utf-8');
+      if (this.metadataPersistenceFailed) throw new Error('ARTIFACT_METADATA_PERSISTENCE_UNAVAILABLE');
+      persistArtifactSnapshot(this.metadataFile, Buffer.from(JSON.stringify(list, null, 2), 'utf-8'));
     } catch (err) {
+      this.metadataPersistenceFailed = true;
       console.error('Failed to save artifact metadata:', err);
     }
+  }
+
+  // Strict staged publication is separate from legacy fire-and-forget saves.
+  // The caller must own the live attempt and validate its approved receipt.
+  public async publishVerifiedBatch(batch: VerifiedArtifactBatch, stillAuthorized: () => boolean): Promise<ArtifactMetadata[]> {
+      const check = () => {
+          if (!stillAuthorized())
+              throw new Error('VERIFIED_ARTIFACT_ATTEMPT_FENCED');
+      };
+      check();
+      const entries = prepareVerifiedArtifactBatch(batch, this.maxSizeBytes);
+      const lock = batch.taskId + ':' + batch.attemptId;
+      if (this.verifiedPublishing.has(lock))
+          throw new Error('VERIFIED_ARTIFACT_PUBLICATION_BUSY');
+      const local = !!this.baseDir && !!this.metadataFile && !this.storageAdapter;
+      const remote = !this.baseDir && !!this.storageAdapter?.saveArtifactBatchSync && !!this.verifiedPayloadSink;
+      if ((!local && !remote) || this.metadataPersistenceFailed)
+          throw new Error('VERIFIED_ARTIFACT_DURABILITY_UNAVAILABLE');
+      this.verifiedPublishing.add(lock);
+      try {
+          const metadata = entries.map(({ metadata }) => {
+              if (local)
+                  metadata.storedPath = verifiedArtifactPath(this.baseDir, metadata);
+              return metadata;
+          });
+          const previous = metadata.map(item => this.getArtifactMetadata(item.id));
+          const prefix = metadata[0].id.slice(0, -2);
+          const existingBatch = this.getTaskArtifacts(batch.taskId).filter(item => item.id.startsWith(prefix));
+          const replay = previous.some(Boolean) || existingBatch.length > 0;
+          if (replay && existingBatch.length !== metadata.length)
+              throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+          if (replay && !previous.every((item, i) => item && sameVerifiedArtifact(metadata[i], item)))
+              throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+          for (const entry of entries) {
+              check();
+              if (local)
+                  persistVerifiedArtifactFile(this.baseDir, entry.metadata, entry.bytes);
+              else
+                  await this.verifiedPayloadSink(entry.metadata, entry.bytes);
+              check();
+          }
+          if (!replay) {
+              if (local) {
+                  const snapshot = [...this.artifacts.values(), ...metadata];
+                  try {
+                      persistArtifactSnapshot(this.metadataFile, Buffer.from(JSON.stringify(snapshot, null, 2), 'utf-8'));
+                  }
+                  catch (error) {
+                      this.metadataPersistenceFailed = true;
+                      throw error;
+                  }
+              }
+              else {
+                  this.storageAdapter.saveArtifactBatchSync(metadata);
+              }
+              for (const item of metadata)
+                  this.artifacts.set(item.id, item);
+          }
+          return metadata.map(item => ({ ...item }));
+      }
+      finally {
+          this.verifiedPublishing.delete(lock);
+      }
   }
 
   public saveArtifact(
@@ -178,7 +250,11 @@ export class ArtifactStore {
     if (!meta?.storedPath || !fs.existsSync(meta.storedPath)) {
       return undefined;
     }
-    return fs.readFileSync(meta.storedPath);
+    const bytes = fs.readFileSync(meta.storedPath);
+    if (bytes.length !== meta.sizeBytes || crypto.createHash('sha256').update(bytes).digest('hex') !== meta.sha256) {
+      throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    return bytes;
   }
 
   // Compatibility alias retained for the legacy/local Express gateway. The

@@ -9,7 +9,9 @@ const SCOPE_HIERARCHY: Record<string, string[]> = {
   ],
   'tasks:submit': ['tasks:read'],
   'tasks:read': ['artifacts:read'],
-  'local:exec': ['local:test', 'local:read'],
+  'local:exec': ['local:test', 'local:read', 'local:execute:test', 'local:execute:build'],
+  'local:execute:test': ['local:read'],
+  'local:execute:build': ['local:read'],
   'local:write': ['local:read'],
   'local:test': ['local:read'],
   'kaggle:submit': ['kaggle:read'],
@@ -21,6 +23,11 @@ export class ScopeChecker {
     if (!requiredScope) return true;
     if (!grantedScopes || grantedScopes.length === 0) return false;
 
+    // These reserved high-impact capabilities require explicit independent
+    // grants. A legacy admin token or wildcard must not silently gain them.
+    if (requiredScope === 'local:git:write' || requiredScope === 'local:git:network') {
+      return grantedScopes.includes(requiredScope);
+    }
     if (grantedScopes.includes('admin') || grantedScopes.includes('admin:*')) return true;
     if (grantedScopes.includes(requiredScope)) return true;
 
@@ -41,6 +48,26 @@ export class ScopeChecker {
     return false;
   }
 
+  /** Task data must be protected by the capability scope, not only tasks:read. */
+  static getProtectedGitTaskScope(capability?: string): StandardScope | undefined {
+    if (capability === 'local:git_read') return 'local:git:read';
+    if (capability === 'local:git_write') return 'local:git:write';
+    if (capability === 'local:git_network') return 'local:git:network';
+    return undefined;
+  }
+
+  static canAccessGitTask(grantedScopes: string[], capability?: string): boolean {
+    const scope = this.getProtectedGitTaskScope(capability);
+    return !scope || this.hasScope(grantedScopes, scope);
+  }
+
+  static canAccessTask(grantedScopes: string[], task?: { capability: string; requiredScope?: string; metadata?: Record<string, any> }): boolean {
+      if (task?.metadata?.stagedAdmission)
+          return ['local:execute:test', 'local:execute:build', 'local:git:write'].includes(task.requiredScope) &&
+              grantedScopes.includes(task.requiredScope);
+      return this.canAccessGitTask(grantedScopes, task?.capability);
+  }
+
   static getRequiredScopeForCapability(capability: string): StandardScope {
     if (capability.startsWith('kaggle:')) {
       if (capability.includes('status') || capability.includes('logs') || capability.includes('result') || capability.includes('artifacts') || capability.includes('read')) {
@@ -51,7 +78,11 @@ export class ScopeChecker {
 
     if (capability.startsWith('local:')) {
       if (capability === 'local:raw_shell') return 'raw_shell:run';
-      if (capability.includes('test') || capability.includes('build')) return 'local:exec';
+      if (capability === 'local:git_read') return 'local:git:read';
+      if (capability === 'local:git_write') return 'local:git:write';
+      if (capability === 'local:git_network') return 'local:git:network';
+      if (capability === 'local:run_tests') return 'local:execute:test';
+      if (capability === 'local:build_project') return 'local:execute:build';
       if (capability.includes('write') || capability.includes('patch') || capability.includes('create') || capability.includes('delete')) {
         return 'local:write';
       }

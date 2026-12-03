@@ -13,6 +13,9 @@ export const HEARTBEAT_TTL_MS = 45_000;      // 45 seconds timeout (3x interval,
 export interface AgentSessionAttachment {
   sessionId: string;
   supportsAttemptFencing?: boolean;
+  supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
+  executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
   deviceId: string;
@@ -26,6 +29,9 @@ export interface AgentSessionAttachment {
 export interface AgentSessionInfo {
   sessionId: string;
   supportsAttemptFencing?: boolean;
+  supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
+  executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
   deviceId: string;

@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { ArtifactTransferManifest, normalizeArtifactTransferManifest, artifactTransferKey } from './artifact-chunks';
+import { ArtifactMetadata } from '../types/artifacts';
 import {
   CreateTaskOptions,
   DurableTask,
@@ -13,7 +15,28 @@ import {
 } from '../types/task';
 import { ScopeChecker } from '../security/scope-checker';
 import { isSideEffectCapability } from '../local-agent/capabilities';
-import { IStorageAdapter } from './storage-adapter.interface';
+import { IStorageAdapter, TaskInventorySource, DeviceAdmissionState } from './storage-adapter.interface';
+
+export function approvedArtifactNames(names: readonly string[]): string[] {
+    if (!Array.isArray(names) || names.length < 1 || names.length > 32)
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    const approved = [...names];
+    if (approved.some(name => typeof name !== 'string' || !/^[A-Za-z0-9_.-]{1,180}$/.test(name) ||
+        name === '.' || name === '..' || name.endsWith('.') ||
+        /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name)) ||
+        new Set(approved.map(name => name.toLowerCase())).size !== approved.length) {
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
+    }
+    return approved;
+}
+
+export interface ArtifactAttemptIdentity {
+  taskId: string;
+  deviceId: string;
+  sessionId: string;
+  attemptId: string;
+  policyRevision: string;
+}
 
 const ACTIVE_ATTEMPT_STATUSES = new Set<TaskAttemptStatus>(['claimed', 'acknowledged', 'running']);
 const TASK_LOG_MAX_LINES = 2000;
@@ -30,11 +53,15 @@ export interface TaskWaitResult {
 
 export class TaskStore {
   private tasksDir?: string;
+  private admissionDir?: string;
+  private memoryAdmissions = new Map<string, DeviceAdmissionState>();
   private tasks: Map<string, DurableTask> = new Map();
+  private stagedDispatchGuard?: (task: DurableTask) => boolean;
   private defaultLeaseDurationMs: number;
   private storageAdapter?: IStorageAdapter;
   // Never resume local dispatch in a process that has lost durable state.
   private localPersistenceFailed = false;
+  private inventoryPersistenceUnconfirmed = false;
   private taskWaiters: Map<string, Set<TaskWaitListener>> = new Map();
 
   constructor(storageDir?: string, defaultLeaseDurationMs = 60000, storageAdapter?: IStorageAdapter) {
@@ -42,10 +69,12 @@ export class TaskStore {
     this.storageAdapter = storageAdapter;
     if (storageDir && storageDir !== ':memory:') {
       this.tasksDir = path.join(storageDir, 'tasks');
+      this.admissionDir = path.join(storageDir, 'device-admission');
       try {
         if (!fs.existsSync(this.tasksDir)) {
           fs.mkdirSync(this.tasksDir, { recursive: true });
         }
+        fs.mkdirSync(this.admissionDir, { recursive: true });
         this.loadAll();
       } catch { this.blockLocalDispatch(); }
     }
@@ -197,11 +226,12 @@ export class TaskStore {
         }
         const taskPath = path.join(this.tasksDir, `${task.taskId}.json`);
         fs.writeFileSync(taskPath, JSON.stringify(task, null, 2), 'utf-8');
-      } catch {}
+      } catch { this.inventoryPersistenceUnconfirmed = true; }
     }
 
     if (this.storageAdapter) {
       void this.storageAdapter.saveTask(task).catch(err => {
+        this.inventoryPersistenceUnconfirmed = true;
         console.error(`Failed to persist task ${task.taskId} through storage adapter:`, err);
       });
     }
@@ -290,10 +320,105 @@ export class TaskStore {
     task.activeAttemptId = undefined;
   }
 
-  public createTask<TPayload = any>(options: CreateTaskOptions<TPayload>): DurableTask<TPayload> {
+  /** A persistent admission fence, not proof that a host process has stopped. */
+  public getDeviceAdmission(deviceId: string): DeviceAdmissionState {
+    if (this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked.');
+    if (!deviceId || typeof deviceId !== 'string') throw new Error('INVALID_ARGUMENT: Device ID required.');
+    try {
+      let state: DeviceAdmissionState | undefined;
+      if (this.storageAdapter) {
+        if (!this.storageAdapter.getDeviceAdmissionSync || !this.storageAdapter.saveDeviceAdmissionSync) {
+          throw new Error('Device admission persistence unavailable');
+        }
+        state = this.storageAdapter.getDeviceAdmissionSync(deviceId);
+      } else if (this.admissionDir) {
+        // Absence of the directory is a storage failure, not an open device.
+        if (!fs.statSync(this.admissionDir).isDirectory()) throw new Error('Admission directory unavailable');
+        const file = path.join(this.admissionDir, crypto.createHash('sha256').update(deviceId).digest('hex') + '.json');
+        try { state = JSON.parse(fs.readFileSync(file, 'utf8')); }
+        catch (err: any) { if (err.code !== 'ENOENT') throw err; }
+      } else {
+        state = this.memoryAdmissions.get(deviceId);
+      }
+      if (state === undefined) return { deviceId, closed: false, revision: 'initial', updatedAt: 0 };
+      if (state.deviceId !== deviceId || typeof state.closed !== 'boolean' ||
+          !/^[a-f0-9-]{36}$/.test(state.revision) || !Number.isSafeInteger(state.updatedAt) || state.updatedAt <= 0) {
+        throw new Error('Invalid admission state');
+      }
+      return { ...state };
+    } catch {
+      this.blockLocalDispatch();
+      throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Device admission state could not be confirmed.');
+    }
+  }
+
+  public setDeviceAdmission(deviceId: string, closed: boolean, expectedRevision: string): DeviceAdmissionState {
+    const current = this.getDeviceAdmission(deviceId);
+    if (expectedRevision !== current.revision) throw new Error('DEVICE_ADMISSION_REVISION_CONFLICT: Read current state and retry explicitly.');
+    if (current.closed === closed) return current;
+    if (!closed) {
+      const inventory = this.taskInventory({ backend: 'local', targetDeviceId: deviceId, status: 'active', limit: 1 });
+      if (inventory.total || inventory.summary.staleLocalCount || inventory.summary.quarantinedLocalCount) {
+        throw new Error('DEVICE_RESUME_BLOCKED: Reconcile active, stale and quarantined work first.');
+      }
+    }
+    const state = { deviceId, closed, revision: crypto.randomUUID(), updatedAt: Date.now() };
+    try {
+      if (this.storageAdapter) {
+        this.storageAdapter.saveDeviceAdmissionSync!(state);
+      } else if (this.admissionDir) {
+        const file = path.join(this.admissionDir, crypto.createHash('sha256').update(deviceId).digest('hex') + '.json');
+        const tmp = file + '.' + crypto.randomUUID() + '.tmp';
+        try {
+          const fd = fs.openSync(tmp, 'wx', 0o600);
+          try { fs.writeFileSync(fd, JSON.stringify(state), 'utf8'); fs.fsyncSync(fd); }
+          finally { fs.closeSync(fd); }
+          fs.renameSync(tmp, file);
+          if (process.platform !== 'win32') {
+            const dir = fs.openSync(this.admissionDir, 'r');
+            try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+          }
+        } finally { try { fs.unlinkSync(tmp); } catch {} }
+      } else {
+        this.memoryAdmissions.set(deviceId, state);
+      }
+      const persisted = this.getDeviceAdmission(deviceId);
+      if (persisted.revision !== state.revision || persisted.closed !== closed) throw new Error('Admission write unconfirmed');
+      return persisted;
+    } catch {
+      this.blockLocalDispatch();
+      throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Device admission transition unconfirmed; dispatch blocked.');
+    }
+  }
+
+  public createTask<TPayload = any>(options: CreateTaskOptions<TPayload>, staged?: { approved: readonly string[]; actorId: string } | { kind: 'git_write'; actorId: string }): DurableTask<TPayload> {
+    if (options.backend === 'local' && options.targetDeviceId && this.getDeviceAdmission(options.targetDeviceId.trim()).closed) {
+      throw new Error('DEVICE_ADMISSION_CLOSED: Device is draining; no new local task accepted.');
+    }
     const taskId = options.taskId || `task-${crypto.randomBytes(8).toString('hex')}`;
+    if (taskId.startsWith('task-staged-') && (!staged || !/^task-staged-[a-f0-9]{64}$/.test(taskId)))
+        throw new Error('STAGED_TASK_ID_DENIED');
+    if (staged && (!taskId.startsWith('task-staged-') || this.getTask(taskId) || options.backend !== 'local' ||
+        !(('kind' in staged) ? staged.kind === 'git_write' && options.capability === 'local:git_write' : ['local:build_project', 'local:run_tests'].includes(options.capability)) || !options.targetDeviceId ||
+        !options.metadata?.executionAdmission || (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed))
+        throw new Error('ARTIFACT_ADMISSION_DENIED');
     const requiredScope = options.requiredScope || ScopeChecker.getRequiredScopeForCapability(options.capability);
 
+    const metadata = options.metadata || staged ? { ...options.metadata } : undefined;
+    if (metadata) {
+      delete metadata.executionCancellation;
+      delete metadata.artifactTransfer;
+      delete metadata.stagedAdmission;
+    }
+    if (staged) {
+      if ('kind' in staged) {
+        metadata.stagedAdmission = { actorId: staged.actorId, kind: staged.kind };
+      }
+      else {
+        metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
+        metadata.stagedAdmission = { actorId: staged.actorId };
+      }
+    }
     const task: DurableTask<TPayload> = {
       taskId,
       taskKey: options.taskKey,
@@ -317,7 +442,7 @@ export class TaskStore {
       targetDeviceId: options.targetDeviceId ? options.targetDeviceId.trim() : undefined,
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      metadata: options.metadata
+      metadata
     };
 
     this.tasks.set(taskId, task);
@@ -408,41 +533,80 @@ export class TaskStore {
     });
   }
 
+  private executionAdmissionMatches(task: DurableTask, sessionId?: string, policyRevision?: string): boolean {
+    if (task.backend !== 'local' || (task.capability !== 'local:run_tests' && task.capability !== 'local:build_project' && task.capability !== 'local:git_read' && task.capability !== 'local:git_write' && task.capability !== 'local:git_network')) return true;
+    const admission = task.metadata?.executionAdmission;
+    return !!sessionId && !!policyRevision && admission?.sessionId === sessionId && admission?.policyRevision === policyRevision;
+  }
+
+  public setStagedDispatchGuard(guard: (task: DurableTask) => boolean): void {
+      if (this.stagedDispatchGuard)
+          throw new Error('STAGED_DISPATCH_GUARD_ALREADY_SET');
+      this.stagedDispatchGuard = guard;
+  }
+  private stagedDispatchAllowed(task: DurableTask): boolean {
+      if (!task.metadata?.stagedAdmission)
+          return true;
+      try {
+          return this.stagedDispatchGuard?.(task) === true;
+      }
+      catch {
+          return false;
+      }
+  }
+
   public claimTask(
     deviceId: string,
     supportedCapabilities: string[],
     leaseDurationMs?: number,
     sessionId?: string,
-    supportsAttemptFencing = true
+    supportsAttemptFencing = true,
+    executionPolicyRevision?: string,
+    supportsArtifactTransfer = false
   ): DurableTask | undefined {
     if (this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
+    if (this.getDeviceAdmission(deviceId).closed) return undefined;
     this.recoverStaleTasks();
 
+    // Queued execution may never inherit a later session or more permissive policy.
+    for (const task of this.tasks.values()) {
+      if (task.status === 'queued' && task.targetDeviceId === deviceId && !this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) {
+        this.failTaskTerminal(task.taskId, { code: 'EXECUTION_ADMISSION_EXPIRED', message: 'Execution session or policy changed before dispatch; submit a new reviewed request.' });
+      }
+    }
     const eligibleTasks = Array.from(this.tasks.values())
       .filter(t => {
         if (t.status !== 'queued') return false;
         if (!supportedCapabilities.includes(t.capability)) return false;
+        if (t.metadata?.artifactTransfer && (!supportsArtifactTransfer || !supportsAttemptFencing)) return false;
+        if (!this.stagedDispatchAllowed(t)) return false;
         if (t.backend === 'local') {
           if (!t.targetDeviceId || t.targetDeviceId !== deviceId) return false;
           // Legacy wire clients cannot distinguish multiple executions of one task.
-          if (!supportsAttemptFencing && (t.attempts?.length || 0) > 0) return false;
+          if (!supportsAttemptFencing && ((t.attempts?.length || 0) > 0 || t.capability === 'local:git_write' || t.capability === 'local:git_network')) return false;
         }
         return true;
       })
       .sort((a, b) => (b.priority - a.priority) || (a.createdAt - b.createdAt));
 
     if (eligibleTasks.length === 0) return undefined;
-    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId);
+    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId, executionPolicyRevision, supportsArtifactTransfer && supportsAttemptFencing);
   }
 
   public claimTaskById(
     taskId: string,
     deviceId: string,
     leaseDurationMs?: number,
-    sessionId?: string
+    sessionId?: string,
+    executionPolicyRevision?: string,
+    supportsArtifactTransfer = false
   ): DurableTask | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== 'queued') return undefined;
+    if (task.metadata?.artifactTransfer && !supportsArtifactTransfer) return undefined;
+    if (!this.stagedDispatchAllowed(task)) return undefined;
+    if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) return undefined;
+    if (task.backend === 'local' && this.getDeviceAdmission(deviceId).closed) return undefined;
     if (task.backend === 'local' && (!task.targetDeviceId || task.targetDeviceId !== deviceId)) return undefined;
     if (task.backend === 'local' && this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
 
@@ -517,6 +681,7 @@ export class TaskStore {
     if (!taskIds || !Array.isArray(taskIds) || taskIds.length === 0) {
       return { assigned: 0, taskIds: [] };
     }
+    if (this.getDeviceAdmission(targetDeviceId).closed) throw new Error('DEVICE_ADMISSION_CLOSED: Cannot assign quarantined work to a draining device.');
     const targetSet = new Set(taskIds);
     const now = Date.now();
 
@@ -665,8 +830,168 @@ export class TaskStore {
     }
   }
 
+  // Trusted gateway provisioning only; never accept this policy from submission metadata.
+  public configureArtifactTransfer(taskId: string, names: readonly string[]): void {
+      const task = this.tasks.get(taskId);
+      if (!task || task.backend !== 'local' || task.status !== 'queued' ||
+          !['local:build_project', 'local:run_tests'].includes(task.capability) ||
+          !task.metadata?.executionAdmission || task.metadata.artifactTransfer ||
+          (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed ||
+          !Array.isArray(names) || names.length < 1 || names.length > 32) {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+      }
+      const approved = approvedArtifactNames(names);
+      task.metadata = { ...task.metadata, artifactTransfer: { approved } };
+      this.saveTask(task);
+  }
+  public ownsArtifactAttempt(identity: ArtifactAttemptIdentity): boolean {
+      const task = this.tasks.get(identity.taskId);
+      const policy = task?.metadata?.artifactTransfer;
+      return !!task && !!policy && !policy.receipt && !this.localPersistenceFailed && this.stagedDispatchAllowed(task) &&
+          task.status === 'running' && task.targetDeviceId === identity.deviceId &&
+          !this.getPendingExecutionCancellation(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId) &&
+          !!task.lease && task.lease.leaseExpiresAt > Date.now() &&
+          /^[a-f0-9]{32}$/.test(identity.policyRevision) &&
+          this.executionAdmissionMatches(task, identity.sessionId, identity.policyRevision) &&
+          this.ownsLocalAttempt(identity.taskId, identity.deviceId, identity.sessionId, identity.attemptId, true) &&
+          (!this.storageAdapter || !!this.storageAdapter.saveTaskSync) &&
+          (!!this.tasksDir || !!this.storageAdapter);
+  }
+  public bindArtifactTransfer(identity: ArtifactAttemptIdentity, input: ArtifactTransferManifest): string {
+      if (!this.ownsArtifactAttempt(identity)) {
+          throw new Error('ARTIFACT_ATTEMPT_FENCED');
+      }
+      const task = this.tasks.get(identity.taskId);
+      const state = task.metadata.artifactTransfer;
+      const manifest = normalizeArtifactTransferManifest(input);
+      if (manifest.taskId !== identity.taskId || manifest.deviceId !== identity.deviceId ||
+          manifest.sessionId !== identity.sessionId || manifest.attemptId !== identity.attemptId ||
+          manifest.createdAt !== task.createdAt || manifest.files.length !== state.approved.length ||
+          !manifest.files.every((file, index) => file.name === state.approved[index])) {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+      }
+      const key = artifactTransferKey(manifest);
+      if (state.key !== undefined) {
+          if (state.key !== key || JSON.stringify(state.manifest) !== JSON.stringify(manifest)) {
+              throw new Error('ARTIFACT_TRANSFER_CONFLICT');
+          }
+          return key;
+      }
+      task.metadata = { ...task.metadata, artifactTransfer: { approved: [...state.approved], key, manifest } };
+      this.saveTask(task);
+      return key;
+  }
+  public ownsBoundArtifactTransfer(identity: ArtifactAttemptIdentity, key: string, manifest: ArtifactTransferManifest): boolean {
+      const state = this.tasks.get(identity.taskId)?.metadata?.artifactTransfer;
+      return this.ownsArtifactAttempt(identity) && state?.key === key &&
+          JSON.stringify(state.manifest) === JSON.stringify(manifest);
+  }
+  // Called only by the trusted coordinator after durable payload verification.
+  // Receipt, summaries and succeeded state are one durable TaskStore write.
+  public completeVerifiedArtifactTask(identity: ArtifactAttemptIdentity, key: string, manifest: ArtifactTransferManifest, metadata: ArtifactMetadata[]) {
+      if (!this.ownsBoundArtifactTransfer(identity, key, manifest)) {
+          throw new Error('ARTIFACT_ATTEMPT_FENCED');
+      }
+      const task = this.tasks.get(identity.taskId);
+      if (!Array.isArray(metadata) || metadata.length !== manifest.files.length ||
+          !metadata.every((item, index) => item && item.taskId === task.taskId &&
+              item.id === 'art-staged-' + key + '-' + String(index).padStart(2, '0') &&
+              item.name === manifest.files[index].name && item.sizeBytes === manifest.files[index].sizeBytes &&
+              item.sha256 === manifest.files[index].sha256 && item.createdAt === manifest.createdAt &&
+              item.type === 'binary' && item.mimeType === 'application/octet-stream')) {
+          throw new Error('ARTIFACT_RECEIPT_DENIED');
+      }
+      const receipt = { key, attemptId: identity.attemptId, deviceId: identity.deviceId, sessionId: identity.sessionId,
+          policyRevision: identity.policyRevision, artifactIds: metadata.map(item => item.id) };
+      task.artifacts = metadata.map(item => ({ id: item.id, name: item.name, type: item.type,
+          sizeBytes: item.sizeBytes, mimeType: item.mimeType }));
+      task.metadata = { ...task.metadata, artifactTransfer: { ...task.metadata.artifactTransfer, receipt } };
+      this.finishActiveAttempt(task, 'succeeded');
+      task.status = 'succeeded';
+      task.result = { exitCode: 0, artifactReceipt: receipt };
+      task.completedAt = Date.now();
+      task.lease = undefined;
+      this.saveTask(task);
+      return receipt;
+  }
+
+  // A staged blob can exist after publication but before durable task receipt.
+  // Never expose that intermediate state through public artifact read paths.
+  public isArtifactVisible(taskId: string, artifactId: string): boolean {
+      if (typeof artifactId !== 'string')
+          return false;
+      if (!artifactId.startsWith('art-staged-'))
+          return true;
+      const task = this.getTask(taskId);
+      const state = task?.metadata?.artifactTransfer;
+      return task?.status === 'succeeded' && !!state?.receipt &&
+          Array.isArray(state.receipt.artifactIds) && state.receipt.artifactIds.includes(artifactId) &&
+          task.artifacts.some(item => item.id === artifactId);
+  }
+
+  // A terminal ACK may be lost. Replay only the same durable receipt,
+  // never re-publish bytes or accept another session/attempt/policy.
+  public getVerifiedArtifactReceipt(identity: ArtifactAttemptIdentity, key: string) {
+      const task = this.getTask(identity.taskId);
+      const receipt = task?.metadata?.artifactTransfer?.receipt;
+      if (this.localPersistenceFailed || task?.status !== 'succeeded' ||
+          !receipt || receipt.key !== key || receipt.deviceId !== identity.deviceId ||
+          receipt.sessionId !== identity.sessionId || receipt.attemptId !== identity.attemptId ||
+          receipt.policyRevision !== identity.policyRevision ||
+          !Array.isArray(receipt.artifactIds) || receipt.artifactIds.length < 1 ||
+          !receipt.artifactIds.every(id => this.isArtifactVisible(task.taskId, id)))
+          return undefined;
+      return { ...receipt, artifactIds: [...receipt.artifactIds] };
+  }
+
+  // Explicit terminal receipt, including same-attempt replay after a lost ACK.
+  public completeStagedGitWrite(taskId: string, result: any, deviceId: string, sessionId: string, policyRevision?: string, attemptId?: string): boolean {
+      const task = this.getTask(taskId);
+      if (!task || task.metadata?.stagedAdmission?.kind !== 'git_write' || task.capability !== 'local:git_write' ||
+          !attemptId || !deviceId || !sessionId || !policyRevision || this.localPersistenceFailed ||
+          task.targetDeviceId !== deviceId || !this.executionAdmissionMatches(task, sessionId, policyRevision) ||
+          !this.stagedDispatchAllowed(task))
+          return false;
+      const admission = task.metadata.stagedAdmission;
+      if (task.status === 'succeeded')
+          return admission.receipt?.attemptId === attemptId && admission.receipt?.deviceId === deviceId &&
+              admission.receipt?.sessionId === sessionId && admission.receipt?.policyRevision === policyRevision &&
+              JSON.stringify(task.result) === JSON.stringify(result);
+      if (task.status !== 'running' || !task.lease || task.lease.leaseExpiresAt <= Date.now() ||
+          !this.ownsLocalAttempt(taskId, deviceId, sessionId, attemptId, true))
+          return false;
+      const intent = task.payload;
+      if (!result || typeof result !== 'object' || Array.isArray(result) ||
+          result.operation !== intent.operation || result.branch !== intent.branch ||
+          typeof result.head !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(result.head) || /^0+$/.test(result.head))
+          return false;
+      if (intent.operation === 'git_branch_create' || intent.operation === 'git_switch') {
+          const expected = intent.operation === 'git_branch_create' ? intent.expectedHead : intent.expectedTargetHead;
+          if (Object.keys(result).length !== 4 || result.projectId !== intent.projectId || result.head !== expected)
+              return false;
+      }
+      else if (intent.operation === 'git_stage' || intent.operation === 'git_commit') {
+          const paths = intent.operation === 'git_stage' ? intent.files.map(file => file.path) : intent.paths;
+          if (Object.keys(result).length !== 5 || !/^[a-f0-9]{40}$/.test(result.tree || '') ||
+              /^0+$/.test(result.tree) || result.head.length !== 40 || JSON.stringify(result.paths) !== JSON.stringify(paths) ||
+              (intent.operation === 'git_stage' ? result.head !== intent.expectedHead : result.head === intent.expectedHead || result.tree !== intent.expectedTree))
+              return false;
+      }
+      else
+          return false;
+      admission.receipt = { attemptId, deviceId, sessionId, policyRevision };
+      this.finishActiveAttempt(task, 'succeeded');
+      task.status = 'succeeded';
+      task.result = result;
+      task.completedAt = Date.now();
+      task.lease = undefined;
+      this.saveTask(task);
+      return true;
+  }
+
   public completeTask(taskId: string, result: any, deviceId?: string, sessionId?: string): boolean {
     const task = this.tasks.get(taskId);
+    if (task?.metadata?.artifactTransfer || task?.metadata?.stagedAdmission?.kind === 'git_write') return false;
     if (!task || TERMINAL_TASK_STATUSES.has(task.status)) return false;
     if (deviceId && task.lease && task.lease.claimedBy !== deviceId) return false;
     if (sessionId && task.lease?.claimedSessionId && task.lease.claimedSessionId !== sessionId) return false;
@@ -774,11 +1099,64 @@ export class TaskStore {
     return this.failTask(taskId, error, { retryable: false });
   }
 
+  private isExecutionTask(task: DurableTask): boolean {
+    return task.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project');
+  }
+
+  public requestExecutionCancellation(taskId: string, deviceId: string, sessionId: string, attemptId: string) {
+    const task = this.tasks.get(taskId);
+    if (!task || !this.isExecutionTask(task) || !attemptId || !this.ownsLocalAttempt(taskId, deviceId, sessionId, attemptId, true)) {
+      throw new Error('EXECUTION_CANCEL_NOT_ACTIVE: Exact live execution attempt required.');
+    }
+    const previous = task.metadata?.executionCancellation;
+    if (previous) {
+      if (previous.sessionId !== sessionId || previous.attemptId !== attemptId || previous.confirmedAt) {
+        throw new Error('EXECUTION_CANCEL_CONFLICT: Existing request is not current.');
+      }
+      return previous.requestId as string;
+    }
+    const requestId = crypto.randomUUID();
+    task.metadata = { ...task.metadata, executionCancellation: { requestId, sessionId, attemptId, requestedAt: Date.now() } };
+    this.saveTask(task);
+    return requestId;
+  }
+
+  public getPendingExecutionCancellation(taskId: string, deviceId: string, sessionId: string, attemptId: string) {
+    const task = this.tasks.get(taskId);
+    const request = task?.metadata?.executionCancellation;
+    if (!task || !this.isExecutionTask(task) || !request || request.confirmedAt ||
+        request.sessionId !== sessionId || request.attemptId !== attemptId ||
+        !this.ownsLocalAttempt(taskId, deviceId, sessionId, attemptId, true)) return undefined;
+    return { taskId, attemptId, requestId: request.requestId as string };
+  }
+
+  public confirmExecutionCancellation(taskId: string, deviceId: string, sessionId: string, attemptId: string, requestId: string): boolean {
+    const pending = this.getPendingExecutionCancellation(taskId, deviceId, sessionId, attemptId);
+    if (!pending || !requestId || pending.requestId !== requestId) return false;
+    const task = this.tasks.get(taskId)!;
+    const error = { code: 'TASK_CANCELLED', message: 'Agent confirmed native process-tree cancellation.' };
+    task.metadata!.executionCancellation.confirmedAt = Date.now();
+    this.finishActiveAttempt(task, 'cancelled', error);
+    task.status = 'cancelled';
+    task.error = error;
+    task.completedAt = Date.now();
+    task.lease = undefined;
+    this.saveTask(task);
+    return true;
+  }
+
   public cancelTask(taskId: string, reason = 'User requested cancellation'): boolean {
     const task = this.tasks.get(taskId);
     if (!task) return false;
 
-    if (task.status === 'succeeded' || task.status === 'failed' || task.status === 'cancelled') {
+    if (TERMINAL_TASK_STATUSES.has(task.status)) {
+      return false;
+    }
+
+    // Generic cancellation has no agent acknowledgement or process-tree drain proof.
+    // Queued execution can be cancelled; dispatched execution must remain auditable.
+    if (task.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read' || task.capability === 'local:git_write' || task.capability === 'local:git_network') &&
+      (task.status === 'claimed' || task.status === 'acknowledged' || task.status === 'running')) {
       return false;
     }
 
@@ -866,6 +1244,95 @@ export class TaskStore {
     }
 
     return { recoveredCount, failedCount };
+  }
+
+  /**
+   * Read-only, bounded, revision-checked observation. Not a maintenance lock.
+   * A filter never narrows the global counts used to evaluate gateway inventory.
+   */
+  public taskInventory(args: any = {}) {
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !['backend', 'status', 'targetDeviceId', 'offset', 'limit', 'snapshotRevision'].includes(key))) {
+      throw new Error('INVALID_ARGUMENT: Invalid task inventory filter.');
+    }
+    const backend = args.backend ?? 'all';
+    const status = args.status ?? 'all';
+    const targetDeviceId = args.targetDeviceId;
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? 50;
+    const validId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(value);
+    if (!['all', 'local', 'kaggle', 'browser', 'swarm'].includes(backend) ||
+        !['all', 'active', 'stale', 'quarantined'].includes(status) ||
+        (targetDeviceId !== undefined && (!validId(targetDeviceId) || (backend !== 'all' && backend !== 'local'))) ||
+        !Number.isInteger(offset) || offset < 0 || offset > 10000 ||
+        !Number.isInteger(limit) || limit < 1 || limit > 100 ||
+        (args.snapshotRevision !== undefined && (typeof args.snapshotRevision !== 'string' || !/^[a-f0-9]{64}$/.test(args.snapshotRevision))) ||
+        (offset > 0 && !args.snapshotRevision)) {
+      throw new Error('INVALID_ARGUMENT: Inventory requires bounded filters and a revision for subsequent pages.');
+    }
+    if (this.localPersistenceFailed || this.inventoryPersistenceUnconfirmed) {
+      throw new Error('INVENTORY_UNAVAILABLE: Durable task persistence is unconfirmed.');
+    }
+    const cap = 10000;
+    const included = (task: TaskInventorySource) => ACTIVE_TASK_STATUSES.has(task.status) ||
+      (task.backend === 'local' && task.status === 'stale');
+    let source: TaskInventorySource[] = [];
+    if (this.storageAdapter) {
+      if (!this.storageAdapter.readTaskInventorySync) throw new Error('INVENTORY_UNAVAILABLE: Durable snapshot not supported.');
+      source = this.storageAdapter.readTaskInventorySync(cap + 1);
+    } else {
+      for (const task of this.tasks.values()) {
+        if (included(task)) source.push(task);
+        if (source.length > cap) break;
+      }
+    }
+    if (source.length > cap) throw new Error('INVENTORY_LIMIT_EXCEEDED: No complete observation is available; use operator inventory.');
+    if (this.storageAdapter) {
+      // Refuse false emptiness if an in-memory active task has not reached durable storage.
+      const persisted = new Map(source.map(task => [task.taskId, task]));
+      for (const task of this.tasks.values()) {
+        if (included(task) && persisted.get(task.taskId)?.status !== task.status) {
+          throw new Error('INVENTORY_UNAVAILABLE: In-memory and durable task states differ.');
+        }
+      }
+    }
+    const rows = source.map(task => {
+      if (!validId(task.taskId) || !['local', 'kaggle', 'browser', 'swarm'].includes(task.backend) ||
+          !included(task) || (task.targetDeviceId !== undefined && !validId(task.targetDeviceId))) {
+        throw new Error('INVENTORY_UNAVAILABLE: Unexpected stored task metadata.');
+      }
+      const priorClaimant = task.lease?.claimedBy || [...(task.attempts || [])].reverse().find(attempt => attempt.claimedBy)?.claimedBy;
+      return {
+        taskId: task.taskId, backend: task.backend, capability: validId(task.capability) ? task.capability : 'unknown',
+        status: task.status, targetDeviceId: task.targetDeviceId || null, priorClaimant: validId(priorClaimant) ? priorClaimant : null,
+        isQuarantined: task.backend === 'local' && !task.targetDeviceId && ACTIVE_TASK_STATUSES.has(task.status),
+        attemptCount: (task.attempts || []).length, leaseExpiresAt: task.lease?.leaseExpiresAt ?? null,
+        createdAt: task.createdAt, updatedAt: task.updatedAt, startedAt: task.startedAt ?? null, completedAt: task.completedAt ?? null
+      };
+    }).sort((a, b) => a.taskId < b.taskId ? -1 : a.taskId > b.taskId ? 1 : 0);
+    const summary = {
+      allActiveCount: rows.filter(task => ACTIVE_TASK_STATUSES.has(task.status)).length,
+      activeLocalCount: rows.filter(task => task.backend === 'local' && ACTIVE_TASK_STATUSES.has(task.status)).length,
+      quarantinedLocalCount: rows.filter(task => task.isQuarantined).length,
+      staleLocalCount: rows.filter(task => task.backend === 'local' && task.status === 'stale').length
+    };
+    const snapshotRevision = crypto.createHash('sha256').update(JSON.stringify({ backend, status, targetDeviceId, rows })).digest('hex');
+    if (args.snapshotRevision && args.snapshotRevision !== snapshotRevision) {
+      throw new Error('INVENTORY_SNAPSHOT_CHANGED: Restart pagination at offset zero.');
+    }
+    const selected = rows.filter(task => (backend === 'all' || task.backend === backend) &&
+      (targetDeviceId === undefined || task.targetDeviceId === targetDeviceId) &&
+      (status === 'all' || (status === 'active' && ACTIVE_TASK_STATUSES.has(task.status)) ||
+        (status === 'stale' && task.status === 'stale') || (status === 'quarantined' && task.isQuarantined)));
+    if (offset > selected.length) throw new Error('INVALID_ARGUMENT: Inventory offset exceeds snapshot.');
+    const hasMore = offset + limit < selected.length;
+    return {
+      ok: true, checkedAt: Date.now(), snapshotRevision, total: selected.length, offset, limit, hasMore,
+      snapshotComplete: true, pageComplete: offset === 0 && !hasMore,
+      coverage: 'ALL_ACTIVE_BACKENDS_AND_LOCAL_STALE', summary,
+      observedEmpty: summary.allActiveCount === 0 && summary.staleLocalCount === 0,
+      maintenanceAuthorized: false, tasks: selected.slice(offset, offset + limit)
+    };
   }
 
   public listTasks(filter?: {

@@ -58,6 +58,17 @@ jobs:
         run: git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
       - name: Unit, integration, protocol and security tests
         run: npm test
+      - name: Verify tracked dist equals compiled runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code -- dist
+          if [ -n "$(git ls-files --others --exclude-standard -- dist)" ]; then
+            echo "::error::Untracked compiled runtime files"
+            git ls-files --others --exclude-standard -- dist
+            exit 1
+          fi
+          echo "Tracked compiled runtime verified"
       - name: Cloudflare deploy dry-run
         run: npx --yes wrangler@4.129.0 deploy --dry-run
 
@@ -89,9 +100,132 @@ jobs:
       - name: Isolated Issue 29 service, fencing, and monitor tests
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
 
+  verify-windows-runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vnext
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          architecture: ${{ matrix.arch }}
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: TypeScript build
+        run: npm run build
+      - name: Verify native Node architecture (no emulation)
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: node -e "if(process.arch!==process.env.EXPECTED_ARCH) throw new Error('Expected native Node architecture'); console.log(process.arch)"
+      - name: Compiled Windows runner smoke
+        run: node tests/windows-runner-smoke.cjs
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify native .NET architecture
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $info = dotnet --info | Out-String
+          Write-Host $info
+          $pattern = '(?im)^\s*Architecture:\s*' + [regex]::Escape($env:EXPECTED_ARCH) + '\s*$'
+          if ($info -notmatch $pattern) { throw 'Expected native .NET host architecture' }
+      - name: Native Windows Job Object process-tree fixture
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $output = dotnet run --project tests/windows-job-fixture/WindowsJobFixture.csproj --configuration Release
+          $code = $LASTEXITCODE
+          $output | Write-Host
+          if ($code -ne 0 -or ($output -join "`n") -notmatch ('architecture=' + $env:EXPECTED_ARCH)) { throw 'Native Job Object fixture or architecture failed' }
+      - name: Build native Windows runner candidate
+        timeout-minutes: 3
+        run: dotnet build native/windows-job-runner/WindowsJobRunner.csproj --configuration Release
+      - name: Native runner integration (deadline, cancel, descendant drain)
+        timeout-minutes: 3
+        run: node tests/windows-job-runner-smoke.cjs native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe
+      - name: Zero-capability AppContainer offline boundary and real Git fixture
+        id: native-git-fixture
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Host ('APPCONTAINER_HOST_OS_BUILD ' + $osVersion.CurrentBuild + '.' + $osVersion.UBR)
+          $node = (Get-Command node.exe -ErrorAction Stop).Source
+          $hostPath = (Resolve-Path native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe).Path
+          $integration = (Resolve-Path tests/windows-offline-executor-smoke.cjs).Path
+          # Resolve the real native image, not a Git command wrapper.
+          $gitCommand = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          $gitExecPath = (& $gitCommand --exec-path).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $gitExecPath) { throw 'Hosted Git exec path unavailable' }
+          Write-Host "Hosted Git command: $gitCommand; exec-path: $gitExecPath"
+          $expectedMachine = if ('${{ matrix.arch }}' -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          $prefixes = if ('${{ matrix.arch }}' -eq 'arm64') { @('clangarm64','mingw64') } else { @('mingw64','ucrt64','clang64') }
+          $roots = @()
+          foreach ($start in @((Split-Path $gitCommand -Parent), $gitExecPath)) {
+            $current = [System.IO.Path]::GetFullPath($start)
+            for ($i=0; $i -lt 4; $i++) {
+              if (-not $roots.Contains($current)) { $roots += $current }
+              $parent = Split-Path $current -Parent
+              if (-not $parent -or $parent -eq $current) { break }
+              $current = $parent
+            }
+          }
+          $git = $null
+          foreach ($root in $roots) {
+            foreach ($prefix in $prefixes) {
+              $candidate = Join-Path $root "$prefix\bin\git.exe"
+              if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+              $item = Get-Item -LiteralPath $candidate
+              $bytes = [System.IO.File]::ReadAllBytes($item.FullName)
+              if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d) { continue }
+              $pe = [BitConverter]::ToInt32($bytes,0x3c)
+              if ($pe -lt 0 -or $pe -gt ($bytes.Length-6) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550) { continue }
+              if ([BitConverter]::ToUInt16($bytes,$pe+4) -ne $expectedMachine) { continue }
+              $git = $item.FullName
+              break
+            }
+            if ($git) { break }
+          }
+          if (-not $git) { throw 'No native Git executable in known hosted distribution layouts' }
+          Write-Host "Selected native Git image: $git"
+          dotnet run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release -- "$node" "$hostPath" "$integration" "$git"
+          if ($LASTEXITCODE -ne 0) { throw 'AppContainer boundary fixture failed' }
+
+  verify-windows-identity:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: vnext
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cross-identity ACL fixture (disposable hosted runner only)
+        shell: powershell
+        run: .\tests\windows-identity-fixture\Invoke-IdentityFixture.ps1
+
   deploy-production:
     name: Deploy Cloudflare production
-    needs: [verify-vnext, verify-vnext-windows]
+    needs: [verify-vnext, verify-vnext-windows, verify-windows-runner, verify-windows-identity]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.preflight_inventory_confirmed == true
     runs-on: ubuntu-latest
     concurrency:

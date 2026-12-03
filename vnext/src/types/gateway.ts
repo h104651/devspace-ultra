@@ -10,6 +10,10 @@ export interface AgentRegisterMessage {
   capabilities: string[];
   token: string;
   supportsAttemptFencing?: boolean;
+  supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
+  supportsGitWrite?: boolean;
+  executionPolicyRevision?: string;
   reconnectProof?: string;
   reconnectSequence?: number;
 }
@@ -20,6 +24,8 @@ export interface AgentRegisteredMessage {
   timestamp: number;
   deviceId: string;
   sessionId?: string;
+  supportsArtifactTransfer?: boolean;
+  supportsGitWrite?: boolean;
 }
 
 export interface AgentHeartbeatMessage {
@@ -31,10 +37,17 @@ export interface AgentHeartbeatMessage {
   activeTaskAttempts?: Array<{ taskId: string; attemptId: string }>;
 }
 
+export interface ExecutionCancellationRequest {
+  taskId: string;
+  attemptId: string;
+  requestId: string;
+}
+
 export interface AgentHeartbeatAckMessage {
   type: 'AGENT_HEARTBEAT_ACK';
   messageId: string;
   timestamp: number;
+  cancellations?: ExecutionCancellationRequest[];
 }
 
 export interface TaskClaimPollMessage {
@@ -43,6 +56,7 @@ export interface TaskClaimPollMessage {
   timestamp: number;
   deviceId: string;
   supportedCapabilities: string[];
+  executionPolicyRevision?: string;
   maxTasks?: number;
 }
 
@@ -108,6 +122,13 @@ export interface TaskFailMessage {
   retryable?: boolean;
 }
 
+export interface TaskCancelConfirmedMessage extends ExecutionCancellationRequest {
+  type: 'TASK_CANCEL_CONFIRMED';
+  messageId: string;
+  timestamp: number;
+  deviceId: string;
+}
+
 export interface GenericErrorMessage {
   type: 'ERROR';
   messageId: string;
@@ -115,7 +136,35 @@ export interface GenericErrorMessage {
   error: string;
 }
 
+export type ArtifactTransferRequest =
+  | { type: 'ARTIFACT_BEGIN'; messageId: string; taskId: string; attemptId: string; batchId: string; files: { name: string; sizeBytes: number; sha256: string }[] }
+  | { type: 'ARTIFACT_CHUNK'; messageId: string; taskId: string; attemptId: string; key: string; fileIndex: number; chunkIndex: number; data: string }
+  | { type: 'ARTIFACT_FINISH'; messageId: string; taskId: string; attemptId: string; key: string };
+
+export interface ArtifactTransferAck {
+  type: 'ARTIFACT_ACK';
+  messageId: string;
+  taskId: string;
+  attemptId: string;
+  ok: boolean;
+  key?: string;
+  artifactIds?: string[];
+  error?: string;
+  cleanupPending?: boolean;
+}
+
+export interface GitWriteCompleteMessage {
+  type: 'GIT_WRITE_COMPLETE'; messageId: string; taskId: string; attemptId: string; result: any;
+}
+export interface GitWriteAckMessage {
+  type: 'GIT_WRITE_ACK'; messageId: string; taskId: string; attemptId: string; ok: boolean;
+}
+
 export type GatewayMessage =
+  | GitWriteCompleteMessage
+  | GitWriteAckMessage
+  | ArtifactTransferRequest
+  | ArtifactTransferAck
   | AgentRegisterMessage
   | AgentRegisteredMessage
   | AgentHeartbeatMessage
@@ -127,4 +176,5 @@ export type GatewayMessage =
   | TaskLogAppendMessage
   | TaskCompleteMessage
   | TaskFailMessage
+  | TaskCancelConfirmedMessage
   | GenericErrorMessage;
