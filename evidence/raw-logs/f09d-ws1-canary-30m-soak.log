@@ -1,0 +1,69 @@
+=== F09-D Workstation-1 Canary 30-Minute Stability Verification Log (Sanitized) ===
+Release SHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+Daemon PID: 21344 (started 2026-12-03T10:24:31+08:00 / 02:24:31Z local)
+Worker PID: 11380 (started 2026-12-03T10:24:36+08:00 / 02:24:36Z local)
+Local vs Cloudflare UTC Clock Skew: Local UTC is ~46s ahead of Gateway Date header (2026-12-03T02:57:23Z local vs 02:56:37 GMT Gateway).
+
+--- T+0.5m Check (2026-12-03T02:25:10Z local) ---
+{"ok":true,"daemonPid":21344,"startedAt":1796264674793,"agentPid":11380,"deviceId":"win11-arm64-workstation","instanceId":"6666c5fe379c8612638321d7716d9f12","agentName":"Workstation-1","releaseDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext","configDir":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config","logFile":"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs\\agent-daemon.log","lockPath":"C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock","lockExists":true,"lockOwnerPid":11380,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T02:25:01.917Z","ageMs":8259,"recentAck":true},"uptimeMs":35383}
+
+--- Checkpoint 1: T+11.4m (2026-12-03T10:35:44+08:00) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-workstation | Name: Workstation-1 | Daemon: 21344 | Agent: 11380 | Lock owner: 11380
+[GATEWAY_ACK_RECENT] 2026-12-03T02:35:52.886Z | Age: 765 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":21344,"agentPid":11380,"lockOwnerPid":11380,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T02:35:52.886Z","ageMs":8283,"recentAck":true},"uptimeMs":686375}
+Win32_Process: PID 21344 (parent 14896, 10:24:31), PID 11380 (parent 21344, 10:24:36)
+TCP 443: 192.168.183.212:59849 -> 104.21.73.12:443 Established
+
+--- Checkpoint 2: T+22.0m (2026-12-03T10:46:10+08:00) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-workstation | Name: Workstation-1 | Daemon: 21344 | Agent: 11380 | Lock owner: 11380
+[GATEWAY_ACK_RECENT] 2026-12-03T02:46:13.156Z | Age: 12788 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":21344,"agentPid":11380,"lockOwnerPid":11380,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T02:46:27.076Z","ageMs":6851,"recentAck":true},"uptimeMs":1319134}
+Win32_Process: PID 21344 (parent 14896, 10:24:31), PID 11380 (parent 21344, 10:24:36)
+TCP 443: 192.168.183.212:59849 -> 104.21.73.12:443 Established
+
+--- Checkpoint 3: T+31.9m (2026-12-03T10:56:29+08:00) & Final Check T+32.8m (2026-12-03T10:57:21+08:00) ---
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-workstation | Name: Workstation-1 | Daemon: 21344 | Agent: 11380 | Lock owner: 11380
+[GATEWAY_ACK_RECENT] 2026-12-03T02:56:24.572Z | Age: 6195 ms
+CHECK_STATUS_EXIT=0
+ipc-control status: {"ok":true,"daemonPid":21344,"agentPid":11380,"lockOwnerPid":11380,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-03T02:56:24.572Z","ageMs":7276,"recentAck":true},"uptimeMs":1917056}
+Win32_Process: PID 21344 (parent 14896, 10:24:31), PID 11380 (parent 21344, 10:24:36)
+TCP 443 (after seamless transport reconnect): 192.168.183.212:49255 -> 104.21.73.12:443 Established
+Lock file: 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (123 bytes, unchanged since 10:24:36)
+Health file: {"version":1,"deviceId":"win11-arm64-workstation","instanceId":"6666c5fe379c8612638321d7716d9f12","daemonPid":21344,"workerPid":11380,"phase":"WORKER_RUNNING","reason":"LOCAL_LOCK_CONFIRMED","exitCode":null,"recordedAt":"2026-12-03T02:24:40.735Z"}
+Recovery budget file (.recovery-budget.json): absent (no authority-missing recovery consumed)
+Final check-status.ps1 (10:57:23+08:00): [GATEWAY_ACK_RECENT] 2026-12-03T02:57:14.621Z | Age: 10032 ms | EXIT=0
+
+--- Health Monitor Availability Check (Not Installed) ---
+monitor-agent-health.js present: True (node --check exit=0)
+register-health-monitor-task.ps1 present: True
+ScheduledTask DevSpaceUltra_HealthMonitor: Not installed (awaiting explicit authorization)
+
+--- Sanitized agent-daemon.log Slice (2026-12-03T02:24:33Z - 02:56:29Z) ---
+[2026-12-03T02:24:33.559Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-03T02:24:33.568Z] Release Directory  : C:\Users\testuser\AppData\Local\devspace-ultra-df8152f\vnext
+[2026-12-03T02:24:33.568Z] Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+[2026-12-03T02:24:33.569Z] Log Directory      : C:\Users\testuser\AppData\Local\devspace-ultra-config\logs
+[2026-12-03T02:24:33.569Z] Device ID          : win11-arm64-workstation
+[2026-12-03T02:24:33.608Z] Device Name        : Workstation-1
+[2026-12-03T02:24:34.800Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-03T02:24:36.198Z] [DAEMON] Starting agent-cli process (lockPath=C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-12-03T02:24:36.220Z] [DAEMON] Agent worker started with PID: 11380
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+Projects Config    : C:\Users\testuser\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=11380)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-03T02:24:40.732Z] [DAEMON] Lock ownership confirmed for PID 11380 (C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+(Zero error, exit, or POLICY_REJECTED entries appended through T+32m)

@@ -1,0 +1,51 @@
+=== F09-D Live Cloudflare Gateway & DO SQLite Verification (Read-Only, rows_written=0) ===
+AccountId: b4f4081af9a6dd35043aa665c6c7ed44
+Worker: devspace-ultra-gateway
+ActiveDeploymentId: ebc0f281-7274-4486-bc60-1bf1b3a1bc3f (100% -> Version #103: 20a944b9-9492-42a8-8f72-5eb758bddcf0, created_on=2026-12-03T01:48:02.99742Z)
+RollbackVersionId: 47035760-9a78-4027-be86-b9a57870aee1 (Version #102)
+DurableObjectNamespace: c287b91a8f0c4e5c8b2382f2162143b9
+DurableObjectSingleton: global-gateway-singleton-recovery-20260910 (309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf)
+
+--- 1. Pre-Upgrade Inventory (2026-12-03T02:22Z) ---
+ActiveTasks (queued/claimed/acknowledged/running/retrying): 1 row
+  - taskId=task-571ca61e14f6a4b9, backend=local, capability=local:project_status, requiredScope=local:read, status=queued, targetDeviceId=win11-arm64-workstation, createdAt=1796262857687 (2026-12-03T01:54:17.687Z), activeAttemptId=null, attemptsJson=[]
+Other active or mutation tasks: 0
+kill_switch_state: [] (inactive)
+Devices:
+  - win11-arm64-node2 (Workstation-2): status=online, lastConnectedAt=1796262788163, lastHeartbeatAt=1796264489472, revokedAt=null
+  - win11-arm64-workstation (Workstation-1): status=offline, lastConnectedAt=1796196109292, lastHeartbeatAt=1796196109292, revokedAt=null
+
+--- 2. Immediate Post-Switch Verification (2026-12-03T02:25Z) ---
+Devices:
+  - win11-arm64-workstation (Workstation-1): status=online, lastConnectedAt=1796264636784 (2026-12-03T02:23:56.784Z), lastHeartbeatAt=1796264656791, revokedAt=null
+  - win11-arm64-node2 (Workstation-2): status=online, lastConnectedAt=1796262788163, lastHeartbeatAt=1796264659616, revokedAt=null
+Queued Task Completion:
+  - taskId=task-571ca61e14f6a4b9, status=succeeded, targetDeviceId=win11-arm64-workstation, startedAt=1796264640032, completedAt=1796264646309
+  - attemptsJson: [{"id":"attempt-1-21d017fb","attemptNumber":1,"status":"succeeded","claimedBy":"win11-arm64-workstation","claimedAt":1796264639789,"acknowledgedAt":1796264640032,"startedAt":1796264640032,"completedAt":1796264646309}]
+ActiveTasks: 0 rows
+
+--- 3. Canary Checkpoint 1 (2026-12-03T02:35Z) ---
+Devices:
+  - win11-arm64-workstation: status=online, lastConnectedAt=1796264636784, lastHeartbeatAt=1796265307451
+  - win11-arm64-node2: status=online, lastConnectedAt=1796262788163, lastHeartbeatAt=1796265310128
+ActiveTasks: 0 rows
+
+--- 4. Canary Checkpoint 2 (2026-12-03T02:46Z) ---
+Devices:
+  - win11-arm64-workstation: status=online, lastConnectedAt=1796264636784, lastHeartbeatAt=1796265927950
+  - win11-arm64-node2: status=online, lastConnectedAt=1796265910112, lastHeartbeatAt=1796265930118
+ActiveTasks: 0 rows
+
+--- 5. Canary Checkpoint 3 (2026-12-03T02:56Z) ---
+ActiveDeploymentId: ebc0f281-7274-4486-bc60-1bf1b3a1bc3f (still 100% Version #103: 20a944b9-9492-42a8-8f72-5eb758bddcf0, unchanged)
+Devices:
+  - win11-arm64-workstation: status=online, lastConnectedAt=1796266319393 (2026-12-03T02:51:59.393Z), lastHeartbeatAt=1796266549405 (2026-12-03T02:55:49.405Z), revokedAt=null
+  - win11-arm64-node2: status=online, lastConnectedAt=1796266520058 (2026-12-03T02:55:20.058Z), lastHeartbeatAt=1796266550084 (2026-12-03T02:55:50.084Z), revokedAt=null
+ActiveTasks: 0 rows
+Tasks Summary: local/succeeded=543 (+1 from task-571ca61e14f6a4b9), local/failed=33, local/cancelled=8, kaggle/succeeded=13, kaggle/failed=2, browser/cancelled=1, swarm/cancelled=1
+
+--- 6. Audit Log Observations (timestamp >= 1796264600000) ---
+win11-arm64-workstation:
+  - 02:23:56Z - 02:51:09Z (~27m): zero disconnects or audit errors.
+  - 1796266269038 (02:51:09.038Z) & 1796266319393 (02:51:59.393Z): 3x AGENT_SESSION_SUPERSEDED (reason="Duplicate registration") during seamless transport reconnect of the same Worker PID 11380 via reconnectProof/reconnectSequence (canResumeSession=true; zero process exit, zero POLICY_REJECTED).
+  - 1796266298251..1796266538257 (02:51:38Z - 02:55:38Z): 17x SESSION_FENCED_REJECT (result=DENY, reason="Session fenced", source="watchdog") emitted at 30s alarm intervals against the 2 already-superseded/closing WebSocket attachments retained in ctx.getWebSockets() (same phenomenon observed 45x for win11-arm64-node2). Active session for PID 11380 remained online and healthy throughout.
