@@ -511,7 +511,9 @@ async function main() {
     const transferred=gateway.artifactStore.getArtifactContent(artifact.id);
     const generated=fs.readFileSync(path.join(workspace,output));
     assert.deepEqual(transferred,generated,'Transferred bytes must equal actual fresh child output');
-    assert.equal(artifact.sha256,crypto.createHash('sha256').update(generated).digest('hex'));
+    const metadata=gateway.artifactStore.getArtifactMetadata(artifact.id);
+    assert.equal(metadata.sha256,crypto.createHash('sha256').update(generated).digest('hex'));
+    assert.equal(metadata.sizeBytes,generated.length);
     if(profileId==='node_version') assert.equal(generated.toString().trim(),process.version);
     else assert.deepEqual(JSON.parse(generated.toString()),profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
