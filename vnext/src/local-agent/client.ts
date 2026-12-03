@@ -21,6 +21,8 @@ export interface LocalAgentClientConfig {
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
   onPolicyRejected?: (reason: string) => void;
+  reserveFenceRecovery?: (stable: boolean) => Promise<{ count: number; delay: number } | undefined>;
+  onConnectionHealth?: (state: 'CONNECTING' | 'REGISTERED' | 'HEARTBEAT_ACK' | 'DISCONNECTED' | 'RECONNECT_BACKOFF' | 'FENCED' | 'POLICY_REJECTED' | 'STOPPED') => void;
 }
 
 export class LocalAgentClient {
@@ -44,6 +46,11 @@ export class LocalAgentClient {
   private registeredSocket?: WebSocket;
   private taskSockets = new Map<string, WebSocket>();
   private lastPolicyError?: string;
+  private policyCloseTimer?: NodeJS.Timeout;
+  private fenceRecoveryCount = 0;
+  private registeredSince?: number;
+  private lastHeartbeatAckAt?: number;
+  private pendingHeartbeatIds: string[] = [];
   private policyRejectedNotified = false;
 
   constructor(config: LocalAgentClientConfig) {
@@ -75,24 +82,35 @@ export class LocalAgentClient {
     }));
   }
 
+  private reportConnectionHealth(state: Parameters<NonNullable<LocalAgentClientConfig['onConnectionHealth']>>[0]): void {
+    try {
+      this.config.onConnectionHealth?.(state);
+    } catch {}
+  }
+
   private notifyPolicyRejected(reason: string): void {
     if (this.policyRejectedNotified) return;
     this.policyRejectedNotified = true;
+    this.reportConnectionHealth('POLICY_REJECTED');
     try {
       this.config.onPolicyRejected?.(reason);
     } catch {}
   }
 
-  public start(): void {
+  public start(initialDelayMs = 0): void {
     if (this.isRunning || this.isStopping || this.activeTasks.size > 0) return;
     this.isRunning = true;
-    this.connect();
+    if (initialDelayMs > 0) this.scheduleReconnect(initialDelayMs);
+    else this.connect();
   }
 
   public async stop(options?: { timeoutMs?: number }): Promise<void> {
     if (this.isStopping) return;
     this.isStopping = true;
     this.isRunning = false;
+    this.reportConnectionHealth('STOPPED');
+    if (this.policyCloseTimer) clearTimeout(this.policyCloseTimer);
+    this.policyCloseTimer = undefined;
 
     if (this.reconnectTimeout) {
       clearTimeout(this.reconnectTimeout);
@@ -207,6 +225,10 @@ export class LocalAgentClient {
   private connect(): void {
     if (!this.isRunning) return;
 
+    this.registeredSince = undefined;
+    this.lastHeartbeatAckAt = undefined;
+    this.pendingHeartbeatIds = [];
+    this.reportConnectionHealth('CONNECTING');
     const probe = EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell });
     const WSClass = (WebSocket as any).WebSocket || WebSocket;
     const socket: WebSocket = new WSClass(this.config.gatewayUrl);
@@ -244,7 +266,12 @@ export class LocalAgentClient {
       if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
       if (this.pollTimer) clearInterval(this.pollTimer);
 
+      if (this.policyCloseTimer) clearTimeout(this.policyCloseTimer);
+      this.policyCloseTimer = undefined;
+      if (this.isStopping) return;
+      this.reportConnectionHealth('DISCONNECTED');
       const closeReason = reason?.toString() || '';
+      if (this.tryRecoverFencedSession(wasRegistered, code, closeReason)) return;
       if (wasRegistered && code === 1006) this.legacyRetryAvailable = true;
       // Compatibility with an old gateway only: wait out its heartbeat TTL once.
       if (this.isRunning && !this.lastPolicyError && code === 1008 && closeReason === 'Duplicate active device session' && this.legacyRetryAvailable) {
@@ -252,10 +279,7 @@ export class LocalAgentClient {
         this.scheduleReconnect(46_000);
         return;
       }
-      const policyReason =
-        (code === 1008 && /duplicate|superseded|fenced|already registered|revoked|invalid reconnect identity|stale reconnect sequence|authentication failed/i.test(closeReason))
-          ? closeReason
-          : this.lastPolicyError;
+      const policyReason = this.lastPolicyError || (code === 1008 ? (closeReason || 'Unknown policy rejection') : undefined);
 
       // Policy rejection is not a transient transport failure. Require operator
       // action rather than allowing two processes to continuously evict each other.
@@ -273,7 +297,46 @@ export class LocalAgentClient {
     });
   }
 
+  private tryRecoverFencedSession(wasRegistered: boolean, code: number, closeReason: string): boolean {
+    const error = this.lastPolicyError;
+    const authorityMissing = 'SESSION_FENCED: Authority missing';
+    const recoverableClose = code === 1008 && closeReason === 'Session fenced: authority missing';
+    const recoverableError = error === authorityMissing && code === 1006;
+    if (!this.isRunning || this.isStopping || !wasRegistered || (error && error !== authorityMissing) || (!recoverableClose && !recoverableError)) return false;
+    const now = performance.now();
+    const stable = this.registeredSince !== undefined && this.lastHeartbeatAckAt !== undefined && now - this.registeredSince >= 30 * 60_000 && now - this.lastHeartbeatAckAt <= 45_000;
+    if (this.config?.reserveFenceRecovery) {
+      // The supervisor owns the ACL-protected budget. No reconnect before a durable grant.
+      void this.config.reserveFenceRecovery(stable).then(reservation => {
+        if (!this.isRunning || this.isStopping) return;
+        if (!reservation) {
+          this.isRunning = false;
+          this.notifyPolicyRejected('SESSION_RECOVERY_BUDGET_UNAVAILABLE');
+          return;
+        }
+        this.fenceRecoveryCount = reservation.count;
+        this.legacyRetryAvailable = false;
+        this.scheduleReconnect(reservation.delay);
+      }).catch(() => {
+        if (!this.isRunning || this.isStopping) return;
+        this.isRunning = false;
+        this.notifyPolicyRejected('SESSION_RECOVERY_BUDGET_UNAVAILABLE');
+      });
+      return true;
+    }
+    let delay: number | undefined;
+    if (stable) this.fenceRecoveryCount = 0;
+    delay = [60_000, 120_000, 300_000][this.fenceRecoveryCount];
+    if (delay === undefined) return false;
+    this.fenceRecoveryCount++;
+    this.legacyRetryAvailable = false;
+    console.warn(`[AGENT][SESSION_RECOVERY] Authority missing; retry ${this.fenceRecoveryCount}/3 after ${delay}ms`);
+    this.scheduleReconnect(delay);
+    return true;
+  }
+
   private scheduleReconnect(minDelayMs = 0): void {
+    this.reportConnectionHealth('RECONNECT_BACKOFF');
     this.reconnectAttempts++;
     const delay = Math.max(minDelayMs, Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 30000));
     this.reconnectTimeout = setTimeout(() => {
@@ -287,7 +350,7 @@ export class LocalAgentClient {
   }
 
   private send(msg: any, socket = this.ws): void {
-    if (socket && socket === this.ws && socket.readyState === WebSocket.OPEN) {
+    if (!this.lastPolicyError && socket && socket === this.ws && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(msg));
     }
   }
@@ -312,10 +375,19 @@ export class LocalAgentClient {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 
     this.heartbeatTimer = setInterval(() => {
-      if (this.registeredSocket !== this.ws) return;
+      if (!this.ws || this.registeredSocket !== this.ws || this.lastPolicyError) return;
+      const elapsed = performance.now() - (this.lastHeartbeatAckAt ?? this.registeredSince ?? performance.now());
+      if (this.isRunning && elapsed > Math.max(45_000, 3 * this.config.heartbeatIntervalMs!)) {
+        console.warn('[AGENT][HEARTBEAT_TIMEOUT] No recent acknowledged heartbeat; reconnecting');
+        this.ws.terminate();
+        return;
+      }
+      const messageId = crypto.randomUUID();
+      this.pendingHeartbeatIds.push(messageId);
+      if (this.pendingHeartbeatIds.length > 6) this.pendingHeartbeatIds.shift();
       this.send({
         type: 'AGENT_HEARTBEAT',
-        messageId: crypto.randomUUID(),
+        messageId,
         timestamp: Date.now(),
         deviceId: this.config.deviceId,
         activeTaskIds: Array.from(this.activeTasks.keys()).filter(id => this.taskSockets.get(id) === this.ws),
@@ -344,22 +416,44 @@ export class LocalAgentClient {
 
   private handleGatewayMessage(msg: GatewayMessage, socket = this.ws): void {
     if (!socket || socket !== this.ws) return;
+    if (this.lastPolicyError && msg.type !== 'ERROR') return;
     if (msg.type === 'ERROR') {
       const errText = typeof (msg as any).error === 'string' ? (msg as any).error : '';
       if (/^(AUTH_FAILED|DEVICE_REVOKED|TOKEN_SUPERSEDED|SESSION_FENCED)\b/i.test(errText)) {
-        this.lastPolicyError = errText;
-        this.isRunning = false;
+        // Once a terminal policy error is seen, a later recoverable hint cannot downgrade it.
+        if (!this.lastPolicyError || this.lastPolicyError === 'SESSION_FENCED: Authority missing') this.lastPolicyError = errText;
+        if (this.lastPolicyError !== 'SESSION_FENCED: Authority missing' || this.registeredSocket !== socket) this.isRunning = false;
+        this.reportConnectionHealth('FENCED');
+        // Allow the close reason to arrive, but bound ERROR-only sockets. No work can be sent meanwhile.
+        if (!this.policyCloseTimer) {
+          this.policyCloseTimer = setTimeout(() => {
+            if (this.ws === socket) socket.terminate();
+          }, 1000);
+        }
       }
       return;
     }
     if (msg.type === 'AGENT_REGISTERED') {
       if (msg.deviceId === this.config.deviceId) {
+        if (this.registeredSocket !== socket) {
+          this.registeredSince = performance.now();
+          this.reportConnectionHealth('REGISTERED');
+        }
         this.registeredSocket = socket;
         if (this.registrationTimer) clearTimeout(this.registrationTimer);
         this.registrationTimer = undefined;
         this.reconnectAttempts = 0;
         this.legacyRetryAvailable = false;
       }
+      return;
+    }
+    if (msg.type === 'AGENT_HEARTBEAT_ACK') {
+      if (this.registeredSocket !== socket) return;
+      const index = this.pendingHeartbeatIds.indexOf(msg.messageId);
+      if (index < 0) return;
+      this.pendingHeartbeatIds.splice(0, index + 1);
+      this.lastHeartbeatAckAt = performance.now();
+      this.reportConnectionHealth('HEARTBEAT_ACK');
       return;
     }
     if (msg.type === 'TASK_ASSIGNED') {

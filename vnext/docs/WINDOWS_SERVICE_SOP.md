@@ -111,3 +111,30 @@ If the supervisor is force-killed, both the worker lock and daemon owner/control
 1. Run `stop-agent.ps1` and verify zero residual processes and released lock.
 2. Update `service-config.json` (`releaseDir`) back to the previous clean release directory (keeping `configDir` intact).
 3. Run `start-agent.ps1` and verify via `check-status.ps1` that PID, Lock ownership, and WebSocket connectivity are healthy.
+
+
+## 5. Issue #29: verified connection health and opt-in monitor
+
+Use only the launcher from the exact deployed release (or a separately installed launcher whose service-config points to that release). Legacy Desktop/root status scripts outside the vNext release are not authoritative. Export the existing scheduled task and record the real action/working directory before migration; never remove an unknown task or automatically delete locks. A successful start confirms local ownership, not gateway registration. Retry the read-only check-status.ps1 until a recent authenticated heartbeat ACK is shown; allow normal startup/cooldown. Nonzero status is diagnostic, not permission to restart.
+
+The optional health monitor is a separate current-user, limited-privilege scheduled task. It samples once per minute and records local alert status after five minutes of observed continuous degradation, or immediately for a known terminal stop. It never starts, stops, or repairs the agent. A clean operator stop with no daemon owner is not an alert. Before installing, validate the exact launcher and confirm its control directory ACL. Install only with explicit approval:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<ApprovedLauncherDir>\\register-health-monitor-task.ps1" -ConfirmInstall
+```
+
+Read the exact task's LastTaskResult (0 healthy/pending/expected stop, 1 alert, 2 monitor error) and the private per-device .monitor-health.json file. A local record or scheduler result is not push/email delivery, and a powered-off PC cannot notify remotely. The monitor cannot establish a new startup attempt that failed before ownership solely from an old clean-stop marker; inspect the exact service task run result in that case. Remote alert delivery requires a separately approved receiver. Export/verify the monitor task before migration; it must point to the same approved launcher as the service. No automatic replacement of an existing monitor task.
+
+### Isolated native acceptance (before production authorization)
+
+Use a clean candidate checkout with no production .env, no production control/config directories, no real device IDs or tokens, and no production network endpoint. Run from the candidate vnext directory on Windows ARM64 with native Node (confirm process.arch is arm64):
+
+```powershell
+node -p "process.platform + '/' + process.arch + ' ' + process.version"
+npm install --ignore-scripts --no-audit --no-fund
+npm run build
+git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
+npx --no-install ts-node tests/run-issue29-windows-tests.ts
+```
+
+Record exact SHA, OS and Node architecture, test results, absence of residual fixture processes/locks, and whether the approved monitor registration trigger works in a separately isolated current-user fixture. Hosted Windows CI is not physical ARM64 acceptance. Validate accelerated fault injection separately from real seven-day soak; do not claim the latter from clock simulation. Before production change, inventory in-flight tasks and reconcile uncertain mutations; capture actual Gateway version and verified rollback target without printing secrets. Upgrade Gateway first, then one Agent canary, then remaining Agent only after healthy ACKs and safety checks. Roll back the exact reviewed release only after task drain and identity validation. Never clear recovery budgets, revoke tokens, or loosen ACLs merely to make a rollout pass. No production change is authorized by this document.

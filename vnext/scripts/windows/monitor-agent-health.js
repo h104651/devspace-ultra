@@ -1,0 +1,93 @@
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+const { resolveConfiguration, resolveIdentity } = require('./service-config');
+const { assertPrivateDirectory, assertPrivateFile, atomicJson, readBoundedJson } = require('./ipc-security');
+
+const ALERT_AFTER_MS = 300_000;
+const TERMINAL = new Set(['FAIL_CLOSED', 'CIRCUIT_BREAKER', 'STOPPED_UNCLEAN']);
+const BAD_STATES = new Set(['PENDING', 'ALERT']);
+
+function samePath(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !path.isAbsolute(a) || !path.isAbsolute(b)) return false;
+  const left = path.resolve(a), right = path.resolve(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+// Pure diagnostic decision. No stop/start/repair, token handling, or task execution.
+function classifyHealth(status, context, ownerExists, previous, now) {
+  let reason = 'STATUS_UNVERIFIED';
+  const historical = status && status.lastKnownHealth;
+  if (status?.ok === true) {
+    const identity = status.deviceId === context.deviceId &&
+      samePath(status.releaseDir, context.releaseDir) && samePath(status.configDir, context.configDir) &&
+      Number.isSafeInteger(status.daemonPid) && status.daemonPid > 0;
+    if (identity && status.isTerminating === false && Number.isSafeInteger(status.agentPid) && status.agentPid > 0 &&
+        status.lockExists === true && status.lockOwnerPid === status.agentPid &&
+        status.gatewayConnection?.state === 'HEARTBEAT_ACK' && status.gatewayConnection.recentAck === true &&
+        Number.isFinite(status.gatewayConnection.ageMs) && status.gatewayConnection.ageMs >= 0 && status.gatewayConnection.ageMs <= 45_000) {
+      return { phase: 'HEALTHY', reason: 'RECENT_GATEWAY_ACK', firstUnhealthyAt: null };
+    }
+    reason = identity ? 'GATEWAY_OR_WORKER_UNVERIFIED' : 'SERVICE_IDENTITY_MISMATCH';
+  } else if (typeof status?.error === 'string' && status.error.startsWith('CONTROL_NOT_FOUND:')) {
+    if (!ownerExists && historical?.phase === 'STOPPED' && historical.reason === 'OPERATOR_STOP') {
+      return { phase: 'EXPECTED_STOP', reason: 'OPERATOR_STOP', firstUnhealthyAt: null };
+    }
+    if (TERMINAL.has(historical?.phase)) {
+      return { phase: 'ALERT', reason: historical.phase, firstUnhealthyAt: now };
+    }
+    reason = ownerExists ? 'UNRECONCILED_DAEMON_OWNER' : 'DAEMON_UNAVAILABLE';
+  }
+  const first = BAD_STATES.has(previous?.phase) && Number.isSafeInteger(previous.firstUnhealthyAt) &&
+    previous.firstUnhealthyAt > 0 && previous.firstUnhealthyAt <= now ? previous.firstUnhealthyAt : now;
+  return { phase: now - first >= ALERT_AFTER_MS ? 'ALERT' : 'PENDING', reason, firstUnhealthyAt: first };
+}
+
+function run() {
+  const cfg = resolveConfiguration([]);
+  const deviceId = resolveIdentity(cfg);
+  if (!deviceId) throw new Error('Missing service identity');
+  const controlDir = process.env.DEVSPACE_AGENT_CONTROL_DIR
+    ? path.resolve(process.env.DEVSPACE_AGENT_CONTROL_DIR)
+    : path.join(os.homedir(), '.devspace-ultra', 'agent-control');
+  // Do not create a control directory, alter ACLs, or adopt an unverified service.
+  assertPrivateDirectory(controlDir);
+  const hash = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
+  const reportPath = path.join(controlDir, hash + '.monitor-health.json');
+  let previous;
+  try {
+    fs.lstatSync(reportPath);
+    assertPrivateFile(reportPath);
+    previous = readBoundedJson(reportPath, 4096);
+    if (previous.version !== 1 || previous.deviceId !== deviceId) throw new Error('Monitor identity mismatch');
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  // ipc-control authenticates private IPC and checks live owner identity. Only fixed STATUS action.
+  const probe = spawnSync(process.execPath, [path.join(__dirname, 'ipc-control.js'), 'status', '--device-id', deviceId, '--json'], {
+    encoding: 'utf8', timeout: 35_000, maxBuffer: 65_536, windowsHide: true
+  });
+  let status;
+  if (!probe.error && (probe.status === 0 || probe.status === 1)) {
+    try { status = JSON.parse(probe.stdout); } catch {}
+    if ((probe.status === 0) !== (status?.ok === true)) status = undefined;
+  }
+  let ownerExists = true;
+  try { fs.lstatSync(path.join(controlDir, hash + '.daemon.lock')); }
+  catch (err) { if (err.code === 'ENOENT') ownerExists = false; }
+  const now = Date.now();
+  const health = classifyHealth(status, { ...cfg, deviceId }, ownerExists, previous, now);
+  const report = { version: 1, deviceId, ...health, recordedAt: new Date(now).toISOString() };
+  atomicJson(reportPath, report);
+  // Scheduler exit status is the local alert surface; no external delivery is implied.
+  console.log(JSON.stringify(report));
+  return health.phase === 'ALERT' ? 1 : 0;
+}
+
+if (require.main === module) {
+  try { process.exitCode = run(); }
+  catch { console.error('[HEALTH_MONITOR] Unverified monitor configuration or state; operator inspection required.'); process.exitCode = 2; }
+}
+module.exports = { classifyHealth, ALERT_AFTER_MS };

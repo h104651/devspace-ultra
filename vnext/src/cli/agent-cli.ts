@@ -112,6 +112,37 @@ async function main() {
   let lockPath = '';
   let lockOwner = '';
   let retainLock = false;
+  const recoveryArgIndex = process.argv.indexOf('--supervised-recovery-delay-ms', 2);
+  const supervised = recoveryArgIndex >= 0;
+  const initialDelay = supervised ? Number(process.argv[recoveryArgIndex + 1]) : 0;
+  if (supervised && (!process.connected || !Number.isInteger(initialDelay) || initialDelay < 0 || initialDelay > 300_000)) {
+    console.error('[AGENT][CONFIG_ERROR] Invalid supervised recovery startup');
+    process.exit(AGENT_EXIT_CODES.CONFIG_ERROR);
+  }
+  const reserveRecovery = (stable: boolean) => new Promise<{ count: number; delay: number } | undefined>((resolve) => {
+    if (!process.connected || typeof process.send !== 'function') return resolve(undefined);
+    const requestId = crypto.randomUUID();
+    const finish = (reservation: { count: number; delay: number } | undefined) => {
+      clearTimeout(timer);
+      process.removeListener('message', onResponse);
+      resolve(reservation);
+    };
+    const onResponse = (msg: any) => {
+      if (msg?.type !== 'SESSION_RECOVERY_RESULT' || msg.requestId !== requestId) return;
+      const count = msg.count;
+      const delay = msg.delay;
+      finish(Number.isInteger(count) && count >= 1 && count <= 3 && delay === [60_000, 120_000, 300_000][count - 1] ? { count, delay } : undefined);
+    };
+    const timer = setTimeout(() => finish(undefined), 25_000);
+    process.on('message', onResponse);
+    try {
+      process.send({ type: 'SESSION_RECOVERY_RESERVE', requestId, pid: process.pid, deviceId, stable }, err => {
+        if (err) finish(undefined);
+      });
+    } catch {
+      finish(undefined);
+    }
+  });
 
   const defaultShutdownTimeoutMs = Math.min(
     30000,
@@ -158,6 +189,14 @@ async function main() {
       projectsConfigFile: projectsConfigFile ? path.resolve(projectsConfigFile) : undefined,
       allowedWorkspaces,
       allowRawShell,
+      reserveFenceRecovery: supervised ? reserveRecovery : undefined,
+      onConnectionHealth: state => {
+        if (typeof process.send === 'function' && process.connected) {
+          try {
+            process.send({ type: 'AGENT_CONNECTION_HEALTH', pid: process.pid, deviceId, state }, () => {});
+          } catch {}
+        }
+      },
       onPolicyRejected: (policyReason: string) => {
         void performShutdown(`gateway policy rejection (${redactSensitiveLogLine(policyReason)})`, {
           timeoutMs: 3000,
@@ -218,9 +257,9 @@ async function main() {
     } catch { /* Leave an unverifiable lock intact. */ }
   });
 
-  agent.start();
+  agent.start(initialDelay);
   console.log(`[AGENT] Lock acquired: ${lockPath} (pid=${process.pid})`);
-  console.log('[AGENT] Local Agent connected outbound. Waiting for tasks...');
+  console.log('[AGENT] Local Agent started; awaiting gateway registration.');
 
   try {
     if (typeof process.send === 'function') {

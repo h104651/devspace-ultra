@@ -204,5 +204,35 @@ export async function runWindowsServiceStandardizationUnitTests(): Promise<{ pas
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 
+  // Issue #29: independent diagnostic monitor is bounded, identity-aware and never authorizes recovery.
+  try {
+    const monitor = require(path.resolve(__dirname, '../../scripts/windows/monitor-agent-health.js'));
+    const ctx = { deviceId: 'fixture', configDir: path.resolve('config-fixture'), releaseDir: path.resolve('release-fixture') };
+    const now = 1_000_000;
+    const healthy = { ok: true, ...ctx, daemonPid: 11, agentPid: 12, isTerminating: false,
+      lockExists: true, lockOwnerPid: 12, gatewayConnection: { state: 'HEARTBEAT_ACK', recentAck: true, ageMs: 1000 } };
+    assert.strictEqual(monitor.classifyHealth(healthy, ctx, true, undefined, now).phase, 'HEALTHY');
+    const stale = { ...healthy, gatewayConnection: { ...healthy.gatewayConnection, ageMs: 45_001 } };
+    const pending = monitor.classifyHealth(stale, ctx, true, undefined, now);
+    assert.strictEqual(pending.phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth(stale, ctx, true, pending, now + 299_999).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth(stale, ctx, true, pending, now + 300_000).phase, 'ALERT');
+    assert.strictEqual(monitor.classifyHealth(healthy, ctx, true, pending, now + 300_000).firstUnhealthyAt, null);
+    assert.strictEqual(monitor.classifyHealth({ ...healthy, releaseDir: path.resolve('other') }, ctx, true, undefined, now).reason, 'SERVICE_IDENTITY_MISMATCH');
+    const offline = { ok: false, error: 'CONTROL_NOT_FOUND: fixture', lastKnownHealth: { phase: 'STOPPED', reason: 'OPERATOR_STOP' } };
+    assert.strictEqual(monitor.classifyHealth(offline, ctx, false, undefined, now).phase, 'EXPECTED_STOP');
+    assert.strictEqual(monitor.classifyHealth(offline, ctx, true, undefined, now).phase, 'PENDING');
+    for (const phase of ['FAIL_CLOSED', 'CIRCUIT_BREAKER', 'STOPPED_UNCLEAN']) {
+      assert.strictEqual(monitor.classifyHealth({ ...offline, lastKnownHealth: { phase } }, ctx, false, undefined, now).phase, 'ALERT');
+    }
+    const install = fs.readFileSync(path.resolve(__dirname, '../../scripts/windows/register-health-monitor-task.ps1'), 'utf8');
+    assert.ok(install.includes('-ConfirmInstall') && install.includes('-RunLevel Limited'));
+    assert.ok(!/Start-ScheduledTask|Stop-ScheduledTask|Restart-Service|Stop-Process|Remove-Item|\s-Force\b/i.test(install));
+    passed++;
+  } catch (err) {
+    console.error('Independent health monitor contract failed:', err);
+    failed++;
+  }
+
   return { passed, failed };
 }

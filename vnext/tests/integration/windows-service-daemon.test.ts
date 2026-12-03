@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import { GatewayServer } from '../../src/gateway/server';
+import { redactSensitiveLogLine } from '../../src/local-agent/service-exit-codes';
 
 const VNEXT_ROOT = path.resolve(__dirname, '../..');
 const DAEMON_SCRIPT = path.join(VNEXT_ROOT, 'scripts', 'windows', 'agent-daemon.js');
@@ -32,6 +33,32 @@ function invokeIpc(dirs: ReturnType<typeof createIsolatedDirs>, deviceId: string
       }
     );
   });
+}
+
+function invokeMonitor(dirs: ReturnType<typeof createIsolatedDirs>): Promise<{ code: number; report: any }> {
+  return new Promise((resolve, reject) => {
+    execFile(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'monitor-agent-health.js')],
+      { env: buildTestEnv(dirs), encoding: 'utf8', timeout: 90000, windowsHide: true },
+      (err, stdout) => {
+        try {
+          const report = JSON.parse(stdout.trim());
+          const code = err ? (err as any).code : 0;
+          if (!Number.isInteger(code)) throw err || new Error('Missing monitor exit code');
+          resolve({ code, report });
+        } catch (error) { reject(error); }
+      });
+  });
+}
+
+function reportFixtureFailure(dirs: ReturnType<typeof createIsolatedDirs>, spawned: ChildProcess[]) {
+  // Logs are from synthetic fixtures only. Never print .env, IPC records or lock contents.
+  console.error('[FIXTURE_EXIT]', JSON.stringify(spawned.map(child => ({ exitCode: child.exitCode, signalCode: child.signalCode }))));
+  try {
+    const file = path.join(dirs.logDir, 'agent-daemon.log');
+    const log = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    const relevant = log.filter(line => /\[(DAEMON|AGENT)\]|\[STDERR\]/.test(line)).slice(-50);
+    for (const line of relevant) console.error('[FIXTURE_LOG]', redactSensitiveLogLine(line).slice(0, 1000));
+  } catch { console.error('[FIXTURE_LOG] unavailable'); }
 }
 
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 10000, intervalMs = 50): Promise<void> {
@@ -70,8 +97,9 @@ function createIsolatedDirs(prefix: string) {
 }
 
 function buildTestEnv(dirs: ReturnType<typeof createIsolatedDirs>, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
+  // Windows spawn chooses the first case-insensitive duplicate environment key.
+  // Remove inherited aliases before inserting isolated paths; do not inherit agent credentials.
+  const overrides = {
     USERPROFILE: dirs.homeDir,
     HOME: dirs.homeDir,
     DEVSPACE_RELEASE_DIR: dirs.releaseDir,
@@ -81,6 +109,10 @@ function buildTestEnv(dirs: ReturnType<typeof createIsolatedDirs>, extra: Record
     DEVSPACE_AGENT_CONTROL_DIR: dirs.controlDir,
     ...extra
   };
+  const keys = new Set(Object.keys(overrides).map(key => key.toUpperCase()));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !keys.has(key.toUpperCase()) && !/^(DEVSPACE_|AGENT_|GATEWAY_URL$)/i.test(key)));
+  return { ...inherited, ...overrides };
 }
 
 function lockPathFor(lockDir: string, deviceId: string): string {
@@ -234,6 +266,19 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       const ctrlJson = JSON.parse(fs.readFileSync(cp1, 'utf8'));
       assert.strictEqual(lockJson.pid, ctrlJson.agentPid);
 
+      // A live process is not enough; STATUS must show a recent authenticated gateway heartbeat.
+      await waitFor(async () => {
+        const st = await sendRawIpc(ctrlJson.ipcEndpoint, JSON.stringify({ action: 'STATUS', token: ctrlJson.ipcSecret, deviceId: reg1.deviceId }) + '\n');
+        return st.ok && st.gatewayConnection?.recentAck === true;
+      }, IS_WINDOWS ? 45000 : 20000, 250);
+
+      const monitorRunning = await invokeMonitor(dirs);
+      assert.strictEqual(monitorRunning.code, 0);
+      assert.strictEqual(monitorRunning.report.phase, 'HEALTHY');
+      const monitorPath = cp1.replace('.control.json', '.monitor-health.json');
+      assert.strictEqual(JSON.parse(fs.readFileSync(monitorPath, 'utf8')).phase, 'HEALTHY');
+      assert.ok(!JSON.stringify(monitorRunning.report).includes(reg1.token));
+
       // Verify unauthorized IPC token & arbitrary action rejection
       const badTokenResp = await sendRawIpc(ctrlJson.ipcEndpoint, JSON.stringify({ action: 'SHUTDOWN', token: 'wrong-token', deviceId: reg1.deviceId }) + '\n');
       assert.strictEqual(badTokenResp.ok, false);
@@ -271,6 +316,9 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(stopResult.lockRetained, false);
       assert.strictEqual(fs.existsSync(lp1), false);
       assert.strictEqual(fs.existsSync(cp1), false);
+      const monitorStopped = await invokeMonitor(dirs);
+      assert.strictEqual(monitorStopped.code, 0);
+      assert.strictEqual(monitorStopped.report.phase, 'EXPECTED_STOP');
 
       // Start second agent with another distinct AGENT_NAME in isolated configDir
       const dirs2 = createIsolatedDirs('dsu-svc-test1b-');
@@ -302,6 +350,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 1 (startup/IPC/duplicate/AGENT_NAME) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -343,6 +392,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 2 (lock conflict fail-closed) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       if (!(await cleanupIsolatedDirs(dirs, spawned))) failed++;
@@ -378,10 +428,42 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       assert.strictEqual(daemon.exitCode, 0, 'Daemon must exit 0 on policy rejection so Task Scheduler does not loop');
       const logContent = fs.readFileSync(path.join(dirs.logDir, 'agent-daemon.log'), 'utf8');
       assert.ok(logContent.includes('POLICY_REJECTED') && logContent.includes('FAIL_CLOSED'));
+      const health = JSON.parse(fs.readFileSync(controlPathFor(dirs.controlDir, reg.deviceId).replace('.control.json', '.health.json'), 'utf8'));
+      assert.strictEqual(health.phase, 'FAIL_CLOSED');
+      assert.strictEqual(health.reason, 'POLICY_REJECTED');
+      assert.strictEqual(health.exitCode, 12);
+      const monitorRevoked = await invokeMonitor(dirs);
+      assert.strictEqual(monitorRevoked.code, 1);
+      assert.strictEqual(monitorRevoked.report.phase, 'ALERT');
+      assert.strictEqual(monitorRevoked.report.reason, 'FAIL_CLOSED');
+      // The recovery reservation survives reopening the daemon-owned store.
+      const { createSessionRecoveryBudget } = require(path.join(VNEXT_ROOT, 'scripts', 'windows', 'session-recovery-budget.js'));
+      let now = 1_000_000;
+      let owner = true;
+      const reopen = () => createSessionRecoveryBudget(dirs.controlDir, reg.deviceId, () => owner, () => now);
+      assert.strictEqual(reopen().initialDelay(), 0);
+      assert.deepStrictEqual(reopen().reserve(false), { count: 1, delay: 60_000 });
+      assert.strictEqual(reopen().initialDelay(), 60_000);
+      assert.throws(() => reopen().reserve(false));
+      now += 60_000;
+      assert.deepStrictEqual(reopen().reserve(false), { count: 2, delay: 120_000 });
+      now += 120_000;
+      assert.deepStrictEqual(reopen().reserve(false), { count: 3, delay: 300_000 });
+      now += 300_000;
+      assert.strictEqual(reopen().reserve(false), undefined);
+      assert.deepStrictEqual(reopen().reserve(true), { count: 1, delay: 60_000 });
+      owner = false;
+      assert.throws(() => reopen().initialDelay());
+      owner = true;
+      const budgetFile = controlPathFor(dirs.controlDir, reg.deviceId).replace('.control.json', '.session-recovery.json');
+      fs.writeFileSync(budgetFile, '{broken');
+      assert.throws(() => reopen().initialDelay());
+      assert.ok(!JSON.stringify(health).includes(reg.token));
       assert.strictEqual(fs.existsSync(lockPathFor(dirs.lockDir, reg.deviceId)), false);
       passed++;
     } catch (err) {
       console.error('Integration Test 3 (policy rejection fail-closed) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -435,11 +517,31 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       const afterAgentPid = JSON.parse(fs.readFileSync(cp, 'utf8')).agentPid;
       assert.strictEqual(afterAgentPid, originalAgentPid, 'Worker PID must remain identical across transient WS reconnect');
 
+      // Real supervised worker: explicit recoverable close must durably reserve the retry before reconnect.
+      const active = server.connectionManager.getConnectedAgents()[0];
+      const ctrl = JSON.parse(fs.readFileSync(cp, 'utf8'));
+      const denied = await sendRawIpc(ctrl.ipcEndpoint, JSON.stringify({ action: 'SESSION_RECOVERY_RESERVE', token: ctrl.ipcSecret, deviceId: reg.deviceId }) + '\n');
+      assert.strictEqual(denied.error, 'FORBIDDEN_ACTION');
+      active.socket.close(1008, 'Session fenced: authority missing');
+      const recoveryPath = cp.replace('.control.json', '.session-recovery.json');
+      await waitFor(() => fs.existsSync(recoveryPath), STARTUP_TIMEOUT);
+      const reservation = JSON.parse(fs.readFileSync(recoveryPath, 'utf8'));
+      assert.strictEqual(reservation.version, 1);
+      assert.strictEqual(reservation.count, 1);
+      assert.ok(reservation.notBefore > Date.now());
+      await waitFor(async () => {
+        const st = await sendRawIpc(ctrl.ipcEndpoint, JSON.stringify({ action: 'STATUS', token: ctrl.ipcSecret, deviceId: reg.deviceId }) + '\n');
+        return st.ok && st.agentPid === originalAgentPid && st.gatewayConnection?.state === 'RECONNECT_BACKOFF';
+      }, IS_WINDOWS ? 45000 : 10000);
+      assert.strictEqual(server.connectionManager.getConnectedAgents().length, 0);
+      assert.ok(fs.existsSync(lockPathFor(dirs.lockDir, reg.deviceId)));
+
       const stopRes = await stopDaemonGracefully(dirs, daemon, reg.deviceId);
       assert.strictEqual(stopRes.clean, true);
       passed++;
     } catch (err) {
       console.error('Integration Test 4 (network disconnect & reconnect) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
@@ -497,10 +599,14 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
 
       const combinedLogs = logFiles.map(f => fs.readFileSync(path.join(dirs.logDir, f), 'utf8')).join('\n');
       assert.ok(combinedLogs.includes('CIRCUIT_BREAKER'));
+      const health = JSON.parse(fs.readFileSync(controlPathFor(dirs.controlDir, 'crash-test-dev').replace('.control.json', '.health.json'), 'utf8'));
+      assert.strictEqual(health.phase, 'CIRCUIT_BREAKER');
+      assert.strictEqual(health.exitCode, 1);
       assert.ok(!combinedLogs.includes('dsu_device_secret123'));
       passed++;
     } catch (err) {
       console.error('Integration Test 5 (log rotation & circuit breaker) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       if (!(await cleanupIsolatedDirs(dirs, spawned))) failed++;
@@ -589,6 +695,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       passed++;
     } catch (err) {
       console.error('Integration Test 6 (shutdown timeout with in-flight mutation) failed:', err);
+      reportFixtureFailure(dirs, spawned);
       failed++;
     } finally {
       // Terminate only sockets from this test's private gateway before closing HTTP.
