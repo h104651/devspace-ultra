@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "preflightId": "F09-A-Workstation2-Preflight-Audit",
   "repository": "h104651/devspace-ultra",
   "issueNumber": 29,
@@ -9,9 +9,9 @@
   "productionBaselineSha": "983bce1afe10c996632320c9a45a5573fdb71090",
   "evidenceBranch": "evidence/issue29-arm64-acceptance",
   "executedOnHostRole": "Workstation-2",
-  "executedAt": "2026-12-02T19:59:19+08:00",
+  "executedAt": "2026-12-03T09:36:45+08:00",
   "overallVerdict": "NO-GO",
-  "overallStatus": "PREFLIGHT_BLOCKED",
+  "overallStatus": "PENDING_PR_REVIEW_ROOT_CI_AND_WS1_RECHECK",
   "workstation1Policy": {
     "status": "REUSED_PENDING_LIVE_RECHECK",
     "reusedFrom": [
@@ -47,11 +47,35 @@
       "productionStoppedOrModified": false
     },
     "productionTaskInventory": {
-      "status": "BLOCKED",
-      "command": "npx --no-install ts-node scripts/inventory-tasks.ts",
-      "exitCode": 2,
-      "blocker": "Missing ADMIN_SECRET on Workstation-2",
-      "unauthenticatedAdminProbeHttpStatus": 401
+      "status": "PASS",
+      "verificationMethod": "Cloudflare Durable Objects SQLite query/v2 (read-only, rows_written=0)",
+      "durableObjectNamespaceId": "c287b91a8f0c4e5c8b2382f2162143b9",
+      "durableObjectSingletonName": "global-gateway-singleton-recovery-20260910",
+      "durableObjectId": "309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf",
+      "totalActiveTasks": 0,
+      "totalActiveLocal": 0,
+      "totalTargeted": 0,
+      "totalQuarantined": 0,
+      "historicalTasksTotal": 600,
+      "devices": [
+        {
+          "deviceId": "win11-arm64-node2",
+          "status": "online",
+          "lastHeartbeatAt": 1796261718557,
+          "revokedAt": null
+        },
+        {
+          "deviceId": "win11-arm64-workstation",
+          "status": "offline",
+          "lastHeartbeatAt": 1796196109292,
+          "revokedAt": null
+        }
+      ],
+      "localCliWithoutAdminSecret": {
+        "command": "npx --no-install ts-node scripts/inventory-tasks.ts",
+        "exitCode": 2,
+        "unauthenticatedAdminProbeHttpStatus": 401
+      }
     },
     "cloudflareGatewayPublic": {
       "status": "PASS",
@@ -64,29 +88,27 @@
       "unauthenticatedMcpPostHttpStatus": 401
     },
     "cloudflareGatewayAdminAndRollback": {
-      "status": "BLOCKED",
-      "blockers": [
-        "No CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in environment",
-        "No wrangler or cf CLI authenticated session on Workstation-2",
-        "cloudflare_cloudflare plugin awaiting user sign-in"
-      ],
-      "historicalCiDeployRecord": {
-        "runId": 45761859495,
-        "jobId": 139714119025,
-        "deployedAt": "2026-11-26T05:31:01Z",
-        "headSha": "983bce1afe10c996632320c9a45a5573fdb71090",
-        "versionId": "47035760-9a78-4027-be86-b9a57870aee1",
-        "liveVerificationStatus": "UNVERIFIED_BLOCKED"
-      },
+      "status": "PASS",
+      "accountId": "b4f4081af9a6dd35043aa665c6c7ed44",
+      "activeDeploymentId": "df5ca89a-9e6e-4479-9602-25eb9096a22e",
+      "activeDeploymentCreatedOn": "2026-11-26T05:30:59.195362Z",
+      "verifiedLiveVersionId": "47035760-9a78-4027-be86-b9a57870aee1",
+      "verifiedLiveVersionNumber": 102,
+      "verifiedRollbackTargetVersionId": "47035760-9a78-4027-be86-b9a57870aee1",
       "disqualifiedRollbackVersionId": "bdc28ad2-e9ab-4383-bdc8-96511c13faca",
-      "wranglerDryRunFromCi": {
-        "runId": 46832165179,
-        "jobId": 143291680325,
-        "totalUploadKiB": 487.26,
-        "gzipKiB": 97.77,
-        "bindings": ["GATEWAY_DO", "ARTIFACTS_R2", "R2_MAX_TOTAL_BYTES", "R2_MAX_OBJECT_BYTES", "R2_MAX_OBJECT_COUNT", "R2_MAX_CLASS_A_MONTH", "R2_MAX_CLASS_B_MONTH", "R2_RETENTION_DAYS"]
-      },
-      "sqliteSchemaMigrationAdded": false
+      "matchesMainCiDeployRun45761859495": true,
+      "verifiedSecretBindingsNamesOnly": ["ADMIN_SECRET", "KAGGLE_API_TOKEN", "MASTER_SECRET"],
+      "verifiedBindings": ["GATEWAY_DO", "ARTIFACTS_R2", "R2_MAX_CLASS_A_MONTH", "R2_MAX_CLASS_B_MONTH", "R2_MAX_OBJECT_BYTES", "R2_MAX_OBJECT_COUNT", "R2_MAX_TOTAL_BYTES", "R2_RETENTION_DAYS"],
+      "migrationTag": "v1",
+      "sqliteSchemaMigrationAdded": false,
+      "ws1IncidentCloudflareCorrelation": {
+        "priorDisconnect1006Utc": "2026-12-02T07:21:45.938Z",
+        "wsUpgradeFetchUtc": "2026-12-02T07:21:49.129Z",
+        "doAlarmUtc": "2026-12-02T07:21:49.255Z",
+        "doWebSocketMessageErrorUtc": "2026-12-02T07:21:49.292Z",
+        "fencedClose1008Utc": "2026-12-02T07:21:49.389Z",
+        "fencedSessionId": "bd997635-606b-42af-839c-633fe6d6e34e"
+      }
     },
     "githubPreDeployAudit": {
       "status": "NO-GO",
@@ -125,6 +147,7 @@
     }
   },
   "rawLogs": [
+    "evidence/raw-logs/f09a-cloudflare-api-and-do-inventory.log",
     "evidence/raw-logs/f09a-task-inventory-and-gateway-probes.log",
     "evidence/raw-logs/f09a-github-ci-and-predeploy-audit.log",
     "evidence/raw-logs/f09a-ws2-baseline-and-non-impact.log"

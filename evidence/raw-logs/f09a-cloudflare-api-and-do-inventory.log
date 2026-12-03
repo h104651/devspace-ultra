@@ -1,0 +1,41 @@
+=== F09-A Live Cloudflare API, Rollback Version & DO SQLite Inventory (Read-Only) ===
+VerifiedAt: 2026-12-03T01:36:45Z (2026-12-03T09:36:45+08:00)
+AuthPrincipal: abdul.hsu.hk@gmail.com (user:b9eafe7933b27864ad739f9b238c7840)
+AccountId: b4f4081af9a6dd35043aa665c6c7ed44
+Worker: devspace-ultra-gateway
+DurableObjectNamespace: devspace-ultra-gateway_GatewayDurableObject (id=c287b91a8f0c4e5c8b2382f2162143b9, use_sqlite=true)
+DurableObjectSingleton: global-gateway-singleton-recovery-20260910 (doId=309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf, hasStoredData=true)
+
+--- 1. Live Active Deployment & Version Bindings ---
+ActiveDeploymentId: df5ca89a-9e6e-4479-9602-25eb9096a22e (created_on=2026-11-26T05:30:59.195362Z, source=wrangler, 100%)
+ActiveVersionId: 47035760-9a78-4027-be86-b9a57870aee1 (number=102, migration_tag=v1, compatibility_date=2024-09-23, nodejs_compat)
+PriorPostRotationVersions:
+  - #101: ad0efac6-e29a-40fa-b2c2-7d044f0df778 (2026-11-25T01:14:08.311727Z)
+  - #100: df129ec3-7980-42a6-ade7-3679a7859e6a (2026-11-24T05:40:29.156122Z, "Updated secret: ADMIN_SECRET")
+DisqualifiedPreRotationVersion:
+  - #99: bdc28ad2-e9ab-4383-bdc8-96511c13faca (2026-11-24T04:53:33.958483Z)
+VerifiedSecretBindings (names only): ADMIN_SECRET, KAGGLE_API_TOKEN, MASTER_SECRET
+VerifiedResourceBindings: GATEWAY_DO (GatewayDurableObject), ARTIFACTS_R2 (devspace-ultra-artifacts), R2_MAX_CLASS_A_MONTH=100000, R2_MAX_CLASS_B_MONTH=1000000, R2_MAX_OBJECT_BYTES=20971520, R2_MAX_OBJECT_COUNT=2000, R2_MAX_TOTAL_BYTES=2147483648, R2_RETENTION_DAYS=7
+
+--- 2. Live DO SQLite Read-Only Task Inventory (rows_written=0) ---
+ActiveTasks (queued, claimed, acknowledged, running, retrying): 0 rows (totalActiveLocal=0, totalTargeted=0, totalQuarantined=0)
+TotalHistoricalTasksByStatus:
+  - browser / cancelled: 1
+  - kaggle / failed: 2
+  - kaggle / succeeded: 13
+  - local / cancelled: 8
+  - local / failed: 33
+  - local / succeeded: 542
+  - swarm / cancelled: 1
+Devices:
+  - win11-arm64-node2 (Workstation-2, windows): status=online, lastConnectedAt=1796259727413 (2026-12-03T01:02:07.413Z), lastHeartbeatAt=1796261718557 (2026-12-03T01:35:18.557Z), revokedAt=null
+  - win11-arm64-workstation (Workstation-1, windows): status=offline, lastConnectedAt=1796196109292 (2026-12-02T07:21:49.292Z), lastHeartbeatAt=1796196109292 (2026-12-02T07:21:49.292Z), revokedAt=null
+
+--- 3. Live DO Audit Logs & Workers Observability Correlation (Workstation-1 2026-12-02 Incident) ---
+2026-12-02T06:08:19.161Z | AGENT_ERROR | session=f7668cf2-1475-4071-aeb9-aaa154557fcb | code=1006 | reason="Heartbeat timeout or revoked session"
+2026-12-02T06:08:29.529Z | AGENT_DISCONNECT | session=f7668cf2-1475-4071-aeb9-aaa154557fcb | code=1000 | reason="Heartbeat timeout"
+2026-12-02T07:21:45.938Z | AGENT_DISCONNECT | session=94568219-b36e-4502-a8d5-db5b340f5292 | code=1006 | reason="WebSocket disconnected without sending Close frame."
+2026-12-02T07:21:49.129Z | Worker/DO GET /ws/agent (stateless outcome=canceled, DO fetch outcome=ok)
+2026-12-02T07:21:49.255Z | DO alarm fired
+2026-12-02T07:21:49.292Z | DO error: Error handling WebSocket message in Durable Object: at GatewayDurableObject2.webSocketMessage (worker.js:11335:12)
+2026-12-02T07:21:49.389Z | AGENT_DISCONNECT | session=bd997635-606b-42af-839c-633fe6d6e34e | code=1008 | reason="Session fenced"
