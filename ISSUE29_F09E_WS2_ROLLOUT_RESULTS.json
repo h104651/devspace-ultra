@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "rolloutId": "F09-E-Workstation2-Production-Upgrade",
+  "repository": "h104651/devspace-ultra",
+  "issueNumber": 29,
+  "prNumber": 30,
+  "targetMainSha": "df8152f8fef9a6375f202b006ee3e0c3d9ee23cf",
+  "previousRollbackSha": "983bce1afe10c996632320c9a45a5573fdb71090",
+  "evidenceBranch": "evidence/issue29-arm64-acceptance",
+  "executedOnHostRole": "Workstation-2",
+  "hostName": "TESTPC",
+  "platformArch": "win32/arm64",
+  "nodeVersion": "v24.18.0",
+  "deviceId": "win11-arm64-node2",
+  "deviceName": "Workstation-2",
+  "soakWindow": {
+    "daemonStartedAtUtc": "2026-12-03T04:06:37.452Z",
+    "workerStartedAtUtc": "2026-12-03T04:06:38.089Z",
+    "finalCheckAtUtc": "2026-12-03T04:39:31.834Z",
+    "uptimeMs": 1975478,
+    "elapsedMinutes": 32.9,
+    "meetsMinimum30Minutes": true,
+    "faultInjectionAttempted": false
+  },
+  "overallVerdict": "PASS",
+  "gateway": {
+    "url": "https://devspace-ultra-gateway.abdul-hsu.workers.dev",
+    "accountId": "b4f4081af9a6dd35043aa665c6c7ed44",
+    "activeDeploymentId": "ebc0f281-7274-4486-bc60-1bf1b3a1bc3f",
+    "activeVersionNumber": 103,
+    "activeVersionId": "20a944b9-9492-42a8-8f72-5eb758bddcf0",
+    "rollbackVersionNumber": 102,
+    "rollbackVersionId": "47035760-9a78-4027-be86-b9a57870aee1",
+    "durableObjectNamespaceId": "c287b91a8f0c4e5c8b2382f2162143b9",
+    "durableObjectId": "309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf",
+    "redeployed": false
+  },
+  "preUpgradeChecks": {
+    "status": "PASS",
+    "workstation2InitialState": "online",
+    "workstation1InitialState": "online",
+    "initialLauncherPid": 19008,
+    "initialDaemonPid": 24320,
+    "initialWorkerPid": 4108,
+    "initialLockOwnerPid": 4108,
+    "controlAclVerified": true,
+    "scheduledTaskStateBeforeSwitch": "Running",
+    "activeTasks": 0,
+    "unconfirmedMutations": 0,
+    "killSwitchActive": false
+  },
+  "gracefulShutdown": {
+    "status": "PASS",
+    "stopScript": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\stop-agent.ps1",
+    "exitCode": 0,
+    "residualProcesses": 0,
+    "residualLocks": 0,
+    "scheduledTaskStateAfterStop": "Ready",
+    "gatewayDisconnectCode": 1000,
+    "gatewayDisconnectReason": "Agent shutting down gracefully"
+  },
+  "releaseBuildAndSwitch": {
+    "status": "PASS",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+    "rollbackReleaseDirRetained": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext",
+    "configDirRetained": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+    "buildCommand": "npm ci --ignore-scripts --no-audit --no-fund && npm run build",
+    "distCriticalExitCode": 0,
+    "distSemanticDiffCount": 0,
+    "taskBackupDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203",
+    "scheduledTaskUpdatedVia": "register-agent-task.ps1 -ReplaceExisting",
+    "deviceReRegistered": false,
+    "permissionsModified": false,
+    "locksForceDeleted": false,
+    "aclRelaxed": false,
+    "recoveryBudgetCleared": false
+  },
+  "readOnlyMcpVerification": {
+    "status": "PASS",
+    "allowRawShell": false,
+    "registeredCapabilitiesOnDo": [
+      "local:list_projects",
+      "local:project_status",
+      "local:git_status",
+      "local:read_file",
+      "local:list_directory",
+      "local:find_files",
+      "local:search_text",
+      "local:find_repositories"
+    ],
+    "gatewayPublicEndpoints": {
+      "healthHttp": 200,
+      "oauthAuthServerHttp": 200,
+      "oauthProtectedResourceMcpHttp": 200,
+      "unauthenticatedMcpPostHttp": 401
+    },
+    "configuredReadOnlyProjects": ["mcp-newpc-smoke", "sandbox", "astor-tuneup-nextgen"],
+    "positiveReadChecksPassed": true,
+    "negativeWriteExecEscapeChecksAllDenied": true,
+    "deniedCapabilities": [
+      { "capability": "local:write_file", "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN" },
+      { "capability": "local:patch_file", "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN" },
+      { "capability": "local:create_directory", "errorCode": "LOCAL_PROJECT_WRITE_FORBIDDEN" },
+      { "capability": "local:run_tests", "errorCode": "LOCAL_PROJECT_PERMISSION_DENIED" },
+      { "capability": "local:build_project", "errorCode": "LOCAL_PROJECT_PERMISSION_DENIED" },
+      { "capability": "local:raw_shell", "errorCode": "RAW_SHELL_DENIED" },
+      { "capability": "local:read_file (../../.env)", "errorCode": "LOCAL_PROJECT_PATH_ESCAPE" }
+    ]
+  },
+  "soakAcceptance": {
+    "releaseShaVerified": true,
+    "launcherPid": 47380,
+    "daemonPid": 49664,
+    "workerPid": 39340,
+    "lockOwnerPid": 39340,
+    "instanceId": "c0b4f0f8aeac901ba6f0f5f877381bf5",
+    "consecutiveRapidExits": 0,
+    "lastExitClassification": null,
+    "recoveryBudgetConsumed": false,
+    "policyRejectedObserved": false,
+    "checkpoints": [
+      {
+        "label": "T+0.2m",
+        "localUtc": "2026-12-03T04:06:51Z",
+        "daemonPid": 49664,
+        "workerPid": 39340,
+        "uptimeMs": 17356,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T04:06:49.894Z",
+        "recentAck": true,
+        "tcpLocalEndpoint": "[2001:b400:e30b:5a29:90d:f0f2:7d6c:e0a7]:50904",
+        "doWs2Status": "online",
+        "doWs1Status": "online",
+        "activeTasks": 0
+      },
+      {
+        "label": "T+2.1m",
+        "localUtc": "2026-12-03T04:08:42Z",
+        "daemonPid": 49664,
+        "workerPid": 39340,
+        "uptimeMs": 128207,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T04:08:39.827Z",
+        "recentAck": true,
+        "tcpLocalEndpoint": "[2001:b400:e30b:5a29:90d:f0f2:7d6c:e0a7]:50904",
+        "activeTasks": 0
+      },
+      {
+        "label": "T+11.4m",
+        "localUtc": "2026-12-03T04:17:56Z",
+        "daemonPid": 49664,
+        "workerPid": 39340,
+        "uptimeMs": 682712,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T04:17:50.906Z",
+        "recentAck": true,
+        "tcpLocalEndpoint": "192.168.183.243:58469",
+        "doWs2Status": "online",
+        "doWs2LastHeartbeatAt": 1796271480793,
+        "doWs1Status": "online",
+        "doWs1LastHeartbeatAt": 1796271474385,
+        "activeTasks": 0
+      },
+      {
+        "label": "T+21.6m",
+        "localUtc": "2026-12-03T04:28:11Z",
+        "daemonPid": 49664,
+        "workerPid": 39340,
+        "uptimeMs": 1297646,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T04:28:11.567Z",
+        "recentAck": true,
+        "tcpLocalEndpoint": "192.168.183.243:58469",
+        "doWs2Status": "online",
+        "doWs2LastHeartbeatAt": 1796272091346,
+        "doWs1Status": "online",
+        "doWs1LastHeartbeatAt": 1796272094969,
+        "activeTasks": 0
+      },
+      {
+        "label": "T+32.9m",
+        "localUtc": "2026-12-03T04:39:29Z",
+        "daemonPid": 49664,
+        "workerPid": 39340,
+        "uptimeMs": 1975478,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T04:39:31.834Z",
+        "recentAck": true,
+        "tcpLocalEndpoint": "192.168.183.243:58469",
+        "doWs2Status": "online",
+        "doWs2LastHeartbeatAt": 1796272771713,
+        "doWs1Status": "online",
+        "doWs1LastHeartbeatAt": 1796272775762,
+        "activeTasks": 0,
+        "checkStatusExitCode": 0
+      }
+    ],
+    "auditLogObservations": {
+      "ws2GracefulShutdown": {
+        "timestamp": 1796270753770,
+        "code": 1000,
+        "reason": "Agent shutting down gracefully"
+      },
+      "ws2SeamlessTransportReconnects": {
+        "count": 1,
+        "action": "AGENT_SESSION_SUPERSEDED",
+        "timestamp": 1796271050474,
+        "workerProcessRestarted": false,
+        "policyRejected": false
+      },
+      "doWatchdogClosingSocketAuditNoise": {
+        "ws2Count": 35,
+        "action": "SESSION_FENCED_REJECT",
+        "source": "watchdog",
+        "reason": "Session fenced",
+        "supersededSocketClosedAt": 1796272092220,
+        "zeroNoiseAfterClose": true
+      }
+    },
+    "workstation1Status": {
+      "modified": false,
+      "doStatus": "online",
+      "lastHeartbeatAt": 1796272775762
+    },
+    "healthMonitor": {
+      "installed": false,
+      "available": true,
+      "monitorScriptSyntaxCheckExitCode": 0,
+      "registerScriptPresent": true
+    },
+    "pr28Modified": false
+  },
+  "evidenceFiles": [
+    "ISSUE29_F09E_WS2_ROLLOUT_REPORT.md",
+    "ISSUE29_F09E_WS2_ROLLOUT_RESULTS.json",
+    "evidence/raw-logs/f09e-ws2-release-and-switch.log",
+    "evidence/raw-logs/f09e-ws2-readonly-mcp-verification.log",
+    "evidence/raw-logs/f09e-ws2-30m-soak.log",
+    "evidence/raw-logs/f09e-cloudflare-do-verification.log",
+    "evidence/raw-logs/f09e-ws2-task-pre-switch.sanitized.xml",
+    "evidence/raw-logs/f09e-ws2-task-post-switch.sanitized.xml",
+    "evidence/raw-logs/f09e-ws2-rollback-readiness.json"
+  ]
+}

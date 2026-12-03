@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "backupDirectory": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203",
+  "backedUpAt": "2026-12-03T12:05:50.2780441+08:00",
+  "hostName": "TESTPC",
+  "deviceId": "win11-arm64-node2",
+  "previousRelease": {
+    "sha": "983bce1afe10c996632320c9a45a5573fdb71090",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext",
+    "retained": true,
+    "serviceConfig": {
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext",
+      "configDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+      "logDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs",
+      "maxLogBytes": 10485760,
+      "maxLogFiles": 5,
+      "maxRapidRestarts": 5,
+      "shutdownTimeoutMs": 10000
+    }
+  },
+  "activeProductionRelease": {
+    "sha": "df8152f8fef9a6375f202b006ee3e0c3d9ee23cf",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+    "serviceConfig": {
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+      "configDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+      "logDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs",
+      "maxLogBytes": 10485760,
+      "maxLogFiles": 5,
+      "maxRapidRestarts": 5,
+      "shutdownTimeoutMs": 10000
+    }
+  },
+  "gateway": {
+    "activeVersionNumber": 103,
+    "activeVersionId": "20a944b9-9492-42a8-8f72-5eb758bddcf0",
+    "rollbackVersionNumber": 102,
+    "rollbackVersionId": "47035760-9a78-4027-be86-b9a57870aee1"
+  },
+  "rollbackSteps": [
+    "1. Run stop-agent.ps1 from C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext\\scripts\\windows and verify zero residual node processes and released lock.",
+    "2. Re-register DevSpaceUltra_LocalAgent using C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\register-agent-task.ps1 -ReplaceExisting (or restore DevSpaceUltra_LocalAgent.xml).",
+    "3. Run start-agent.ps1 and check-status.ps1 from devspace-ultra-983bce1\\vnext\\scripts\\windows."
+  ]
+}
