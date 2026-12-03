@@ -418,16 +418,64 @@ async function main() {
   const fenceRoot=path.join(root,'protected','agent-fence'),spoolRoot=path.join(root,'protected','agent-spool');
   const gatewayRoot=path.join(root,'protected','agent-gateway');
   for(const dir of [fenceRoot,spoolRoot,gatewayRoot]) fs.mkdirSync(dir);
-  const planner={tools:{node:tool},profiles:['node_version']};
+  // Phase 4: copy only the actual npm distribution bundled with the native
+  // hosted Node executable. Never use a fake npm wrapper, user npmrc, global
+  // package cache, network install, production credential or writable tool path.
+  const nodeDistribution=canon(path.dirname(process.execPath));
+  const npmSource=path.join(nodeDistribution,'node_modules','npm');
+  const npmWrapper=path.join(nodeDistribution,'npm.cmd');
+  const npmDestination=path.join(offline,'tools','node_modules','npm');
+  let stagedEntries=0,stagedBytes=0;
+  function copyNpmEntry(source,destination,depth=0) {
+    assert.ok(depth<=24 && ++stagedEntries<=20000,'Bundled npm staging bounds');
+    const info=fs.lstatSync(source);
+    assert.ok(!info.isSymbolicLink()&&canon(source).toLowerCase()===path.resolve(source).toLowerCase(),'Bundled npm reparse path denied');
+    if(info.isDirectory()) {
+      fs.mkdirSync(destination);
+      for(const name of fs.readdirSync(source)) copyNpmEntry(path.join(source,name),path.join(destination,name),depth+1);
+    } else {
+      assert.ok(info.isFile(),'Bundled npm nonregular file denied');
+      stagedBytes+=info.size;
+      assert.ok(stagedBytes<=128*1024*1024,'Bundled npm byte limit');
+      fs.copyFileSync(source,destination,fs.constants.COPYFILE_EXCL);
+    }
+  }
+  fs.mkdirSync(path.dirname(npmDestination));
+  copyNpmEntry(npmSource,npmDestination);
+  const stagedWrapper=path.join(offline,'tools','npm.cmd');
+  copyNpmEntry(npmWrapper,stagedWrapper);
+  const npmManifest=JSON.parse(fs.readFileSync(path.join(npmDestination,'package.json'),'utf8'));
+  assert.equal(npmManifest.name,'npm');
+  assert.match(npmManifest.version,/^[0-9]+\.[0-9]+\.[0-9]+/);
+  assert.ok(fs.existsSync(path.join(npmDestination,'bin','npm-cli.js')));
+  console.log('STAGED_REAL_NPM_DISTRIBUTION',process.arch,npmManifest.version,stagedEntries,stagedBytes);
+
+  // A dependency-free actual package, not a synthetic stdout-only profile.
+  // The child scripts alone create their approved, exclusive fresh outputs.
+  const fixtureInput={left:17,right:25};
+  const expectedBuild={schemaVersion:1,sum:42,product:425};
+  const expectedTest={schemaVersion:1,tests:2,passed:2,failed:0};
+  fs.writeFileSync(path.join(workspace,'package.json'),JSON.stringify({
+    name:'devspace-phase4-fixture',version:'1.0.0',private:true,
+    scripts:{build:'node --preserve-symlinks-main build.cjs',test:'node --preserve-symlinks-main test.cjs'}
+  }),{flag:'wx'});
+  fs.writeFileSync(path.join(workspace,'input.json'),JSON.stringify(fixtureInput),{flag:'wx'});
+  fs.writeFileSync(path.join(workspace,'logic.cjs'),"exports.calculate=(left,right)=>({sum:left+right,product:left*right});\n",{flag:'wx'});
+  fs.writeFileSync(path.join(workspace,'build.cjs'),
+    "const fs=require('node:fs');const {calculate}=require('./logic.cjs');const {left,right}=JSON.parse(fs.readFileSync('input.json','utf8'));fs.writeFileSync('build-result.json',JSON.stringify({schemaVersion:1,...calculate(left,right)}),{flag:'wx'});\n",{flag:'wx'});
+  fs.writeFileSync(path.join(workspace,'test.cjs'),
+    "const fs=require('node:fs');const assert=require('node:assert/strict');const {calculate}=require('./logic.cjs');assert.deepEqual(calculate(17,25),{sum:42,product:425});assert.deepEqual(calculate(-2,3),{sum:1,product:-6});fs.writeFileSync('test-result.json',JSON.stringify({schemaVersion:1,tests:2,passed:2,failed:0}),{flag:'wx'});\n",{flag:'wx'});
+  const planner={tools:{node:tool,npm:canon(stagedWrapper)},profiles:['node_version','npm_test','npm_build']};
+  const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
-    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts:{node_version:['stdout.txt']}});
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
-    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:[{actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId:'node_version',approvedArtifacts:['stdout.txt']}]});
+    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files}))});
   let agent;
   try {
     await gateway.start();
-    const dev=gateway.authManager.registerDevice('Native Artifact Agent','windows',['local:execute:test'],'native-artifact-device');
-    const project={projectId:'fixture',root:offline,permissions:{read:true,test:true,hostExecution:true,write:false},
+    const dev=gateway.authManager.registerDevice('Native Artifact Agent','windows',['local:execute:test','local:execute:build'],'native-artifact-device');
+    const project={projectId:'fixture',root:offline,permissions:{read:true,test:true,build:true,hostExecution:true,write:false},
       commands:planOfflineRunners(planner).commands};
     agent=new LocalAgentClient({gatewayUrl:'ws://127.0.0.1:'+gateway.httpServer.address().port+'/ws/agent',deviceId:dev.deviceId,
       token:dev.token,projects:[project],windowsJobRunnerPath:host,windowsAppContainerSid:sid,stagedArtifactBinding:binding,
@@ -441,11 +489,14 @@ async function main() {
       await new Promise(resolve=>setTimeout(resolve,50));
     }
     assert.ok(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision,'Agent must negotiate staged transfer');
-    const token=gateway.authManager.generateToken('native-artifact-client','client',['mcp:access','tasks:submit','tasks:read','local:execute:test']).token;
+    const token=gateway.authManager.generateToken('native-artifact-client','client',['mcp:access','tasks:submit','tasks:read','local:execute:test','local:execute:build']).token;
+    async function submitProfile(profileId) {
+    const output=approvedArtifacts[profileId][0];
+    assert.equal(fs.existsSync(path.join(workspace,output)),false,'Output must not exist before submission');
     const submission=await fetch('http://127.0.0.1:'+gateway.httpServer.address().port+'/mcp',{
       method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'local_staged_toolchain',
-        arguments:{targetDeviceId:dev.deviceId,clientRequestId:'native-artifact-run',projectId:'fixture',profileId:'node_version'}}})
+        arguments:{targetDeviceId:dev.deviceId,clientRequestId:'native-artifact-run-'+profileId,projectId:'fixture',profileId}}})
     });
     const submitted=await submission.json();
     assert.equal(submission.status,200,JSON.stringify(submitted));
@@ -456,16 +507,27 @@ async function main() {
     assert.equal(completed.timedOut,false);
     assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
     assert.equal(completed.task.artifacts.length,1);
-    assert.equal(gateway.artifactStore.getArtifactContent(completed.task.artifacts[0].id).toString().trim(),process.version);
-    assert.equal(fs.readFileSync(path.join(workspace,'stdout.txt'),'utf8').trim(),process.version);
+    const artifact=completed.task.artifacts[0];
+    const transferred=gateway.artifactStore.getArtifactContent(artifact.id);
+    const generated=fs.readFileSync(path.join(workspace,output));
+    assert.deepEqual(transferred,generated,'Transferred bytes must equal actual fresh child output');
+    assert.equal(artifact.sha256,crypto.createHash('sha256').update(generated).digest('hex'));
+    if(profileId==='node_version') assert.equal(generated.toString().trim(),process.version);
+    else assert.deepEqual(JSON.parse(generated.toString()),profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
     assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
     const ackDeadline=Date.now()+5000;
     while(agent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
     assert.equal(agent.hasInFlightTasks(),false,'Agent terminal ACK and cleanup must complete');
     assert.deepEqual(fs.readdirSync(spoolRoot),[]);
+    console.log('STAGED_REAL_PROFILE_MCP_ARTIFACT PASS',profileId,process.arch);
+    }
+    await submitProfile('node_version');
     console.log('STAGED_TOOLCHAIN_NATIVE_MCP_AGENT PASS',process.arch);
     console.log('STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS',process.arch);
+    await submitProfile('npm_test');
+    await submitProfile('npm_build');
+    console.log('PHASE4_REAL_NPM_TEST_BUILD_MCP PASS',process.arch,npmManifest.version);
   } finally {
     await agent?.stop({timeoutMs:3000});
     await gateway.stop();
