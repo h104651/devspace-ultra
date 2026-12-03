@@ -1,0 +1,198 @@
+{
+  "schemaVersion": 1,
+  "canaryId": "F09-D-Workstation1-Production-Canary-Upgrade",
+  "repository": "h104651/devspace-ultra",
+  "issueNumber": 29,
+  "prNumber": 30,
+  "targetMainSha": "df8152f8fef9a6375f202b006ee3e0c3d9ee23cf",
+  "previousRollbackSha": "983bce1afe10c996632320c9a45a5573fdb71090",
+  "evidenceBranch": "evidence/issue29-arm64-acceptance",
+  "executedOnHostRole": "Workstation-1",
+  "hostName": "TESTPC",
+  "platformArch": "win32/arm64",
+  "nodeVersion": "v22.23.2",
+  "deviceId": "win11-arm64-workstation",
+  "deviceName": "Workstation-1",
+  "canaryWindow": {
+    "daemonStartedAtUtc": "2026-12-03T02:24:33.559Z",
+    "workerStartedAtUtc": "2026-12-03T02:24:36.220Z",
+    "finalCheckAtUtc": "2026-12-03T02:57:23.188Z",
+    "elapsedMinutes": 32.8,
+    "meetsMinimum30Minutes": true,
+    "faultInjectionAttempted": false
+  },
+  "overallVerdict": "PASS",
+  "gateway": {
+    "url": "https://devspace-ultra-gateway.abdul-hsu.workers.dev",
+    "accountId": "b4f4081af9a6dd35043aa665c6c7ed44",
+    "activeDeploymentId": "ebc0f281-7274-4486-bc60-1bf1b3a1bc3f",
+    "activeVersionNumber": 103,
+    "activeVersionId": "20a944b9-9492-42a8-8f72-5eb758bddcf0",
+    "rollbackVersionNumber": 102,
+    "rollbackVersionId": "47035760-9a78-4027-be86-b9a57870aee1",
+    "durableObjectNamespaceId": "c287b91a8f0c4e5c8b2382f2162143b9",
+    "durableObjectId": "309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf",
+    "redeployed": false
+  },
+  "preUpgradeChecks": {
+    "status": "PASS",
+    "workstation1InitialState": "offline",
+    "runningDaemonOrWorkerProcs": 0,
+    "residualLocks": 0,
+    "controlAclVerified": true,
+    "controlRecordsAbsent": true,
+    "scheduledTaskStateBeforeSwitch": "Ready",
+    "queuedReadOnlyTask": {
+      "taskId": "task-571ca61e14f6a4b9",
+      "capability": "local:project_status",
+      "requiredScope": "local:read",
+      "targetDeviceId": "win11-arm64-workstation",
+      "statusBeforeSwitch": "queued"
+    },
+    "otherActiveTasks": 0,
+    "runningMutationTasks": 0,
+    "workstation2InitialState": "online"
+  },
+  "releaseBuildAndSwitch": {
+    "status": "PASS",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+    "rollbackReleaseDirRetained": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext",
+    "configDirRetained": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+    "buildCommand": "npm ci --ignore-scripts --no-audit --no-fund && npm run build",
+    "distCriticalExitCode": 0,
+    "distSemanticDiffCount": 0,
+    "taskBackupDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203",
+    "scheduledTaskUpdatedVia": "register-agent-task.ps1 -ReplaceExisting",
+    "deviceReRegistered": false,
+    "permissionsModified": false,
+    "locksForceDeleted": false,
+    "aclRelaxed": false,
+    "recoveryBudgetCleared": false
+  },
+  "canaryAcceptance": {
+    "releaseShaVerified": true,
+    "daemonPid": 21344,
+    "workerPid": 11380,
+    "lockOwnerPid": 11380,
+    "instanceId": "6666c5fe379c8612638321d7716d9f12",
+    "consecutiveRapidExits": 0,
+    "lastExitClassification": null,
+    "recoveryBudgetConsumed": false,
+    "policyRejectedObserved": false,
+    "queuedTaskCompletion": {
+      "taskId": "task-571ca61e14f6a4b9",
+      "status": "succeeded",
+      "attemptCount": 1,
+      "attemptId": "attempt-1-21d017fb",
+      "claimedBy": "win11-arm64-workstation",
+      "startedAt": 1796264640032,
+      "completedAt": 1796264646309,
+      "duplicateExecution": false
+    },
+    "checkpoints": [
+      {
+        "label": "T+0.5m",
+        "localUtc": "2026-12-03T02:25:10Z",
+        "daemonPid": 21344,
+        "workerPid": 11380,
+        "uptimeMs": 35383,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "recentAck": true,
+        "doWs1Status": "online",
+        "doWs2Status": "online",
+        "activeTasks": 0
+      },
+      {
+        "label": "T+11.4m",
+        "localUtc": "2026-12-03T02:35:52Z",
+        "daemonPid": 21344,
+        "workerPid": 11380,
+        "uptimeMs": 686375,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "recentAck": true,
+        "tcpLocalPort": 59849,
+        "doWs1Status": "online",
+        "doWs2Status": "online",
+        "activeTasks": 0
+      },
+      {
+        "label": "T+22.0m",
+        "localUtc": "2026-12-03T02:46:27Z",
+        "daemonPid": 21344,
+        "workerPid": 11380,
+        "uptimeMs": 1319134,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "recentAck": true,
+        "tcpLocalPort": 59849,
+        "doWs1Status": "online",
+        "doWs2Status": "online",
+        "activeTasks": 0
+      },
+      {
+        "label": "T+31.9m",
+        "localUtc": "2026-12-03T02:56:24Z",
+        "daemonPid": 21344,
+        "workerPid": 11380,
+        "uptimeMs": 1917056,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "recentAck": true,
+        "tcpLocalPort": 49255,
+        "doWs1Status": "online",
+        "doWs1LastHeartbeatAt": 1796266549405,
+        "doWs2Status": "online",
+        "doWs2LastHeartbeatAt": 1796266550084,
+        "activeTasks": 0
+      },
+      {
+        "label": "T+32.8m",
+        "localUtc": "2026-12-03T02:57:23Z",
+        "daemonPid": 21344,
+        "workerPid": 11380,
+        "heartbeatState": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-03T02:57:14.621Z",
+        "recentAck": true,
+        "checkStatusExitCode": 0
+      }
+    ],
+    "auditLogObservations": {
+      "ws1SeamlessTransportReconnects": {
+        "count": 3,
+        "action": "AGENT_SESSION_SUPERSEDED",
+        "timestamps": [1796266269038, 1796266319393],
+        "workerProcessRestarted": false,
+        "policyRejected": false,
+        "canResumeSessionUsed": true
+      },
+      "doWatchdogClosingSocketAuditNoise": {
+        "ws1Count": 17,
+        "ws2Count": 45,
+        "action": "SESSION_FENCED_REJECT",
+        "source": "watchdog",
+        "reason": "Session fenced",
+        "note": "Emitted every 30s alarm against superseded/closing WebSocket attachments still in ctx.getWebSockets(); active worker PID 11380 remained online and unaffected."
+      }
+    },
+    "workstation2Status": {
+      "modified": false,
+      "doStatus": "online",
+      "lastHeartbeatAt": 1796266550084
+    },
+    "healthMonitor": {
+      "installed": false,
+      "available": true,
+      "monitorScriptSyntaxCheckExitCode": 0,
+      "registerScriptPresent": true
+    },
+    "pr28Modified": false
+  },
+  "evidenceFiles": [
+    "ISSUE29_F09D_WS1_CANARY_REPORT.md",
+    "ISSUE29_F09D_WS1_CANARY_RESULTS.json",
+    "evidence/raw-logs/f09d-ws1-release-and-switch.log",
+    "evidence/raw-logs/f09d-ws1-canary-30m-soak.log",
+    "evidence/raw-logs/f09d-cloudflare-do-verification.log",
+    "evidence/raw-logs/f09d-ws1-task-pre-switch.sanitized.xml",
+    "evidence/raw-logs/f09d-ws1-task-post-switch.sanitized.xml",
+    "evidence/raw-logs/f09d-ws1-rollback-readiness.json"
+  ]
+}
