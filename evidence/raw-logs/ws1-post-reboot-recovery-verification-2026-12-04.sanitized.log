@@ -1,0 +1,121 @@
+=== Workstation-1 Post-Reboot Audit, Backup & Recovery Verification ===
+ReleaseSHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+DeviceId: win11-arm64-workstation
+DeviceHash: 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5
+
+--- 1. Pre-Recovery Residual Records & Process Check (2026-12-04T14:49+08:00) ---
+Processes matching PID 21344 or 11380: None
+Processes matching devspace|agent-daemon|agent-cli|launch-daemon: None (PID reuse excluded)
+Session Recovery Budget (9d966232...session-recovery.json): Absent (first-use state, preserved untouched)
+
+Residual Records Inspected (secrets redacted):
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...daemon.lock
+    {"daemonPid":21344,"deviceId":"win11-arm64-workstation","instanceId":"6666c5fe379c8612638321d7716d9f12","startedAt":1796264673611}
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...control.json
+    {"daemonPid":21344,"agentPid":11380,"deviceId":"win11-arm64-workstation","user":"<USER>","ipcEndpoint":"<USER_HOME>\\.devspace-ultra\\agent-control\\9d966232...6666c5fe379c8612638321d7716d9f12.ipc","ipcTransport":"mailbox","instanceId":"6666c5fe379c8612638321d7716d9f12","ipcSecret":"<REDACTED>","releaseDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-df8152f\\vnext","configDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-config","lockPath":"<USER_HOME>\\.devspace-ultra\\agent-locks\\9d966232...lock","startedAt":1796264674793}
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...health.json
+    {"version":1,"deviceId":"win11-arm64-workstation","instanceId":"6666c5fe379c8612638321d7716d9f12","daemonPid":21344,"workerPid":11380,"phase":"WORKER_RUNNING","reason":"LOCAL_LOCK_CONFIRMED","exitCode":null,"recordedAt":"2026-12-03T02:24:40.735Z"}
+  - <USER_HOME>\.devspace-ultra\agent-locks\9d966232...lock
+    {"pid":11380,"deviceId":"win11-arm64-workstation","startedAt":1796264676569,"nonce":"ab1dae78-c034-4336-a4f2-db1306376612"}
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...6666c5fe379c8612638321d7716d9f12.ipc (empty mailbox dir, ChildCount=0)
+
+--- 2. ACL-Protected Audit Backup Archival (2026-12-04T14:53+08:00) ---
+BackupDir: <USER_HOME>\AppData\Local\devspace-ultra-backups\post-reboot-audit-20261204-1453
+BackupDir ACL (verified via Windows PowerShell 5.1 ipc-private-acl.ps1):
+  Owner: <USER_PRINCIPAL>
+  AreAccessRulesProtected: True
+  DACL: NT AUTHORITY\SYSTEM (FullControl), BUILTIN\Administrators (FullControl), <USER_PRINCIPAL> (FullControl)
+Moved Files (all verified via ipc-private-acl.ps1 -Kind File):
+  - agent-control\9d966232...daemon.lock
+  - agent-control\9d966232...control.json
+  - agent-control\9d966232...health.json
+  - agent-control\9d966232...6666c5fe379c8612638321d7716d9f12.ipc
+  - agent-locks\9d966232...lock
+Pre-start ipc-control.js status: CONTROL_NOT_FOUND
+
+--- 3. Preserved Configuration Verification ---
+<USER_HOME>\AppData\Local\devspace-ultra-config\.env (579 bytes, LastWrite 2026-11-25 16:08:19):
+  GATEWAY_URL=wss://<PROD_GATEWAY_HOST>/ws/agent
+  AGENT_ID=win11-arm64-workstation
+  AGENT_NAME=Workstation-1
+  AGENT_TOKEN=<REDACTED len=378>
+  LOCAL_PROJECTS_CONFIG=projects.json
+  ALLOW_RAW_SHELL=false
+<USER_HOME>\AppData\Local\devspace-ultra-config\projects.json (1845 bytes, LastWrite 2026-09-24 15:18:50): 6 authorized projects preserved.
+
+--- 4. Recovery Execution & Verification (2026-12-04T14:53-14:55+08:00) ---
+$ powershell -NoProfile -ExecutionPolicy Bypass -File "<USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\start-agent.ps1"
+[RUNNING] Device: win11-arm64-workstation | Daemon PID: 38748 | Agent PID: 60064 | Lock Owner Verified: True
+Exit Code: 0
+
+Active Process Chain (Win32_Process):
+  - wscript.exe (PID 60300, Parent 2780) -> launch-daemon.vbs
+  - node.exe (PID 38748, Parent 60300) -> agent-daemon.js
+  - node.exe (PID 60064, Parent 38748) -> agent-cli.js --supervised-recovery-delay-ms 0
+
+$ powershell -NoProfile -ExecutionPolicy Bypass -File "<USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\check-status.ps1"
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-workstation | Name: Workstation-1 | Daemon: 38748 | Agent: 60064 | Lock owner: 60064
+Log: <USER_HOME>\AppData\Local\devspace-ultra-config\logs\agent-daemon.log
+[GATEWAY_ACK_RECENT] 2026-12-04T06:54:16.693Z | Age: 7497 ms
+(Follow-up re-check: [GATEWAY_ACK_RECENT] 2026-12-04T06:55:16.724Z | Age: 2395 ms)
+Exit Code: 0
+
+$ node "<USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\ipc-control.js" status --device-id win11-arm64-workstation --json
+{"ok":true,"daemonPid":38748,"startedAt":1796367212019,"agentPid":60064,"deviceId":"win11-arm64-workstation","instanceId":"4557ce2931fff82b4d47936742af0035","agentName":"Workstation-1","releaseDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-df8152f\\vnext","configDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-config","logFile":"<USER_HOME>\\AppData\\Local\\devspace-ultra-config\\logs\\agent-daemon.log","lockPath":"<USER_HOME>\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock","lockExists":true,"lockOwnerPid":60064,"isTerminating":false,"consecutiveRapidExits":0,"lastExitClassification":null,"gatewayConnection":{"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-04T06:54:16.693Z","ageMs":8554,"recentAck":true},"uptimeMs":53229}
+
+Outbound TCP Connection (PID 60064):
+  10.2.0.2:51123 -> 172.67.136.236:443 (Established) — Single valid outbound connection
+
+--- 5. Sanitized agent-daemon.log Excerpt (2026-12-03T02:24Z - 2026-12-04T06:53Z) ---
+[2026-12-03T02:24:33.559Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-03T02:24:33.568Z] Release Directory  : <USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext
+[2026-12-03T02:24:33.568Z] Config Directory   : <USER_HOME>\AppData\Local\devspace-ultra-config
+[2026-12-03T02:24:33.569Z] Log Directory      : <USER_HOME>\AppData\Local\devspace-ultra-config\logs
+[2026-12-03T02:24:33.569Z] Device ID          : win11-arm64-workstation
+[2026-12-03T02:24:33.608Z] Device Name        : Workstation-1
+[2026-12-03T02:24:34.800Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-03T02:24:36.198Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-12-03T02:24:36.220Z] [DAEMON] Agent worker started with PID: 11380
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <USER_HOME>\AppData\Local\devspace-ultra-config
+Projects Config    : <USER_HOME>\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=11380)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-03T02:24:40.732Z] [DAEMON] Lock ownership confirmed for PID 11380 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
+[2026-12-03T09:40:44.681Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-03T09:40:44.748Z] Release Directory  : <USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext
+[2026-12-03T09:40:44.749Z] Config Directory   : <USER_HOME>\AppData\Local\devspace-ultra-config
+[2026-12-03T09:40:44.749Z] Log Directory      : <USER_HOME>\AppData\Local\devspace-ultra-config\logs
+[2026-12-03T09:40:44.749Z] Device ID          : win11-arm64-workstation
+[2026-12-03T09:40:44.750Z] Device Name        : Workstation-1
+[2026-12-03T09:40:44.770Z] [DAEMON][FAIL_CLOSED] Duplicate or unreconciled daemon owner record. Operator audit required.
+[2026-12-04T06:53:31.784Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-04T06:53:31.785Z] Release Directory  : <USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext
+[2026-12-04T06:53:31.785Z] Config Directory   : <USER_HOME>\AppData\Local\devspace-ultra-config
+[2026-12-04T06:53:31.785Z] Log Directory      : <USER_HOME>\AppData\Local\devspace-ultra-config\logs
+[2026-12-04T06:53:31.785Z] Device ID          : win11-arm64-workstation
+[2026-12-04T06:53:31.785Z] Device Name        : Workstation-1
+[2026-12-04T06:53:32.021Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-04T06:53:32.220Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock)...
+[2026-12-04T06:53:32.234Z] [DAEMON] Agent worker started with PID: 60064
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://<PROD_GATEWAY_HOST>/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : <USER_HOME>\AppData\Local\devspace-ultra-config
+Projects Config    : <USER_HOME>\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=60064)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-04T06:53:35.532Z] [DAEMON] Lock ownership confirmed for PID 60064 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).

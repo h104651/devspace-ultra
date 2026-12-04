@@ -1,0 +1,46 @@
+=== Workstation-1 Post-Reboot Windows Events & Scheduled Task Snapshot ===
+CapturedAt: 2026-12-04T14:48:40+08:00 (2026-12-04T06:48:40Z)
+Host: TESTPC (Workstation-1, win32/arm64)
+UserPrincipal: <USER_PRINCIPAL>
+
+--- 1. Win32_OperatingSystem ---
+LastBootUpTime: 12/03/2026 17:39:32
+
+--- 2. Scheduled Task: DevSpaceUltra_LocalAgent ---
+TaskName          : DevSpaceUltra_LocalAgent
+TaskPath          : \
+State             : Ready
+Enabled           : True
+Trigger           : MSFT_TaskLogonTrigger (Delay: PT10S, UserId: <USER_PRINCIPAL>)
+Execute           : C:\Windows\System32\wscript.exe
+Arguments         : "<USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\launch-daemon.vbs"
+WorkingDirectory  : <USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows
+LastRunTime       : 2026-12-03 17:40:35 +08:00
+LastTaskResult    : 0
+NumberOfMissedRuns: 0
+Other DevSpace Tasks: None (DevSpaceUltra_HealthMonitor not installed)
+
+--- 3. TaskScheduler Operational Log Status ---
+LogName     : Microsoft-Windows-TaskScheduler/Operational
+IsEnabled   : False
+RecordCount : (null)
+
+--- 4. System Event Log (Filtered: Kernel-General / Kernel-Power / EventLog / User32) ---
+2026-12-03 17:39:35 +08:00 | Id=1074 | User32
+  Process C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe
+  initiated restart of computer TESTPC on behalf of <USER_PRINCIPAL>.
+  Reason: Other (Unplanned) | Reason Code: 0x0 | Shutdown Type: Restart
+2026-12-03 17:39:45 +08:00 | Id=6006 | EventLog
+  The Event log service was stopped.
+2026-12-03 17:39:52 +08:00 | Id=13   | Microsoft-Windows-Kernel-General
+  The operating system is shutting down at system time 2026-12-03T09:39:52.877762700Z.
+2026-12-03 17:40:00 +08:00 | Id=12   | Microsoft-Windows-Kernel-General
+  The operating system started at system time 2026-12-03T09:39:59.355589400Z.
+2026-12-03 17:40:19 +08:00 | Id=6009 | EventLog
+  Microsoft (R) Windows (R) 10.00. 28000 Multiprocessor Free.
+2026-12-03 17:40:19 +08:00 | Id=6005 | EventLog
+  The Event log service was started.
+2026-12-03 17:40:53 +08:00 | Id=1    | Microsoft-Windows-Kernel-General
+  System time changed from 2026-12-03T09:41:20.492548900Z to 2026-12-03T09:40:53.938887200Z (Time Delta: -26553 ms, svchost.exe PID 3016).
+  (Note: Explains Win32_OperatingSystem.LastBootUpTime = 17:39:32 vs pre-sync boot event 17:40:00.)
+  No Event ID 41 (Kernel-Power) or Event ID 6008 (unexpected shutdown) entries observed.

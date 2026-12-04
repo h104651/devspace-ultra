@@ -1,0 +1,31 @@
+=== Workstation-1 Post-Reboot Cloudflare Gateway & DO SQLite Inventory (Read-Only, rows_written=0) ===
+Worker: devspace-ultra-gateway
+ActiveDeploymentId: ebc0f281-7274-4486-bc60-1bf1b3a1bc3f (100% -> Version #103: 20a944b9-9492-42a8-8f72-5eb758bddcf0, created_on=2026-12-03T01:48:02.99742Z)
+DurableObjectNamespace: devspace-ultra-gateway_GatewayDurableObject (id=c287b91a8f0c4e5c8b2382f2162143b9, use_sqlite=true)
+DurableObjectSingleton: global-gateway-singleton-recovery-20260910 (doId=309a744cd06c3d99968da020b8bae993a03052fb4b17087fd36fdad01e0499cf)
+PublicHealthCheck: GET https://<PROD_GATEWAY_HOST>/health -> HTTP 200 {"ok":true}
+
+--- 1. Pre-Recovery Read-Only Inventory (2026-12-04T06:51Z - 06:52Z, rows_written=0) ---
+Devices (secret/tokenHash columns excluded):
+  - win11-arm64-node2 (Workstation-2, windows): status=online, lastConnectedAt=1796366436095, lastHeartbeatAt=1796367116626, revokedAt=null
+  - win11-arm64-workstation (Workstation-1, windows): status=offline, lastConnectedAt=1796283912817 (2026-12-03T07:45:12.817Z), lastHeartbeatAt=1796290722714 (2026-12-03T09:38:42.714Z), revokedAt=null
+kill_switch_state: [] (inactive)
+ActiveTasks (status IN ('queued','claimed','acknowledged','running','retrying')): 1 row
+  - taskId=task-1dfcf99abf746e4e, backend=local, capability=local:list_projects, requiredScope=local:read, status=queued, targetDeviceId=win11-arm64-workstation, createdAt=1796356224413 (2026-12-04T03:50:24.413Z), updatedAt=1796356224413, startedAt=null, completedAt=null, activeAttemptId=null, attemptsJson=[]
+Other active/claimed/running/retrying or unconfirmed mutation tasks: 0 rows
+Tasks Summary: browser/cancelled=1, kaggle/failed=2, kaggle/succeeded=13, local/cancelled=8, local/failed=33, local/queued=1, local/succeeded=553, swarm/cancelled=1
+Relevant Audit Logs (Workstation-1 since 2026-12-03T09:38Z):
+  - 1796290730325 (2026-12-03T09:38:50.325Z) | win11-arm64-workstation | AGENT_DISCONNECT | SUCCESS | {"sessionId":"475fe711-a7dd-49fe-97e3-e29d78ec0f9a","code":1006,"reason":"WebSocket disconnected without sending Close frame."}
+  - 1796356220287 (2026-12-04T03:50:20.287Z) | chatgpt_client_92081740-c4f1-471d-bcda-9d502fd2a629 | TASK_SUBMIT_DENIED | DENY | AMBIGUOUS_DEVICE_TARGET (connectedDevices=["win11-arm64-node2"])
+  - 1796356220594 (2026-12-04T03:50:20.594Z) | chatgpt_client_92081740-c4f1-471d-bcda-9d502fd2a629 | TASK_SUBMIT_DENIED | DENY | AMBIGUOUS_DEVICE_TARGET (connectedDevices=["win11-arm64-node2"])
+  - 1796356224413 (2026-12-04T03:50:24.413Z) | chatgpt_client_92081740-c4f1-471d-bcda-9d502fd2a629 | TASK_SUBMIT | SUCCESS | task-1dfcf99abf746e4e (local:read)
+
+--- 2. Post-Recovery Read-Only Verification (2026-12-04T06:54Z, rows_written=0) ---
+Devices:
+  - win11-arm64-node2 (Workstation-2, windows): status=online, lastConnectedAt=1796366436095, lastHeartbeatAt=1796367256738, revokedAt=null (untouched)
+  - win11-arm64-workstation (Workstation-1, windows): status=online, lastConnectedAt=1796367213730 (2026-12-04T06:53:33.730Z), lastHeartbeatAt=1796367263754 (2026-12-04T06:54:23.754Z), revokedAt=null
+Queued Task Resolution:
+  - taskId=task-1dfcf99abf746e4e, backend=local, capability=local:list_projects, requiredScope=local:read, status=succeeded, targetDeviceId=win11-arm64-workstation, createdAt=1796356224413, updatedAt=1796367216998, startedAt=1796367216998, completedAt=1796367216998, activeAttemptId=null
+  - attemptsJson: [{"id":"attempt-1-4bb6ccb9","attemptNumber":1,"status":"succeeded","claimedBy":"win11-arm64-workstation","claimedAt":1796367216736,"acknowledgedAt":1796367216997,"startedAt":1796367216998,"completedAt":1796367216998}]
+ActiveTasks (queued/claimed/acknowledged/running/retrying): 0 rows
+Audit Logs (timestamp >= 1796367180000): 0 error/fencing/superseded events
