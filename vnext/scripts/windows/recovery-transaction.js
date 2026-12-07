@@ -674,7 +674,7 @@ function cleanupVerifiedDeadPosixSocket(controlDir, deviceHash, controlData, exp
 
     const base = path.basename(resolved);
     if (path.dirname(resolved) !== resolvedControlDir ||
-        !/^[a-f0-9]{12}-[a-f0-9]{16}\.sock$/.test(base) ||
+        !/^[a-z0-9_-]{1,64}-[a-f0-9]{16}\.sock$/.test(base) ||
         !base.endsWith(expectedSuffix)) {
       throw new Error('IPC_SOCKET_PATH_INVALID');
     }
