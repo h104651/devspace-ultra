@@ -39,6 +39,7 @@ const ws_1 = require("ws");
 const scope_checker_1 = require("../security/scope-checker");
 const capabilities_1 = require("../local-agent/capabilities");
 const connection_health_policy_1 = require("./connection-health-policy");
+const recovery_authority_1 = require("./recovery-authority");
 class ConnectionManager {
     agents = new Map();
     sockets = new Map();
@@ -46,11 +47,145 @@ class ConnectionManager {
     killSwitch;
     auditLogger;
     taskStore;
-    constructor(authManager, killSwitch, auditLogger, taskStore) {
+    recoveryStore;
+    constructor(authManager, killSwitch, auditLogger, taskStore, recoveryStore) {
         this.authManager = authManager;
         this.killSwitch = killSwitch;
         this.auditLogger = auditLogger;
         this.taskStore = taskStore;
+        this.recoveryStore = recoveryStore || new recovery_authority_1.FileRecoveryReservationStore();
+    }
+    handleRecoveryPreflight(rawToken, body) {
+        const val = this.authManager.validateToken(rawToken);
+        if (!val.valid || !val.payload || val.payload.type !== 'device') {
+            return { status: 401, body: { admitted: false, error: `AUTH_FAILED: ${val.error || 'Device token required'}` } };
+        }
+        const authoritativeDeviceId = val.payload.subjectId;
+        const parsed = (0, recovery_authority_1.parseRecoveryPreflightRequest)(body, authoritativeDeviceId);
+        if (!parsed.ok) {
+            return { status: parsed.status, body: { admitted: false, error: parsed.error } };
+        }
+        const ks = this.killSwitch.getState();
+        if (ks.globalEmergencyStop || ks.disableLocalAgentExecution ||
+            this.killSwitch.isDeviceRevoked(authoritativeDeviceId) ||
+            this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
+            return { status: 403, body: { admitted: false, reason: 'DEVICE_REVOKED_OR_KILL_SWITCH' } };
+        }
+        const now = Date.now();
+        const oldAgent = this.agents.get(authoritativeDeviceId);
+        if (oldAgent && oldAgent.socket.readyState === ws_1.WebSocket.OPEN && (0, connection_health_policy_1.isSessionHealthy)(oldAgent, now, connection_health_policy_1.HEARTBEAT_TTL_MS)) {
+            return { status: 409, body: { admitted: false, reason: 'ACTIVE_SESSION_EXISTS' } };
+        }
+        if (oldAgent) {
+            this.agents.delete(authoritativeDeviceId);
+            this.sockets.delete(oldAgent.socket);
+            this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, oldAgent.sessionId, 'Stale session evicted during recovery preflight');
+            try {
+                oldAgent.socket.close(1000, 'Stale session evicted');
+            }
+            catch { }
+        }
+        this.taskStore.recoverStaleTasks();
+        const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(this.taskStore.listTasks({ backend: 'local' }), authoritativeDeviceId);
+        if (!eligibility.eligible) {
+            return {
+                status: 409,
+                body: {
+                    admitted: false,
+                    reason: eligibility.reason,
+                    blockingTaskIds: eligibility.blockingTaskIds
+                }
+            };
+        }
+        const tokenHash = (0, recovery_authority_1.sha256Hex)(rawToken);
+        const tokenId = val.payload.tokenId;
+        const existing = this.recoveryStore.get(authoritativeDeviceId);
+        const ticket = (0, recovery_authority_1.mintRecoveryTicket)();
+        let nextReservation;
+        if (parsed.phase === 'renew') {
+            if (!existing || existing.status !== 'reserved' ||
+                now > (0, recovery_authority_1.getReservationFenceExpiry)(existing) ||
+                existing.recoveryEpoch !== parsed.recoveryEpoch ||
+                existing.tokenId !== tokenId || existing.tokenHash !== tokenHash ||
+                existing.previousInstanceId !== parsed.previousInstanceId ||
+                existing.newInstanceId !== parsed.newInstanceId ||
+                existing.previousBootFingerprint !== parsed.previousBootFingerprint ||
+                existing.currentBootFingerprint !== parsed.currentBootFingerprint) {
+                return { status: 409, body: { admitted: false, reason: 'RECOVERY_RESERVATION_NOT_RENEWABLE' } };
+            }
+            if (existing.renewalCount >= recovery_authority_1.MAX_RECOVERY_TICKET_RENEWALS) {
+                return { status: 409, body: { admitted: false, reason: 'RECOVERY_RENEWAL_LIMIT_EXCEEDED' } };
+            }
+            nextReservation = {
+                ...existing,
+                ticketHash: (0, recovery_authority_1.sha256Hex)(ticket),
+                nonce: parsed.nonce,
+                issuedAt: now,
+                expiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                fenceExpiresAt: Math.max((0, recovery_authority_1.getReservationFenceExpiry)(existing), now + recovery_authority_1.RECOVERY_TICKET_TTL_MS),
+                renewalCount: existing.renewalCount + 1
+            };
+        }
+        else {
+            const fenceCheck = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(existing, now);
+            if (fenceCheck.blocked && existing) {
+                const sup = parsed.supersedeInterruptedRecovery;
+                const canSupersede = !!sup &&
+                    sup.interruptedInstanceId === existing.newInstanceId &&
+                    sup.recoveryEpoch === existing.recoveryEpoch &&
+                    sup.recoveryNonce === existing.nonce;
+                if (!canSupersede) {
+                    return { status: 409, body: { admitted: false, reason: 'ACTIVE_RECOVERY_RESERVATION_EXISTS' } };
+                }
+            }
+            const cooldownMs = parsed.cooldownDelayMs || 0;
+            nextReservation = {
+                deviceId: authoritativeDeviceId,
+                recoveryEpoch: (existing?.recoveryEpoch || 0) + 1,
+                ticketHash: (0, recovery_authority_1.sha256Hex)(ticket),
+                nonce: parsed.nonce,
+                tokenId,
+                tokenHash,
+                previousInstanceId: parsed.previousInstanceId,
+                newInstanceId: parsed.newInstanceId,
+                previousBootFingerprint: parsed.previousBootFingerprint,
+                currentBootFingerprint: parsed.currentBootFingerprint,
+                issuedAt: now,
+                expiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                fenceExpiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS + cooldownMs,
+                renewalCount: 0,
+                status: 'reserved'
+            };
+        }
+        this.recoveryStore.set(authoritativeDeviceId, nextReservation);
+        this.auditLogger.log({
+            actor: authoritativeDeviceId,
+            actorType: 'device',
+            action: 'AGENT_RECOVERY_PREFLIGHT',
+            result: 'SUCCESS',
+            details: {
+                phase: parsed.phase,
+                recoveryEpoch: nextReservation.recoveryEpoch,
+                previousInstanceId: nextReservation.previousInstanceId,
+                newInstanceId: nextReservation.newInstanceId,
+                expiresAt: nextReservation.expiresAt,
+                fenceExpiresAt: nextReservation.fenceExpiresAt
+            }
+        });
+        return {
+            status: 200,
+            body: {
+                admitted: true,
+                deviceId: authoritativeDeviceId,
+                recoveryTicket: ticket,
+                recoveryEpoch: nextReservation.recoveryEpoch,
+                recoveryNonce: nextReservation.nonce,
+                expiresAt: nextReservation.expiresAt,
+                fenceExpiresAt: nextReservation.fenceExpiresAt,
+                ttlMs: recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                renewalCount: nextReservation.renewalCount
+            }
+        };
     }
     handleConnection(socket, ip) {
         let authenticatedDeviceId;
@@ -166,6 +301,75 @@ class ConnectionManager {
                 socket.close(1008, reconnectIdentity ? 'Duplicate active device instance' : 'Duplicate active device session');
                 return;
             }
+            const now = Date.now();
+            const recoveryClaim = (0, recovery_authority_1.extractRecoveryTicketClaim)(msg);
+            const currentReservation = this.recoveryStore.get(authoritativeDeviceId);
+            let consumedReservation;
+            let recoveryCommitPending = false;
+            let recoveryEpoch;
+            let recoveryNewInstanceId;
+            if (recoveryClaim.present) {
+                if (!recoveryClaim.valid || !recoveryClaim.claim) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: `RECOVERY_REJECTED: ${recoveryClaim.reason}` }));
+                    socket.close(1008, recoveryClaim.reason);
+                    return;
+                }
+                const ks = this.killSwitch.getState();
+                if (ks.globalEmergencyStop || ks.disableLocalAgentExecution) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'RECOVERY_REJECTED: KILL_SWITCH_ACTIVE' }));
+                    socket.close(1008, 'Kill switch active');
+                    return;
+                }
+                const ticketCheck = (0, recovery_authority_1.validateReservationForRegistration)(currentReservation, recoveryClaim.claim, authoritativeDeviceId, auth.payload.tokenId, msg.token, now);
+                if (!ticketCheck.valid) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: `RECOVERY_REJECTED: ${ticketCheck.reason}` }));
+                    socket.close(1008, ticketCheck.reason);
+                    return;
+                }
+                if (oldAgent && oldAgent.socket !== socket && (0, connection_health_policy_1.isSessionHealthy)(oldAgent, now, connection_health_policy_1.HEARTBEAT_TTL_MS) && oldAgent.socket.readyState === ws_1.WebSocket.OPEN) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'RECOVERY_REJECTED: ACTIVE_SESSION_EXISTS' }));
+                    socket.close(1008, 'Active session exists');
+                    return;
+                }
+                this.taskStore.recoverStaleTasks();
+                const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(this.taskStore.listTasks({ backend: 'local' }), authoritativeDeviceId);
+                if (!eligibility.eligible) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: `RECOVERY_REJECTED: ${eligibility.reason}` }));
+                    socket.close(1008, eligibility.reason);
+                    return;
+                }
+                consumedReservation = {
+                    ...currentReservation,
+                    status: 'consumed_pending_commit',
+                    consumedAt: now,
+                    commitFenceExpiresAt: now + recovery_authority_1.RECOVERY_COMMIT_FENCE_MS
+                };
+                recoveryCommitPending = true;
+                recoveryEpoch = consumedReservation.recoveryEpoch;
+                recoveryNewInstanceId = consumedReservation.newInstanceId;
+            }
+            else {
+                const fence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(currentReservation, now, resume ? oldAgent?.sessionId : undefined);
+                if (fence.blocked) {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: fence.reason }));
+                    socket.close(1008, 'Recovery fenced');
+                    return;
+                }
+                if (!resume) {
+                    this.taskStore.recoverStaleTasks();
+                    const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(this.taskStore.listTasks({ backend: 'local' }), authoritativeDeviceId);
+                    if (!eligibility.eligible && eligibility.reason === 'UNRESOLVED_MUTATION_AUDIT_REQUIRED') {
+                        socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'UNRESOLVED_MUTATION_AUDIT_REQUIRED' }));
+                        socket.close(1008, 'Unresolved mutation audit required');
+                        return;
+                    }
+                }
+                else if (oldAgent?.recoveryCommitPending) {
+                    recoveryCommitPending = true;
+                    recoveryEpoch = oldAgent.recoveryEpoch;
+                    recoveryNewInstanceId = oldAgent.recoveryNewInstanceId;
+                }
+            }
             if (oldAgent && oldAgent.socket !== socket) {
                 this.agents.delete(authoritativeDeviceId);
                 this.sockets.delete(oldAgent.socket);
@@ -184,18 +388,23 @@ class ConnectionManager {
                 });
             }
             const sessionId = crypto.randomUUID();
+            if (consumedReservation) {
+                consumedReservation.consumedBySessionId = sessionId;
+                this.recoveryStore.set(authoritativeDeviceId, consumedReservation);
+            }
             setDeviceId(authoritativeDeviceId);
             const agent = {
                 sessionId,
                 supportsAttemptFencing: msg.supportsAttemptFencing === true,
                 ...reconnectIdentity,
+                ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
                 deviceId: authoritativeDeviceId,
                 name: msg.name || authoritativeDeviceId,
                 platform: msg.platform || 'windows',
                 capabilities: authorizedCaps,
                 socket,
-                connectedAt: Date.now(),
-                lastHeartbeatAt: Date.now(),
+                connectedAt: now,
+                lastHeartbeatAt: now,
                 ip
             };
             this.agents.set(authoritativeDeviceId, agent);
@@ -216,7 +425,8 @@ class ConnectionManager {
                 messageId: msg.messageId,
                 timestamp: Date.now(),
                 deviceId: authoritativeDeviceId,
-                sessionId
+                sessionId,
+                ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
             }));
             return;
         }
@@ -273,7 +483,66 @@ class ConnectionManager {
             }));
             return;
         }
+        if (msg.type === 'AGENT_RECOVERY_COMMIT_ACK') {
+            if ((msg.deviceId && msg.deviceId !== authenticatedDeviceId) ||
+                (msg.sessionId && msg.sessionId !== sessionId) ||
+                (agent.recoveryEpoch !== undefined && msg.recoveryEpoch !== agent.recoveryEpoch)) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: Date.now(),
+                    error: 'RECOVERY_COMMIT_IDENTITY_MISMATCH'
+                }));
+                return;
+            }
+            const existingRes = this.recoveryStore.get(authenticatedDeviceId);
+            if (existingRes && existingRes.status === 'consumed_pending_commit') {
+                if (existingRes.consumedBySessionId && existingRes.consumedBySessionId !== sessionId) {
+                    socket.send(JSON.stringify({
+                        type: 'ERROR',
+                        messageId: msg.messageId,
+                        timestamp: Date.now(),
+                        error: 'RECOVERY_COMMIT_SESSION_MISMATCH'
+                    }));
+                    return;
+                }
+                this.recoveryStore.set(authenticatedDeviceId, {
+                    ...existingRes,
+                    status: 'committed',
+                    committedAt: Date.now()
+                });
+            }
+            agent.recoveryCommitPending = false;
+            socket.send(JSON.stringify({
+                type: 'AGENT_RECOVERY_COMMITTED',
+                messageId: msg.messageId,
+                timestamp: Date.now(),
+                deviceId: authenticatedDeviceId,
+                sessionId,
+                recoveryEpoch: agent.recoveryEpoch || msg.recoveryEpoch
+            }));
+            return;
+        }
         if (msg.type === 'TASK_CLAIM_POLL') {
+            if (agent.recoveryCommitPending) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: Date.now(),
+                    error: 'RECOVERY_COMMIT_REQUIRED: Local recovery journal commit acknowledgement required before polling tasks'
+                }));
+                return;
+            }
+            const claimFence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(this.recoveryStore.get(authenticatedDeviceId), Date.now(), sessionId);
+            if (claimFence.blocked) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: Date.now(),
+                    error: claimFence.reason
+                }));
+                return;
+            }
             // Use strictly the agent's authorized capabilities, ignoring unauthorized escalation
             const task = this.taskStore.claimTask(authenticatedDeviceId, agent.capabilities, undefined, sessionId, supportsAttemptFencing);
             if (task) {

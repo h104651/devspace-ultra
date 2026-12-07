@@ -55,7 +55,7 @@ jobs:
       - name: TypeScript build
         run: npm run build
       - name: Verify tracked hotfix compiled artifacts
-        run: git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js
+        run: git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js dist/gateway/recovery-authority.js dist/gateway/connection-manager.js dist/gateway/server.js dist/gateway/connection-health-policy.js dist/types/gateway.js
       - name: Unit, integration, protocol and security tests
         run: npm test
       - name: Cloudflare deploy dry-run
@@ -86,8 +86,13 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           }
+      - name: Build Windows native shutdown watcher (x64)
+        shell: pwsh
+        run: ./scripts/windows/build-shutdown-watcher.ps1 -Arch x64
       - name: Isolated Issue 29 service, fencing, and monitor tests
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
+      - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests
+        run: npx --no-install ts-node tests/run-issue31-windows-tests.ts
 
   deploy-production:
     name: Deploy Cloudflare production

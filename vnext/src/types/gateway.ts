@@ -12,6 +12,13 @@ export interface AgentRegisterMessage {
   supportsAttemptFencing?: boolean;
   reconnectProof?: string;
   reconnectSequence?: number;
+  recoveryTicket?: string;
+  recoveryEpoch?: number;
+  recoveryNonce?: string;
+  previousInstanceId?: string;
+  newInstanceId?: string;
+  previousBootFingerprint?: string;
+  currentBootFingerprint?: string;
 }
 
 export interface AgentRegisteredMessage {
@@ -20,6 +27,26 @@ export interface AgentRegisteredMessage {
   timestamp: number;
   deviceId: string;
   sessionId?: string;
+  recoveryCommitRequired?: boolean;
+  recoveryEpoch?: number;
+}
+
+export interface AgentRecoveryCommitAckMessage {
+  type: 'AGENT_RECOVERY_COMMIT_ACK';
+  messageId: string;
+  timestamp: number;
+  deviceId: string;
+  sessionId?: string;
+  recoveryEpoch: number;
+}
+
+export interface AgentRecoveryCommittedMessage {
+  type: 'AGENT_RECOVERY_COMMITTED';
+  messageId: string;
+  timestamp: number;
+  deviceId: string;
+  sessionId: string;
+  recoveryEpoch: number;
 }
 
 export interface AgentHeartbeatMessage {
@@ -118,6 +145,8 @@ export interface GenericErrorMessage {
 export type GatewayMessage =
   | AgentRegisterMessage
   | AgentRegisteredMessage
+  | AgentRecoveryCommitAckMessage
+  | AgentRecoveryCommittedMessage
   | AgentHeartbeatMessage
   | AgentHeartbeatAckMessage
   | TaskClaimPollMessage

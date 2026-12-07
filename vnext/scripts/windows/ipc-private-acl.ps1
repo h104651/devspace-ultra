@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$LiteralPath,
     [Parameter(Mandatory=$true)][ValidateSet('Directory','File')][string]$Kind,
-    [switch]$Create
+    [switch]$Create,
+    [switch]$AllowTrustedInherited
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -54,7 +55,7 @@ try {
     if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or ($Kind -eq 'Directory') -ne [bool]$item.PSIsContainer) { throw 'Unexpected IPC object type.' }
     $acl = Get-Acl -LiteralPath $full
     if ($trusted -notcontains $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted IPC owner.' }
-    if ($Kind -eq 'Directory' -and -not $acl.AreAccessRulesProtected) { throw 'IPC directory DACL must be protected from inheritance.' }
+    if ($Kind -eq 'Directory' -and -not $AllowTrustedInherited -and -not $acl.AreAccessRulesProtected) { throw 'IPC directory DACL must be protected from inheritance.' }
     $userFull = $false
     foreach ($rule in $acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow') {
