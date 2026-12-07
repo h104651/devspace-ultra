@@ -3,7 +3,8 @@ param(
     [string]$TaskName = 'DevSpaceUltra_LocalAgent',
     [int]$DelaySeconds = 10,
     [string]$UserId = ([System.Security.Principal.WindowsIdentity]::GetCurrent().Name),
-    [switch]$ReplaceExisting
+    [switch]$ReplaceExisting,
+    [switch]$SkipNativeHelper
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +23,16 @@ if ($existing) {
 }
 if (-not (Test-Path $vbsPath)) {
     throw "launch-daemon.vbs not found in '$resolvedLauncherDir'"
+}
+
+if (-not $SkipNativeHelper) {
+    $provisionScript = Join-Path $resolvedLauncherDir 'provision-native-helper.ps1'
+    if (Test-Path -LiteralPath $provisionScript) {
+        & $provisionScript -ReleaseDir $ctx.releaseDir -Arch auto
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to provision Windows native helper into '$($ctx.releaseDir)' (exit=$LASTEXITCODE)."
+        }
+    }
 }
 
 Write-Host '====================================================' -ForegroundColor Cyan

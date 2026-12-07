@@ -16,6 +16,10 @@ if (-not $st -or -not $st.ok) {
         $h = $st.lastKnownHealth
         Write-Host "[LAST_KNOWN_HEALTH] $($h.phase) | $($h.reason) | $($h.recordedAt) | worker exit: $($h.exitCode)" -ForegroundColor Yellow
     }
+    if ($st -and $st.recoveryDiagnostic) {
+        $d = $st.recoveryDiagnostic
+        Write-Host "[RECOVERY_DIAGNOSTIC] $($d.state) | $($d.reason) | $($d.recordedAt)" -ForegroundColor Yellow
+    }
     Write-Host "Configured log: $(Join-Path $ctx.logDir 'agent-daemon.log')"
     exit 1
 }

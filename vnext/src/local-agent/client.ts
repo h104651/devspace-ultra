@@ -8,6 +8,17 @@ import { isSideEffectCapability } from './capabilities';
 import { DurableTask } from '../types/task';
 import { GatewayMessage } from '../types/gateway';
 
+export interface RecoveryAuthorization {
+  recoveryTicket: string;
+  recoveryEpoch: number;
+  recoveryNonce: string;
+  expiresAt: number;
+  previousInstanceId: string;
+  newInstanceId: string;
+  previousBootFingerprint: string;
+  currentBootFingerprint: string;
+}
+
 export interface LocalAgentClientConfig {
   gatewayUrl: string; // e.g. "ws://localhost:4000/ws/agent"
   deviceId: string;
@@ -23,6 +34,9 @@ export interface LocalAgentClientConfig {
   onPolicyRejected?: (reason: string) => void;
   reserveFenceRecovery?: (stable: boolean) => Promise<{ count: number; delay: number } | undefined>;
   onConnectionHealth?: (state: 'CONNECTING' | 'REGISTERED' | 'HEARTBEAT_ACK' | 'DISCONNECTED' | 'RECONNECT_BACKOFF' | 'FENCED' | 'POLICY_REJECTED' | 'STOPPED') => void;
+  recoveryAuthorization?: RecoveryAuthorization;
+  renewRecoveryTicket?: (currentEpoch: number) => Promise<{ recoveryTicket: string; recoveryEpoch: number; recoveryNonce: string; expiresAt: number } | undefined>;
+  onRecoveryRegistered?: (info: { sessionId: string; recoveryEpoch: number }) => Promise<boolean>;
 }
 
 export class LocalAgentClient {
@@ -52,6 +66,10 @@ export class LocalAgentClient {
   private lastHeartbeatAckAt?: number;
   private pendingHeartbeatIds: string[] = [];
   private policyRejectedNotified = false;
+  private recoveryCommitted = false;
+  private recoveryCommitPending = false;
+  private recoveryCommitInFlight = false;
+  private lastProbeCapabilities: string[] = [];
 
   constructor(config: LocalAgentClientConfig) {
     this.config = {
@@ -228,8 +246,49 @@ export class LocalAgentClient {
     this.registeredSince = undefined;
     this.lastHeartbeatAckAt = undefined;
     this.pendingHeartbeatIds = [];
+    this.recoveryCommitPending = !!(this.config.recoveryAuthorization && !this.recoveryCommitted);
+    this.recoveryCommitInFlight = false;
+
+    if (this.config.recoveryAuthorization && !this.recoveryCommitted) {
+      const auth = this.config.recoveryAuthorization;
+      if (Date.now() + 5_000 >= auth.expiresAt) {
+        if (!this.config.renewRecoveryTicket) {
+          this.isRunning = false;
+          this.notifyPolicyRejected('RECOVERY_TICKET_EXPIRED');
+          return;
+        }
+        void this.config.renewRecoveryTicket(auth.recoveryEpoch).then((renewed) => {
+          if (!this.isRunning || this.isStopping) return;
+          if (!renewed) {
+            this.isRunning = false;
+            this.notifyPolicyRejected('RECOVERY_TICKET_RENEWAL_DENIED');
+            return;
+          }
+          this.config.recoveryAuthorization = {
+            ...auth,
+            recoveryTicket: renewed.recoveryTicket,
+            recoveryEpoch: renewed.recoveryEpoch,
+            recoveryNonce: renewed.recoveryNonce,
+            expiresAt: renewed.expiresAt
+          };
+          this.openWebSocketConnection();
+        }).catch(() => {
+          if (this.isRunning && !this.isStopping) {
+            this.scheduleReconnect(2000);
+          }
+        });
+        return;
+      }
+    }
+
+    this.openWebSocketConnection();
+  }
+
+  private openWebSocketConnection(): void {
+    if (!this.isRunning) return;
     this.reportConnectionHealth('CONNECTING');
     const probe = EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell });
+    this.lastProbeCapabilities = probe.capabilities;
     const WSClass = (WebSocket as any).WebSocket || WebSocket;
     const socket: WebSocket = new WSClass(this.config.gatewayUrl);
     this.ws = socket;
@@ -243,7 +302,9 @@ export class LocalAgentClient {
         if (this.ws === socket && this.registeredSocket !== socket && this.isRunning) socket.terminate();
       }, 15_000);
       this.startHeartbeat();
-      this.startPollLoop(probe.capabilities);
+      if (!this.recoveryCommitPending) {
+        this.startPollLoop(probe.capabilities);
+      }
     });
 
     socket.on('message', (data: Buffer | string) => {
@@ -356,6 +417,9 @@ export class LocalAgentClient {
   }
 
   private registerWithGateway(probe: ReturnType<typeof EnvironmentProbe.probe>): void {
+    const recoveryAuth = (!this.recoveryCommitted && this.config.recoveryAuthorization)
+      ? this.config.recoveryAuthorization
+      : undefined;
     this.send({
       type: 'AGENT_REGISTER',
       messageId: crypto.randomUUID(),
@@ -367,7 +431,16 @@ export class LocalAgentClient {
       token: this.config.token,
       supportsAttemptFencing: true,
       reconnectProof: this.reconnectProof,
-      reconnectSequence: ++this.reconnectSequence
+      reconnectSequence: ++this.reconnectSequence,
+      ...(recoveryAuth ? {
+        recoveryTicket: recoveryAuth.recoveryTicket,
+        recoveryEpoch: recoveryAuth.recoveryEpoch,
+        recoveryNonce: recoveryAuth.recoveryNonce,
+        previousInstanceId: recoveryAuth.previousInstanceId,
+        newInstanceId: recoveryAuth.newInstanceId,
+        previousBootFingerprint: recoveryAuth.previousBootFingerprint,
+        currentBootFingerprint: recoveryAuth.currentBootFingerprint
+      } : {})
     });
   }
 
@@ -402,7 +475,7 @@ export class LocalAgentClient {
     if (this.pollTimer) clearInterval(this.pollTimer);
 
     this.pollTimer = setInterval(() => {
-      if (!this.isRunning || this.isStopping || this.registeredSocket !== this.ws || this.activeTasks.size > 0) return;
+      if (!this.isRunning || this.isStopping || this.registeredSocket !== this.ws || this.activeTasks.size > 0 || this.recoveryCommitPending) return;
       this.refreshExecutorConfigIfIdle();
       this.send({
         type: 'TASK_CLAIM_POLL',
@@ -419,7 +492,7 @@ export class LocalAgentClient {
     if (this.lastPolicyError && msg.type !== 'ERROR') return;
     if (msg.type === 'ERROR') {
       const errText = typeof (msg as any).error === 'string' ? (msg as any).error : '';
-      if (/^(AUTH_FAILED|DEVICE_REVOKED|TOKEN_SUPERSEDED|SESSION_FENCED)\b/i.test(errText)) {
+      if (/^(AUTH_FAILED|DEVICE_REVOKED|TOKEN_SUPERSEDED|SESSION_FENCED|RECOVERY_REJECTED|RECOVERY_FENCED|UNRESOLVED_MUTATION_AUDIT_REQUIRED)\b/i.test(errText)) {
         // Once a terminal policy error is seen, a later recoverable hint cannot downgrade it.
         if (!this.lastPolicyError || this.lastPolicyError === 'SESSION_FENCED: Authority missing') this.lastPolicyError = errText;
         if (this.lastPolicyError !== 'SESSION_FENCED: Authority missing' || this.registeredSocket !== socket) this.isRunning = false;
@@ -444,6 +517,55 @@ export class LocalAgentClient {
         this.registrationTimer = undefined;
         this.reconnectAttempts = 0;
         this.legacyRetryAvailable = false;
+
+        if ((msg.recoveryCommitRequired || (this.config.recoveryAuthorization && !this.recoveryCommitted)) && !this.recoveryCommitInFlight) {
+          this.recoveryCommitPending = true;
+          this.recoveryCommitInFlight = true;
+          const epoch = msg.recoveryEpoch ?? this.config.recoveryAuthorization?.recoveryEpoch ?? 1;
+          const sessionId = msg.sessionId || '';
+          const finalizeCommit = async () => {
+            try {
+              const committed = this.config.onRecoveryRegistered
+                ? await this.config.onRecoveryRegistered({ sessionId, recoveryEpoch: epoch })
+                : true;
+              if (this.ws !== socket || !this.isRunning || this.isStopping) return;
+              if (!committed) {
+                this.isRunning = false;
+                this.notifyPolicyRejected('RECOVERY_JOURNAL_COMMIT_FAILED');
+                return;
+              }
+              this.send({
+                type: 'AGENT_RECOVERY_COMMIT_ACK',
+                messageId: crypto.randomUUID(),
+                timestamp: Date.now(),
+                deviceId: this.config.deviceId,
+                sessionId,
+                recoveryEpoch: epoch
+              }, socket);
+            } catch {
+              if (this.ws === socket && this.isRunning && !this.isStopping) {
+                this.isRunning = false;
+                this.notifyPolicyRejected('RECOVERY_JOURNAL_COMMIT_FAILED');
+              }
+            } finally {
+              this.recoveryCommitInFlight = false;
+            }
+          };
+          void finalizeCommit();
+        }
+      }
+      return;
+    }
+    if (msg.type === 'AGENT_RECOVERY_COMMITTED') {
+      if (this.registeredSocket !== socket || msg.deviceId !== this.config.deviceId) return;
+      this.recoveryCommitted = true;
+      this.recoveryCommitPending = false;
+      this.config.recoveryAuthorization = undefined;
+      if (!this.pollTimer) {
+        const capabilities = this.lastProbeCapabilities.length > 0
+          ? this.lastProbeCapabilities
+          : EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell }).capabilities;
+        this.startPollLoop(capabilities);
       }
       return;
     }

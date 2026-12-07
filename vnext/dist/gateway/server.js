@@ -52,6 +52,7 @@ const idempotency_store_1 = require("../storage/idempotency-store");
 const backend_1 = require("../kaggle/backend");
 const swarm_orchestrator_1 = require("../swarm/swarm-orchestrator");
 const connection_manager_1 = require("./connection-manager");
+const recovery_authority_1 = require("./recovery-authority");
 const lease_monitor_1 = require("./lease-monitor");
 const task_router_1 = require("./task-router");
 const handlers_1 = require("../mcp/handlers");
@@ -91,7 +92,8 @@ class GatewayServer {
         if (config.kaggleMockMode)
             this.kaggleBackend.getClient().setMockMode(true);
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
-        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore);
+        const recoveryStore = new recovery_authority_1.FileRecoveryReservationStore(storageDir);
+        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore);
         this.leaseMonitor = new lease_monitor_1.LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
         this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager);
         this.mcpHandlers = new handlers_1.McpHandlers(this);
@@ -360,6 +362,56 @@ class GatewayServer {
                 }
             });
             return res.json({ ok: true, assignedCount: result.assigned, assignedTaskIds: result.taskIds });
+        });
+        const handleAcknowledgeStale = (req, res) => {
+            const taskId = req.params.taskId;
+            const task = this.taskStore.getTask(taskId);
+            const check = (0, recovery_authority_1.validateAcknowledgeStaleRequest)(task, req.body);
+            if (!check.ok) {
+                return res.status(check.status).json({ ok: false, error: check.error });
+            }
+            const reconciledAt = Date.now();
+            task.metadata = {
+                ...(task.metadata || {}),
+                operatorReconciledAt: reconciledAt,
+                operatorReconciledBy: check.operator,
+                operatorReconciledAttemptId: check.attemptId ?? 'none',
+                operatorReconciledEvidence: check.evidence
+            };
+            this.taskStore.updateTask(taskId, { metadata: task.metadata });
+            this.auditLogger.log({
+                actor: check.operator,
+                actorType: 'admin',
+                action: 'ADMIN_ACKNOWLEDGE_UNCERTAIN_MUTATION',
+                resource: check.deviceId,
+                taskId,
+                result: 'SUCCESS',
+                details: {
+                    deviceId: check.deviceId,
+                    attemptId: check.attemptId ?? null,
+                    reconciledAt,
+                    evidence: check.evidence
+                }
+            });
+            return res.json({
+                ok: true,
+                taskId,
+                deviceId: check.deviceId,
+                attemptId: check.attemptId ?? null,
+                reconciledAt
+            });
+        };
+        this.app.post('/admin/tasks/:taskId/acknowledge-stale', this.authenticate('admin'), handleAcknowledgeStale);
+        this.app.post('/api/admin/tasks/:taskId/acknowledge-stale', this.authenticate('admin'), handleAcknowledgeStale);
+        this.app.post('/api/agent/recovery/preflight', (req, res) => {
+            const authHeader = req.headers.authorization;
+            if (!authHeader?.startsWith('Bearer ')) {
+                return res.status(401).json({ admitted: false, error: 'AUTH_REQUIRED' });
+            }
+            const rawToken = authHeader.substring(7);
+            const result = this.connectionManager.handleRecoveryPreflight(rawToken, req.body);
+            res.setHeader('Cache-Control', 'no-store');
+            return res.status(result.status).json(result.body);
         });
         const handleRemoteMcp = async (req, res) => {
             const auth = req.auth;

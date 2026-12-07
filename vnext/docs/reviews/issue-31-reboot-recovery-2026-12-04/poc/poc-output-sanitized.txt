@@ -1,0 +1,26 @@
+# Issue #31 — Sanitized Boot Identity PoC Output (Native Windows ARM64)
+# Command: node vnext/docs/reviews/issue-31-reboot-recovery-2026-12-04/poc/issue31-boot-identity-poc.js
+# Host: win32/arm64, Node v22.23.2, RunLevel Limited (non-elevated interactive user)
+
+Boot Identity Probe #1: {
+  "schemaVersion": 1,
+  "platform": "win32",
+  "arch": "arm64",
+  "kernelBootRecordId": 202444,
+  "kernelStartTimeUtc": "2026-12-03T09:39:59.3555894Z",
+  "kernelBootMode": 0,
+  "kernelBootTypeRecordId": 202452,
+  "kernelBootType": 0,
+  "eventLogStartRecordId": 202434,
+  "prefetchBootId": 59,
+  "bootEpochFingerprint": "6ebc9284d85c87db3835d77b133c41039f1832f2a14d61eb8af1ac28995206ab",
+  "probeDurationMs": 183
+}
+Boot Identity Stable Across Calls: true
+Process Creation Identity (self): {
+  "commandLineHash": "0e56b1ea8c6e550c8fb3d09adb03f9a225fae53e60336a2ea6bdece565264278",
+  "pid": 55540,
+  "executablePath": "C:\\Program Files\\nodejs\\node.exe",
+  "parentPid": 2756,
+  "creationFileTime": "134410824277471883"
+}

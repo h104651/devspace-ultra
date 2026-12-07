@@ -43,6 +43,9 @@ import { runKaggleWorkspaceTests } from './integration/kaggle-workspace.test';
 import { runKaggleDatasetFileTests } from './integration/kaggle-dataset-file.test';
 import { runKaggleDurableReconciliationTests } from './integration/kaggle-durable-reconciliation.test';
 import { runConnectionLifecycleFencingTests } from './integration/connection-lifecycle-fencing.test';
+import { runIssue31BootRecoveryUnitTests } from './unit/issue31-boot-recovery.test';
+import { runIssue31GatewayRecoveryTests } from './integration/issue31-gateway-recovery.test';
+import { runIssue31LocalRecoveryAndShutdownTests } from './integration/issue31-local-recovery-and-shutdown.test';
 
 async function main() {
   console.log('====================================================');
@@ -96,7 +99,10 @@ async function main() {
     { name: 'Unit: GitHub Actions Deployment Gate & Authorization', runner: runWorkflowDeploymentGateTests },
     { name: 'Unit: Windows Agent Service Standardization & Security', runner: runWindowsServiceStandardizationUnitTests },
     { name: 'Integration: Connection Lifecycle & Fencing (T01-T24)', runner: runConnectionLifecycleFencingTests },
-    { name: 'Integration: Windows Service Daemon & IPC Lifecycle', runner: runWindowsServiceDaemonIntegrationTests }
+    { name: 'Integration: Windows Service Daemon & IPC Lifecycle', runner: runWindowsServiceDaemonIntegrationTests },
+    { name: 'Unit: Issue #31 Boot Identity & Process Identity', runner: runIssue31BootRecoveryUnitTests },
+    { name: 'Integration: Issue #31 Gateway Recovery Authority (DO + Node)', runner: runIssue31GatewayRecoveryTests },
+    { name: 'Integration: Issue #31 Local Recovery Transaction & Shutdown', runner: runIssue31LocalRecoveryAndShutdownTests }
   ];
 
   for (const suite of suites) {

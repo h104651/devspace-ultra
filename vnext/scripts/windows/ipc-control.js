@@ -61,6 +61,22 @@ function resolveControlFile(opts) {
             result.lastKnownHealth = { phase: health.phase, reason: health.reason, recordedAt: new Date(health.recordedAt).toISOString(), exitCode: Number.isInteger(health.exitCode) ? health.exitCode : null };
           }
         } catch { /* Missing or unverifiable diagnostics must never hide offline status. */ }
+        try {
+          const diagPath = path.join(controlDir, `${hash}.recovery-diagnostic.json`);
+          assertPrivateDirectory(controlDir);
+          assertPrivateFile(diagPath);
+          const diag = readBoundedJson(diagPath, 8192);
+          if (diag.version === 1 && typeof diag.deviceId === 'string' && diag.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+              ['RECOVERY_PENDING_GATEWAY', 'FAIL_CLOSED', 'COMMITTED'].includes(diag.state) &&
+              typeof diag.reason === 'string' && typeof diag.recordedAt === 'string' && Number.isFinite(Date.parse(diag.recordedAt))) {
+            result.recoveryDiagnostic = {
+              state: diag.state,
+              reason: diag.reason,
+              recordedAt: new Date(diag.recordedAt).toISOString(),
+              ...(typeof diag.backupDirName === 'string' ? { backupDirName: diag.backupDirName } : {})
+            };
+          }
+        } catch { /* Missing or unverifiable recovery diagnostics must never hide offline status. */ }
       }
       return result;
     }
@@ -138,10 +154,16 @@ async function main() {
     resolved = { error: 'IPC_CONTROL_UNVERIFIED: private path, identity, or ownership validation failed.' };
   }
   if (resolved.error) {
-    if (opts.json) console.log(JSON.stringify({ ok: false, error: resolved.error, ...(resolved.lastKnownHealth ? { lastKnownHealth: resolved.lastKnownHealth } : {}) }));
+    if (opts.json) console.log(JSON.stringify({
+      ok: false,
+      error: resolved.error,
+      ...(resolved.lastKnownHealth ? { lastKnownHealth: resolved.lastKnownHealth } : {}),
+      ...(resolved.recoveryDiagnostic ? { recoveryDiagnostic: resolved.recoveryDiagnostic } : {})
+    }));
     else {
       console.error(resolved.error);
       if (resolved.lastKnownHealth) console.error('Last known local health:', JSON.stringify(resolved.lastKnownHealth));
+      if (resolved.recoveryDiagnostic) console.error('Recovery diagnostic:', JSON.stringify(resolved.recoveryDiagnostic));
     }
     process.exit(1);
   }

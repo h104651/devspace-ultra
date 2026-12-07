@@ -43,6 +43,38 @@ const path = __importStar(require("path"));
 const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const crypto = __importStar(require("crypto"));
+const child_process_1 = require("child_process");
+function probeSelfCreationFileTime() {
+    if (process.platform !== 'win32')
+        return undefined;
+    const root = process.env.SystemRoot || process.env.SYSTEMROOT || process.env.WINDIR;
+    if (!root)
+        throw new Error('SystemRoot missing');
+    // Do not pass the device token, project configuration or IPC secrets to a
+    // process-identity probe. Resolve the native helper from the current release.
+    const runtimeKeys = new Set(['SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'PATH', 'COMSPEC', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => runtimeKeys.has(key.toUpperCase())));
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const helper = path.resolve(__dirname, '../../dist/windows', `shutdown-watcher-${arch}.exe`);
+    let out;
+    if (fs.existsSync(helper)) {
+        if (!fs.lstatSync(helper).isFile())
+            throw new Error('Invalid native identity helper');
+        // A present but failing helper is terminal; never silently fall back.
+        out = (0, child_process_1.execFileSync)(helper, ['--probe-creation-filetime', String(process.pid)], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 15000 }).trim();
+    }
+    else {
+        // Preserve the exact OS proof for legacy/direct CLI installations that
+        // have not built the optional helper. This is not a PID/time heuristic.
+        const powershell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
+        out = (0, child_process_1.execFileSync)(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', `[System.Diagnostics.Process]::GetProcessById(${process.pid}).StartTime.ToFileTimeUtc().ToString()`], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 30000 }).trim();
+    }
+    if (!/^[1-9]\d{16,18}$/.test(out)) {
+        throw new Error('Invalid self creationFileTime');
+    }
+    return out;
+}
 function parseCliArgs(argv) {
     let projectsConfigArg;
     let envFileArg;
@@ -138,11 +170,143 @@ async function main() {
     let retainLock = false;
     const recoveryArgIndex = process.argv.indexOf('--supervised-recovery-delay-ms', 2);
     const supervised = recoveryArgIndex >= 0;
+    const recoveryMode = process.argv.includes('--recovery-mode');
     const initialDelay = supervised ? Number(process.argv[recoveryArgIndex + 1]) : 0;
-    if (supervised && (!process.connected || !Number.isInteger(initialDelay) || initialDelay < 0 || initialDelay > 300_000)) {
+    if ((supervised || recoveryMode) && (!process.connected || !Number.isInteger(initialDelay) || initialDelay < 0 || initialDelay > 300_000)) {
         console.error('[AGENT][CONFIG_ERROR] Invalid supervised recovery startup');
         process.exit(service_exit_codes_1.AGENT_EXIT_CODES.CONFIG_ERROR);
     }
+    let recoveryAuthorization;
+    let daemonInstanceId;
+    let bootEpochFingerprint;
+    if (supervised) {
+        const context = await new Promise((resolve, reject) => {
+            if (!process.connected || typeof process.send !== 'function') {
+                reject(new Error('IPC not connected'));
+                return;
+            }
+            const timeoutMs = recoveryMode ? 15_000 : 1500;
+            const timer = setTimeout(() => {
+                process.removeListener('message', onMsg);
+                if (recoveryMode)
+                    reject(new Error('Timed out waiting for RECOVERY_AUTHORIZATION'));
+                else
+                    resolve({});
+            }, timeoutMs);
+            const onMsg = (msg) => {
+                if (!msg || typeof msg !== 'object')
+                    return;
+                if (recoveryMode && msg.type === 'RECOVERY_AUTHORIZATION') {
+                    if (!msg.recoveryAuthorization || typeof msg.recoveryAuthorization.recoveryTicket !== 'string') {
+                        clearTimeout(timer);
+                        process.removeListener('message', onMsg);
+                        reject(new Error('Invalid RECOVERY_AUTHORIZATION payload'));
+                        return;
+                    }
+                    clearTimeout(timer);
+                    process.removeListener('message', onMsg);
+                    resolve({
+                        recoveryAuthorization: msg.recoveryAuthorization,
+                        daemonInstanceId: typeof msg.daemonInstanceId === 'string' ? msg.daemonInstanceId : undefined,
+                        bootEpochFingerprint: typeof msg.bootEpochFingerprint === 'string' ? msg.bootEpochFingerprint : undefined
+                    });
+                }
+                else if (!recoveryMode && msg.type === 'SUPERVISOR_CONTEXT') {
+                    clearTimeout(timer);
+                    process.removeListener('message', onMsg);
+                    resolve({
+                        daemonInstanceId: typeof msg.daemonInstanceId === 'string' ? msg.daemonInstanceId : undefined,
+                        bootEpochFingerprint: typeof msg.bootEpochFingerprint === 'string' ? msg.bootEpochFingerprint : undefined
+                    });
+                }
+            };
+            process.on('message', onMsg);
+            try {
+                process.send({ type: 'WORKER_READY_FOR_CONTEXT', pid: process.pid, deviceId, recoveryMode }, () => { });
+            }
+            catch { }
+        }).catch((err) => {
+            console.error('[AGENT][CONFIG_ERROR] Failed to receive supervisor authorization:', (0, service_exit_codes_1.redactSensitiveLogLine)(err?.message || String(err)));
+            process.exit(service_exit_codes_1.AGENT_EXIT_CODES.CONFIG_ERROR);
+        });
+        recoveryAuthorization = context.recoveryAuthorization;
+        daemonInstanceId = context.daemonInstanceId;
+        bootEpochFingerprint = context.bootEpochFingerprint;
+    }
+    const renewRecoveryTicket = recoveryMode
+        ? (currentEpoch) => new Promise((resolve) => {
+            if (!process.connected || typeof process.send !== 'function')
+                return resolve(undefined);
+            const requestId = crypto.randomUUID();
+            const finish = (val) => {
+                clearTimeout(timer);
+                process.removeListener('message', onResponse);
+                resolve(val);
+            };
+            const onResponse = (msg) => {
+                if (msg?.type !== 'RECOVERY_TICKET_RENEW_RESULT' || msg.requestId !== requestId)
+                    return;
+                if (msg.ok && typeof msg.recoveryTicket === 'string' && Number.isSafeInteger(msg.recoveryEpoch) &&
+                    typeof msg.recoveryNonce === 'string' && Number.isSafeInteger(msg.expiresAt)) {
+                    finish({
+                        recoveryTicket: msg.recoveryTicket,
+                        recoveryEpoch: msg.recoveryEpoch,
+                        recoveryNonce: msg.recoveryNonce,
+                        expiresAt: msg.expiresAt
+                    });
+                }
+                else {
+                    finish(undefined);
+                }
+            };
+            const timer = setTimeout(() => finish(undefined), 30_000);
+            process.on('message', onResponse);
+            try {
+                process.send({ type: 'RECOVERY_TICKET_RENEW', requestId, pid: process.pid, deviceId, currentEpoch }, (err) => {
+                    if (err)
+                        finish(undefined);
+                });
+            }
+            catch {
+                finish(undefined);
+            }
+        })
+        : undefined;
+    const notifyRecoveryRegistered = recoveryMode
+        ? (info) => new Promise((resolve) => {
+            if (!process.connected || typeof process.send !== 'function')
+                return resolve(false);
+            const requestId = crypto.randomUUID();
+            const finish = (ok) => {
+                clearTimeout(timer);
+                process.removeListener('message', onResponse);
+                resolve(ok);
+            };
+            const onResponse = (msg) => {
+                if (msg?.type !== 'RECOVERY_JOURNAL_COMMITTED' || msg.requestId !== requestId)
+                    return;
+                finish(msg.committed === true);
+            };
+            const timer = setTimeout(() => finish(false), 25_000);
+            process.on('message', onResponse);
+            try {
+                process.send({
+                    type: 'RECOVERY_SESSION_REGISTERED',
+                    requestId,
+                    pid: process.pid,
+                    deviceId,
+                    sessionId: info.sessionId,
+                    recoveryEpoch: info.recoveryEpoch
+                }, (err) => {
+                    if (err)
+                        finish(false);
+                });
+            }
+            catch {
+                finish(false);
+            }
+        })
+        : undefined;
     const reserveRecovery = (stable) => new Promise((resolve) => {
         if (!process.connected || typeof process.send !== 'function')
             return resolve(undefined);
@@ -206,6 +370,9 @@ async function main() {
             allowedWorkspaces,
             allowRawShell,
             reserveFenceRecovery: supervised ? reserveRecovery : undefined,
+            recoveryAuthorization,
+            renewRecoveryTicket,
+            onRecoveryRegistered: notifyRecoveryRegistered,
             onConnectionHealth: state => {
                 if (typeof process.send === 'function' && process.connected) {
                     try {
@@ -251,7 +418,25 @@ async function main() {
     fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
     const lockName = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
     lockPath = path.join(lockDir, `${lockName}.lock`);
-    lockOwner = JSON.stringify({ pid: process.pid, deviceId, startedAt: Date.now(), nonce: crypto.randomUUID() });
+    const lockNonce = crypto.randomUUID();
+    let creationFileTime;
+    try {
+        creationFileTime = probeSelfCreationFileTime();
+    }
+    catch (err) {
+        console.error('[AGENT][CONFIG_ERROR] Unable to verify process creationFileTime:', (0, service_exit_codes_1.redactSensitiveLogLine)(err?.message || String(err)));
+        process.exit(service_exit_codes_1.AGENT_EXIT_CODES.CONFIG_ERROR);
+    }
+    lockOwner = JSON.stringify({
+        schemaVersion: 2,
+        pid: process.pid,
+        deviceId,
+        startedAt: Date.now(),
+        nonce: lockNonce,
+        ...(creationFileTime ? { creationFileTime } : {}),
+        ...(bootEpochFingerprint ? { bootEpochFingerprint } : {}),
+        ...(daemonInstanceId ? { daemonInstanceId } : {})
+    });
     try {
         const fd = fs.openSync(lockPath, 'wx', 0o600);
         try {
@@ -282,7 +467,14 @@ async function main() {
     console.log('[AGENT] Local Agent started; awaiting gateway registration.');
     try {
         if (typeof process.send === 'function') {
-            process.send({ type: 'AGENT_STARTED', pid: process.pid, deviceId, lockPath });
+            process.send({
+                type: 'AGENT_STARTED',
+                pid: process.pid,
+                deviceId,
+                lockPath,
+                nonce: lockNonce,
+                ...(creationFileTime ? { creationFileTime } : {})
+            });
         }
     }
     catch { }

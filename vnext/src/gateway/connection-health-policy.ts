@@ -15,6 +15,9 @@ export interface AgentSessionAttachment {
   supportsAttemptFencing?: boolean;
   reconnectProofHash?: string;
   reconnectSequence?: number;
+  recoveryCommitPending?: boolean;
+  recoveryEpoch?: number;
+  recoveryNewInstanceId?: string;
   deviceId: string;
   name: string;
   platform: 'windows' | 'linux' | 'darwin';
@@ -28,6 +31,9 @@ export interface AgentSessionInfo {
   supportsAttemptFencing?: boolean;
   reconnectProofHash?: string;
   reconnectSequence?: number;
+  recoveryCommitPending?: boolean;
+  recoveryEpoch?: number;
+  recoveryNewInstanceId?: string;
   deviceId: string;
   name: string;
   platform: string;
