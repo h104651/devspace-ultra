@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FileRecoveryReservationStore = exports.MAX_RECOVERY_TICKET_RENEWALS = exports.RECOVERY_COMMIT_FENCE_MS = exports.MAX_RECOVERY_COOLDOWN_MS = exports.RECOVERY_TICKET_TTL_MS = void 0;
+exports.FileRecoveryReservationStore = exports.MAX_RECOVERY_TICKET_RENEWALS = exports.RECOVERY_COMMIT_FENCE_MS = exports.MAX_RECOVERY_COOLDOWN_MS = exports.RECOVERY_RESERVATION_BASE_FENCE_MS = exports.RECOVERY_TICKET_TTL_MS = void 0;
 exports.sha256Hex = sha256Hex;
 exports.timingSafeEqualHex = timingSafeEqualHex;
 exports.isValidHex32 = isValidHex32;
@@ -56,6 +56,7 @@ const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const capabilities_1 = require("../local-agent/capabilities");
 exports.RECOVERY_TICKET_TTL_MS = 30_000;
+exports.RECOVERY_RESERVATION_BASE_FENCE_MS = 90_000;
 exports.MAX_RECOVERY_COOLDOWN_MS = 300_000;
 exports.RECOVERY_COMMIT_FENCE_MS = 60_000;
 exports.MAX_RECOVERY_TICKET_RENEWALS = 3;

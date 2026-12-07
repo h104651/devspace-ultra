@@ -26,6 +26,7 @@ import { isSessionHealthy, HEARTBEAT_TTL_MS, AgentSessionAttachment, AgentSessio
 import {
   DeviceRecoveryReservation,
   RECOVERY_TICKET_TTL_MS,
+  RECOVERY_RESERVATION_BASE_FENCE_MS,
   RECOVERY_COMMIT_FENCE_MS,
   MAX_RECOVERY_TICKET_RENEWALS,
   sha256Hex,
@@ -1337,7 +1338,7 @@ export class GatewayDurableObject {
               currentBootFingerprint: parsed.currentBootFingerprint!,
               issuedAt: now,
               expiresAt: now + RECOVERY_TICKET_TTL_MS,
-              fenceExpiresAt: now + RECOVERY_TICKET_TTL_MS + cooldownMs,
+              fenceExpiresAt: now + Math.max(RECOVERY_RESERVATION_BASE_FENCE_MS, RECOVERY_TICKET_TTL_MS + cooldownMs),
               renewalCount: 0,
               status: 'reserved'
             };

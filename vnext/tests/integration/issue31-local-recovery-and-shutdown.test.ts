@@ -298,7 +298,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
 
   // 1. Cross-boot recovery E2E (PID reuse, empty .ipc archival, preserved old health & session-recovery cooldown, exact worker FILETIME on win32)
   await test('Cross-boot recovery archives residuals, preserves budget, verifies exact worker FILETIME, commits journal before task poll', async () => {
-    const dirs = createIsolatedDirs('dsu-i31-rec1-');
+    const dirs = createIsolatedDirs('dsu-r1-');
     const port = 32500 + Math.floor(Math.random() * 1000);
     const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-local-test-master-secret-32c!' });
     const spawned: ChildProcess[] = [];
@@ -332,7 +332,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       });
       spawned.push(daemon);
 
-      await waitFor(() => server.taskStore.getTask(queuedTask.taskId)?.status === 'succeeded', IS_WINDOWS ? 45000 : 15000);
+      await waitFor(() => server.taskStore.getTask(queuedTask.taskId)?.status === 'succeeded', IS_WINDOWS ? 90000 : 15000);
       assert.strictEqual(fs.existsSync(budgetPath), true, 'Session recovery budget must never be deleted');
       assert.strictEqual(JSON.parse(fs.readFileSync(budgetPath, 'utf8')).count, 1);
 
@@ -395,7 +395,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
     ] as const;
 
     for (const c of cases) {
-      const dirs = createIsolatedDirs(`dsu-i31-fc-${c}-`);
+      const dirs = createIsolatedDirs('dsu-fc-');
       const deviceId = `fc-${c}`;
       const hash = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
       try {
@@ -477,7 +477,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
     };
 
     for (const stage of ['AFTER_PREFLIGHT_VERIFIED', 'DURING_ARCHIVING_RESIDUALS', 'AFTER_ARCHIVED', 'AFTER_SPAWNING_WORKER'] as const) {
-      const dirs = createIsolatedDirs(`dsu-i31-jcrash-${stage}-`);
+      const dirs = createIsolatedDirs('dsu-j3-');
       const port = 33500 + Math.floor(Math.random() * 1000);
       const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-jcrash-master-secret-32chars!' });
       try {
@@ -523,7 +523,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
         // Resume with a new daemon subprocess -> MUST go through RECOVERY (epoch 2 via supersede) and NOT normal startup!
         const daemon = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2 });
         try {
-          await waitFor(() => server.connectionManager.getConnectedAgents().length === 1 && !fs.existsSync(journalPath), IS_WINDOWS ? 45000 : 15000);
+          await waitFor(() => server.connectionManager.getConnectedAgents().length === 1 && !fs.existsSync(journalPath), IS_WINDOWS ? 90000 : 15000);
           assert.strictEqual(fs.existsSync(journalPath), false, 'Committed journal archived into backupDir');
           execFileSync(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'), 'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '3000', '--json'], {
             env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 25000, windowsHide: true
@@ -552,7 +552,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       executablePath: process.execPath, commandLineHash: hashCommandLine('daemon')
     };
 
-    const dirs = createIsolatedDirs('dsu-i31-mono-');
+    const dirs = createIsolatedDirs('dsu-mn-');
     try {
       const info = writeResidualV2State(dirs, 'mono-dev', boot1);
       let clockMs = 0;
@@ -607,7 +607,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
     }
 
     // Concurrent startup race on cross-boot residuals -> single winner, loser exits 0
-    const dirsRace = createIsolatedDirs('dsu-i31-race-');
+    const dirsRace = createIsolatedDirs('dsu-rc-');
     const portRace = 34500 + Math.floor(Math.random() * 1000);
     const serverRace = new GatewayServer({ port: portRace, host: '127.0.0.1', storageDir: path.join(dirsRace.root, 'gw'), masterSecret: 'i31-race-master-secret-32chars!!' });
     const spawnedRace: ChildProcess[] = [];
@@ -621,7 +621,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       const d2 = spawnDaemonWithProbeScript(dirsRace, { bootIdentity: boot2 });
       spawnedRace.push(d1, d2);
 
-      await waitFor(() => (d1.exitCode !== null || d2.exitCode !== null) && serverRace.connectionManager.getConnectedAgents().length === 1, IS_WINDOWS ? 45000 : 15000);
+      await waitFor(() => (d1.exitCode !== null || d2.exitCode !== null) && serverRace.connectionManager.getConnectedAgents().length === 1, IS_WINDOWS ? 90000 : 15000);
       const loser = d1.exitCode !== null ? d1 : d2;
       const winner = d1.exitCode === null ? d1 : d2;
       assert.strictEqual(loser.exitCode, 0);

@@ -26,7 +26,7 @@ function probeSelfCreationFileTime(): string | undefined {
     if (!fs.lstatSync(helper).isFile()) throw new Error('Invalid native identity helper');
     // A present but failing helper is terminal; never silently fall back.
     out = execFileSync(helper, ['--probe-creation-filetime', String(process.pid)],
-      { env, encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+      { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 15000 }).trim();
   } else {
     // Preserve the exact OS proof for legacy/direct CLI installations that
     // have not built the optional helper. This is not a PID/time heuristic.
@@ -34,8 +34,8 @@ function probeSelfCreationFileTime(): string | undefined {
     env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
     out = execFileSync(
       powershell,
-      ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid} -ErrorAction Stop).StartTime.ToFileTimeUtc().ToString()`],
-      { env, encoding: 'utf8', windowsHide: true, timeout: 15000 }
+      ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', `[System.Diagnostics.Process]::GetProcessById(${process.pid}).StartTime.ToFileTimeUtc().ToString()`],
+      { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 30000 }
     ).trim();
   }
   if (!/^[1-9]\d{16,18}$/.test(out)) {

@@ -698,7 +698,7 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
       });
       client.start();
 
-      const deadline = Date.now() + 5000;
+      const deadline = Date.now() + 15000;
       while (server.taskStore.getTask(tQueued.taskId)?.status !== 'succeeded' && Date.now() < deadline) {
         await new Promise(r => setTimeout(r, 50));
       }
@@ -709,7 +709,7 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
       // Normal Issue #29 same-process WS reconnect still works cleanly after recovery committed!
       const priorSessionId = server.connectionManager.getAgent(dev.deviceId)?.sessionId;
       (client as any).ws.terminate();
-      const recDeadline = Date.now() + 5000;
+      const recDeadline = Date.now() + 15000;
       while (Date.now() < recDeadline) {
         const cur = server.connectionManager.getAgent(dev.deviceId);
         if (cur && cur.sessionId !== priorSessionId && (client as any).registeredSocket) break;

@@ -152,7 +152,7 @@ class ConnectionManager {
                 currentBootFingerprint: parsed.currentBootFingerprint,
                 issuedAt: now,
                 expiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS,
-                fenceExpiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS + cooldownMs,
+                fenceExpiresAt: now + Math.max(recovery_authority_1.RECOVERY_RESERVATION_BASE_FENCE_MS, recovery_authority_1.RECOVERY_TICKET_TTL_MS + cooldownMs),
                 renewalCount: 0,
                 status: 'reserved'
             };

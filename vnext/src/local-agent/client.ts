@@ -69,6 +69,7 @@ export class LocalAgentClient {
   private recoveryCommitted = false;
   private recoveryCommitPending = false;
   private recoveryCommitInFlight = false;
+  private lastProbeCapabilities: string[] = [];
 
   constructor(config: LocalAgentClientConfig) {
     this.config = {
@@ -287,6 +288,7 @@ export class LocalAgentClient {
     if (!this.isRunning) return;
     this.reportConnectionHealth('CONNECTING');
     const probe = EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell });
+    this.lastProbeCapabilities = probe.capabilities;
     const WSClass = (WebSocket as any).WebSocket || WebSocket;
     const socket: WebSocket = new WSClass(this.config.gatewayUrl);
     this.ws = socket;
@@ -560,8 +562,10 @@ export class LocalAgentClient {
       this.recoveryCommitPending = false;
       this.config.recoveryAuthorization = undefined;
       if (!this.pollTimer) {
-        const probe = EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell });
-        this.startPollLoop(probe.capabilities);
+        const capabilities = this.lastProbeCapabilities.length > 0
+          ? this.lastProbeCapabilities
+          : EnvironmentProbe.probe({ allowRawShell: this.config.allowRawShell }).capabilities;
+        this.startPollLoop(capabilities);
       }
       return;
     }

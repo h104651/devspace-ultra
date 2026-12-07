@@ -5,6 +5,7 @@ import { DurableTask } from '../types/task';
 import { isSideEffectCapability } from '../local-agent/capabilities';
 
 export const RECOVERY_TICKET_TTL_MS = 30_000;
+export const RECOVERY_RESERVATION_BASE_FENCE_MS = 90_000;
 export const MAX_RECOVERY_COOLDOWN_MS = 300_000;
 export const RECOVERY_COMMIT_FENCE_MS = 60_000;
 export const MAX_RECOVERY_TICKET_RENEWALS = 3;

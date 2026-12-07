@@ -29,6 +29,7 @@ function normalizePowershellEnv(baseEnv = process.env) {
 function defaultRunExe(exe, args, timeoutMs = 10000, extraEnv = undefined) {
   return execFileSync(exe, args, {
     encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
     timeout: timeoutMs,
     maxBuffer: 1024 * 1024,
@@ -452,13 +453,13 @@ function queryWindowsProcessIdentity(pid, runExe = defaultRunExe) {
     `  exit 0`,
     `}`,
     `try {`,
-    `  $p = Get-Process -Id $targetPid -ErrorAction Stop`,
+    `  $p = [System.Diagnostics.Process]::GetProcessById($targetPid)`,
     `  $ft = $p.StartTime.ToFileTimeUtc().ToString()`,
     `  $cmd = if ($null -ne $c.CommandLine) { [string]$c.CommandLine } else { '' }`,
     `  $exe = if ($null -ne $c.ExecutablePath) { [string]$c.ExecutablePath } else { '' }`,
     `  [Console]::Out.WriteLine((@{ status = 'FOUND'; pid = [int]$p.Id; creationFileTime = $ft; parentPid = [int]$c.ParentProcessId; executablePath = $exe; commandLine = $cmd } | ConvertTo-Json -Compress))`,
     `} catch {`,
-    `  if ($_.FullyQualifiedErrorId -match 'NoProcessFoundForGivenId' -or $_.Exception.Message -match 'Cannot find a process with the process identifier|No process is associated') {`,
+    `  if ($_.Exception -is [System.ArgumentException] -or $_.FullyQualifiedErrorId -match 'NoProcessFoundForGivenId' -or $_.Exception.Message -match 'is not running|Cannot find a process with the process identifier|No process is associated') {`,
     `    [Console]::Out.WriteLine('{"status":"ABSENT"}')`,
     `    exit 0`,
     `  }`,
@@ -468,7 +469,7 @@ function queryWindowsProcessIdentity(pid, runExe = defaultRunExe) {
 
   let out;
   try {
-    out = runExe(powershell, ['-NoProfile', '-NonInteractive', '-Command', psScript], 15000, env);
+    out = runExe(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', psScript], 30000, env);
   } catch {
     return { status: 'INDETERMINATE', reason: 'PROCESS_QUERY_EXEC_FAILED' };
   }
