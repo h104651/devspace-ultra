@@ -48,7 +48,7 @@ function createIsolatedDirs(prefix: string) {
   const workspaceDir = path.join(root, 'workspace');
   fs.mkdirSync(configDir, { recursive: true });
   fs.mkdirSync(logDir, { recursive: true });
-  fs.mkdirSync(lockDir, { recursive: true });
+  fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(workspaceDir, { recursive: true });
   assertPrivateDirectory(controlDir, true);
   assertPrivateDirectory(backupDir, true);
@@ -94,7 +94,7 @@ function writeResidualV2State(dirs: ReturnType<typeof createIsolatedDirs>, devic
     },
     recoveryState: { recoveredFromInstanceId: null, recoveryJournalId: null, recoveredAt: null }
   };
-  fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), JSON.stringify(daemonLock));
+  fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), JSON.stringify(daemonLock), { mode: 0o600 });
 
   const control = {
     schemaVersion: 2,
@@ -114,7 +114,7 @@ function writeResidualV2State(dirs: ReturnType<typeof createIsolatedDirs>, devic
     bootEpochFingerprint: bootIdentity.bootEpochFingerprint,
     startedAt: daemonLock.startedAt
   };
-  fs.writeFileSync(path.join(dirs.controlDir, `${hash}.control.json`), JSON.stringify(control));
+  fs.writeFileSync(path.join(dirs.controlDir, `${hash}.control.json`), JSON.stringify(control), { mode: 0o600 });
 
   const health = {
     version: 1,
@@ -128,7 +128,7 @@ function writeResidualV2State(dirs: ReturnType<typeof createIsolatedDirs>, devic
     recordedAt: new Date(Date.now() - 60_000).toISOString()
   };
   const healthPath = path.join(dirs.controlDir, `${hash}.health.json`);
-  fs.writeFileSync(healthPath, JSON.stringify(health));
+  fs.writeFileSync(healthPath, JSON.stringify(health), { mode: 0o600 });
 
   const workerLock = {
     schemaVersion: 2,
@@ -140,13 +140,13 @@ function writeResidualV2State(dirs: ReturnType<typeof createIsolatedDirs>, devic
     bootEpochFingerprint: bootIdentity.bootEpochFingerprint,
     daemonInstanceId: instanceId
   };
-  fs.writeFileSync(path.join(dirs.lockDir, `${hash}.lock`), JSON.stringify(workerLock));
+  fs.writeFileSync(path.join(dirs.lockDir, `${hash}.lock`), JSON.stringify(workerLock), { mode: 0o600 });
 
   if (options.withIpcDir) {
     const mb = path.join(dirs.controlDir, `${hash}.${instanceId}.ipc`);
     assertPrivateDirectory(mb, true);
     if (options.nonEmptyIpc) {
-      fs.writeFileSync(path.join(mb, 'leftover.json'), '{"a":1}');
+      fs.writeFileSync(path.join(mb, 'leftover.json'), '{"a":1}', { mode: 0o600 });
     }
   }
   return { hash, instanceId, healthPath, healthRaw: JSON.stringify(health) };
@@ -320,7 +320,7 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       });
       // Seed .session-recovery.json with active short cooldown (2.5s) -> must NOT be cleared!
       const budgetPath = path.join(dirs.controlDir, `${resInfo.hash}.session-recovery.json`);
-      fs.writeFileSync(budgetPath, JSON.stringify({ version: 1, count: 1, notBefore: Date.now() + 2500 }));
+      fs.writeFileSync(budgetPath, JSON.stringify({ version: 1, count: 1, notBefore: Date.now() + 2500 }), { mode: 0o600 });
 
       const queuedTask = server.taskStore.createTask({
         backend: 'local', capability: 'local:read_file', targetDeviceId: dev.deviceId, payload: { projectId: 'p1', relativePath: 'hello.txt' }
@@ -401,13 +401,13 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       try {
         let info: any = null;
         if (c === 'legacy-v1') {
-          fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), JSON.stringify({ daemonPid: 999991, deviceId, instanceId: 'abc', startedAt: Date.now() }));
+          fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), JSON.stringify({ daemonPid: 999991, deviceId, instanceId: 'abc', startedAt: Date.now() }), { mode: 0o600 });
         } else if (c === 'corrupt-json') {
-          fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), '{corrupt_json');
+          fs.writeFileSync(path.join(dirs.controlDir, `${hash}.daemon.lock`), '{corrupt_json', { mode: 0o600 });
         } else {
           info = writeResidualV2State(dirs, deviceId, boot1, { withIpcDir: c === 'non-empty-ipc', nonEmptyIpc: c === 'non-empty-ipc' });
           if (c === 'unknown-tmp') {
-            fs.writeFileSync(path.join(dirs.controlDir, `${hash}.control.json.123.tmp`), '{"partial":true}');
+            fs.writeFileSync(path.join(dirs.controlDir, `${hash}.control.json.123.tmp`), '{"partial":true}', { mode: 0o600 });
           }
         }
 
@@ -641,6 +641,19 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
 
   // 5. Phase 2D Native Windows Shutdown Watcher (WM_QUERYENDSESSION, cancelled WM_ENDSESSION(FALSE), confirmed WM_ENDSESSION(TRUE) idle & slow mutation drain timeout)
   if (IS_WINDOWS) {
+    await test('Native creation FILETIME probe matches OS identity and rejects invalid arguments', async () => {
+      const exe = ensureNativeShutdownWatcherBuilt();
+      const options = { encoding: 'utf8' as const, windowsHide: true, timeout: 15000 };
+      const actual = execFileSync(exe, ['--probe-creation-filetime', String(process.pid)], options).trim();
+      const expected = execFileSync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `(Get-Process -Id ${process.pid} -ErrorAction Stop).StartTime.ToFileTimeUtc().ToString()`
+      ], options).trim();
+      assert.match(actual, /^[1-9]\d{16,18}$/);
+      assert.strictEqual(actual, expected);
+      assert.throws(() => execFileSync(exe, ['--probe-creation-filetime', '0'], options));
+      assert.throws(() => execFileSync(exe, ['--probe-creation-filetime', String(process.pid), 'extra'], options));
+    });
     await test('Native Windows shutdown-watcher handles WM_QUERYENDSESSION, cancel, drain, and timeout lock retention', async () => {
       const watcherExe = ensureNativeShutdownWatcherBuilt();
       assert.strictEqual(fs.existsSync(watcherExe), true, `Missing native watcher binary at ${watcherExe}`);

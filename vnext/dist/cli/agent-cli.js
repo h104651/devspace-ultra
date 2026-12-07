@@ -50,10 +50,26 @@ function probeSelfCreationFileTime() {
     const root = process.env.SystemRoot || process.env.SYSTEMROOT || process.env.WINDIR;
     if (!root)
         throw new Error('SystemRoot missing');
-    const powershell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'));
-    env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
-    const out = (0, child_process_1.execFileSync)(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid} -ErrorAction Stop).StartTime.ToFileTimeUtc().ToString()`], { env, encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+    // Do not pass the device token, project configuration or IPC secrets to a
+    // process-identity probe. Resolve the native helper from the current release.
+    const runtimeKeys = new Set(['SYSTEMROOT', 'WINDIR', 'SYSTEMDRIVE', 'TEMP', 'TMP', 'PATH', 'COMSPEC', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA']);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => runtimeKeys.has(key.toUpperCase())));
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const helper = path.resolve(__dirname, '../../dist/windows', `shutdown-watcher-${arch}.exe`);
+    let out;
+    if (fs.existsSync(helper)) {
+        if (!fs.lstatSync(helper).isFile())
+            throw new Error('Invalid native identity helper');
+        // A present but failing helper is terminal; never silently fall back.
+        out = (0, child_process_1.execFileSync)(helper, ['--probe-creation-filetime', String(process.pid)], { env, encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+    }
+    else {
+        // Preserve the exact OS proof for legacy/direct CLI installations that
+        // have not built the optional helper. This is not a PID/time heuristic.
+        const powershell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
+        out = (0, child_process_1.execFileSync)(powershell, ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${process.pid} -ErrorAction Stop).StartTime.ToFileTimeUtc().ToString()`], { env, encoding: 'utf8', windowsHide: true, timeout: 15000 }).trim();
+    }
     if (!/^[1-9]\d{16,18}$/.test(out)) {
         throw new Error('Invalid self creationFileTime');
     }

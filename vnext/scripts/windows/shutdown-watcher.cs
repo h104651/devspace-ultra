@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -125,6 +126,21 @@ namespace DevSpaceUltra.WindowsAgent
         {
             try
             {
+                // A bounded, one-shot OS identity query, separate from the window
+                // message loop. No input script, network, or process mutation.
+                if (args.Length != 0)
+                {
+                    int pid;
+                    if (args.Length != 2 || args[0] != "--probe-creation-filetime" ||
+                        !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out pid) || pid <= 0)
+                        return 2;
+                    using (Process target = Process.GetProcessById(pid))
+                    {
+                        Console.Out.WriteLine(target.StartTime.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture));
+                        Console.Out.Flush();
+                    }
+                    return 0;
+                }
                 string initLine = Console.In.ReadLine();
                 if (string.IsNullOrEmpty(initLine)) return 2;
 
