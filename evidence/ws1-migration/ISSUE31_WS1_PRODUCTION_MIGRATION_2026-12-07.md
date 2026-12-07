@@ -81,6 +81,24 @@
   - Positive checks passed across all 8 read-only capabilities (`local:list_projects`, `local:project_status`, `local:list_directory`, `local:find_files`, `local:search_text`, `local:git_status`, `local:find_repositories`, `local:read_file`).
   - Negative checks fail-closed: `local:raw_shell` -> `RAW_SHELL_DENIED`; path traversal (`../../devspace-ultra-config/.env`) -> `LOCAL_PROJECT_PATH_ESCAPE`.
 
+### 2.7 D07 — Clean Stop & Restart Acceptance (`2026-12-07T16:07–16:11+08:00`)
+*(Raw log: [`evidence/raw-logs/ws1-issue31-d07-stop-restart-2026-12-07.sanitized.log`](../raw-logs/ws1-issue31-d07-stop-restart-2026-12-07.sanitized.log))*
+
+- **Pre-Stop State**: Confirmed `daemonPid=6460`, `agentPid=11152` healthy (`uptimeMs=630189`, `consecutiveRapidExits=0`, zero error/in-flight task logs); `stop-agent.ps1` IPC `SHUTDOWN` enforces bounded drain of any in-flight tasks/mutations before releasing ownership.
+- **Clean Stop (`stop-agent.ps1`)**:
+  - Exited `0` (`[SUCCESS] Target daemon and worker exited with a clean IPC acknowledgement.`).
+  - Logged `[DAEMON][STOP_COMPLETE] Worker PID 11152 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false)` at `2026-12-07T08:08:01.594Z`.
+  - Scheduled Task `DevSpaceUltra_LocalAgent` returned to `Ready` (`LastTaskResult=0`); `0` remaining agent/daemon/watcher processes.
+- **Lock, Ownership & Lifecycle Guard Release**:
+  - Worker `.lock`, `.daemon.lock`, `.control.json`, and `.ipc` mailbox all cleanly released/removed.
+  - Exclusive `FileShare.None` probe on `.lifecycle.guard` succeeded (`LIFECYCLE_GUARD_FILE_LOCK_RELEASED=true`) and `Local\DevSpaceUltra-Lifecycle-1d1b182c926da8d0d9d4759f8e89ebaa` mutex confirmed absent (`LIFECYCLE_GUARD_MUTEX_EXISTS=False`).
+- **Clean Shutdown Evidence (`9d966232...health.json`)**:
+  - Recorded `phase="STOPPED"`, `reason="OPERATOR_STOP"`, `exitCode=0`, `cleanShutdown.schemaVersion=2`, `verified=true`, `trigger="IPC_SHUTDOWN"`, `daemonPid=6460`, `daemonCreationFileTime="134411038133229751"`, `workerExitCode=0`, `lockReleased=true`, `stoppedAt="2026-12-07T08:08:01.605Z"`.
+- **Restart (`start-agent.ps1`) & Multi-ACK Stability**:
+  - Daemon logged `[DAEMON][CLEAN_START] Verified prior clean shutdown (v2, instance=834f57489ce644cccfb014bb5612fe66, reason=OPERATOR_STOP)` at `2026-12-07T08:10:06.343Z`.
+  - Verified single process chain (`wscript.exe` `12652` -> `agent-daemon.js` `13780` -> `--lifecycle-guard` `4656`, `shutdown-watcher-arm64.exe` `11036`, `agent-cli.js` `17732`), single outbound TCP `:443` connection (`192.168.183.212:49984 -> 172.67.136.236:443`), and `3` distinct `HEARTBEAT_ACK` timestamps (`08:10:33Z`, `08:10:43Z`, `08:10:53Z`; `check-status.ps1` `GATEWAY_ACK_RECENT`, `uptimeMs=52343`, `consecutiveRapidExits=0`).
+  - Workstation-1 remains **ONLINE** and ready for final remote MCP acceptance.
+
 ---
 
 ## 3. Workstation-2 (`win11-arm64-node2`) Upgrade Plan (Read-Only Preserved)
