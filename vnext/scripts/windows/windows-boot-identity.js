@@ -439,37 +439,61 @@ function queryWindowsProcessIdentity(pid, runExe = defaultRunExe) {
   }
 
   const powershell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  // Pure .NET + [wmi] (no CimCmdlets or ConvertTo-Json module loading) so Windows ARM64/x64 stay fast.
   const psScript = [
     `$ErrorActionPreference = 'Stop'`,
+    `function Escape-JsonStr([string]$s) {`,
+    `  if ($null -eq $s) { return '' }`,
+    `  $sb = [System.Text.StringBuilder]::new($s.Length + 8)`,
+    `  for ($i = 0; $i -lt $s.Length; $i++) {`,
+    `    $ch = $s[$i]`,
+    `    if ($ch -eq '\\') { [void]$sb.Append('\\\\') }`,
+    `    elseif ($ch -eq '"') { [void]$sb.Append('\\"') }`,
+    `    elseif ($ch -eq [char]13) { [void]$sb.Append('\\r') }`,
+    `    elseif ($ch -eq [char]10) { [void]$sb.Append('\\n') }`,
+    `    elseif ($ch -eq [char]9) { [void]$sb.Append('\\t') }`,
+    `    elseif ([int]$ch -lt 32) { [void]$sb.Append(('\\u{0:x4}' -f [int]$ch)) }`,
+    `    else { [void]$sb.Append($ch) }`,
+    `  }`,
+    `  return $sb.ToString()`,
+    `}`,
     `$targetPid = ${pid}`,
-    `try {`,
-    `  $c = Get-CimInstance Win32_Process -Filter "ProcessId = $targetPid" -ErrorAction Stop`,
-    `} catch {`,
-    `  [Console]::Out.WriteLine((@{ status = 'INDETERMINATE'; reason = 'CIM_QUERY_FAILED' } | ConvertTo-Json -Compress))`,
-    `  exit 0`,
-    `}`,
-    `if (-not $c) {`,
-    `  [Console]::Out.WriteLine('{"status":"ABSENT"}')`,
-    `  exit 0`,
-    `}`,
     `try {`,
     `  $p = [System.Diagnostics.Process]::GetProcessById($targetPid)`,
     `  $ft = $p.StartTime.ToFileTimeUtc().ToString()`,
-    `  $cmd = if ($null -ne $c.CommandLine) { [string]$c.CommandLine } else { '' }`,
-    `  $exe = if ($null -ne $c.ExecutablePath) { [string]$c.ExecutablePath } else { '' }`,
-    `  [Console]::Out.WriteLine((@{ status = 'FOUND'; pid = [int]$p.Id; creationFileTime = $ft; parentPid = [int]$c.ParentProcessId; executablePath = $exe; commandLine = $cmd } | ConvertTo-Json -Compress))`,
     `} catch {`,
-    `  if ($_.Exception -is [System.ArgumentException] -or $_.FullyQualifiedErrorId -match 'NoProcessFoundForGivenId' -or $_.Exception.Message -match 'is not running|Cannot find a process with the process identifier|No process is associated') {`,
+    `  $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }`,
+    `  if ($inner -is [System.ArgumentException] -or $_.Exception.Message -match 'is not running|Cannot find a process with the process identifier|No process is associated') {`,
     `    [Console]::Out.WriteLine('{"status":"ABSENT"}')`,
     `    exit 0`,
     `  }`,
-    `  [Console]::Out.WriteLine((@{ status = 'INDETERMINATE'; reason = 'GET_PROCESS_FAILED' } | ConvertTo-Json -Compress))`,
+    `  [Console]::Out.WriteLine('{"status":"INDETERMINATE","reason":"GET_PROCESS_FAILED"}')`,
+    `  exit 0`,
+    `}`,
+    `try {`,
+    `  $c = [wmi]"Win32_Process.Handle='$targetPid'"`,
+    `  if (-not $c -or [int]$c.ProcessId -ne $targetPid) {`,
+    `    [Console]::Out.WriteLine('{"status":"ABSENT"}')`,
+    `    exit 0`,
+    `  }`,
+    `  $ppid = [int]$c.ParentProcessId`,
+    `  $exe = if ($null -ne $c.ExecutablePath) { Escape-JsonStr ([string]$c.ExecutablePath) } else { '' }`,
+    `  $cmd = if ($null -ne $c.CommandLine) { Escape-JsonStr ([string]$c.CommandLine) } else { '' }`,
+    `  [Console]::Out.WriteLine(('{"status":"FOUND","pid":' + [int]$p.Id + ',"creationFileTime":"' + $ft + '","parentPid":' + $ppid + ',"executablePath":"' + $exe + '","commandLine":"' + $cmd + '"}'))`,
+    `} catch {`,
+    `  $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }`,
+    `  if ($inner.Message -match 'Not found' -or $_.Exception.Message -match 'Not found') {`,
+    `    [Console]::Out.WriteLine('{"status":"ABSENT"}')`,
+    `    exit 0`,
+    `  }`,
+    `  [Console]::Out.WriteLine('{"status":"INDETERMINATE","reason":"CIM_QUERY_FAILED"}')`,
     `}`
   ].join('\n');
 
+  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
   let out;
   try {
-    out = runExe(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', psScript], 30000, env);
+    out = runExe(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-EncodedCommand', encoded], 30000, env);
   } catch {
     return { status: 'INDETERMINATE', reason: 'PROCESS_QUERY_EXEC_FAILED' };
   }

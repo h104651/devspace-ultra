@@ -653,6 +653,51 @@ function archiveResidualsSameVolume(residuals, backupControlDir, backupLockDir, 
   return moved;
 }
 
+function cleanupVerifiedDeadPosixSocket(controlDir, deviceHash, controlData, expectedSocketEndpoint, onBeforeUnlink = null) {
+  if (process.platform === 'win32') return [];
+  const candidates = [];
+  if (controlData && controlData.ipcTransport === 'socket' && typeof controlData.ipcEndpoint === 'string' && controlData.ipcEndpoint) {
+    candidates.push(controlData.ipcEndpoint);
+  }
+  if (typeof expectedSocketEndpoint === 'string' && expectedSocketEndpoint) {
+    candidates.push(expectedSocketEndpoint);
+  }
+  const seen = new Set();
+  const removed = [];
+  const resolvedControlDir = path.resolve(controlDir);
+  const expectedSuffix = `-${deviceHash.slice(0, 16)}.sock`;
+
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+
+    const base = path.basename(resolved);
+    if (path.dirname(resolved) !== resolvedControlDir ||
+        !/^[a-f0-9]{12}-[a-f0-9]{16}\.sock$/.test(base) ||
+        !base.endsWith(expectedSuffix)) {
+      throw new Error('IPC_SOCKET_PATH_INVALID');
+    }
+
+    let stat;
+    try {
+      stat = fs.lstatSync(resolved);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      throw err;
+    }
+
+    if (stat.isSymbolicLink() || !stat.isSocket() || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) {
+      throw new Error('IPC_SOCKET_UNTRUSTED');
+    }
+
+    if (typeof onBeforeUnlink === 'function') onBeforeUnlink();
+    fs.unlinkSync(resolved);
+    removed.push(resolved);
+  }
+  return removed;
+}
+
 function releaseOwnRecoveryLock(recoveryLockPath, recoveryLockContent) {
   try {
     if (fs.existsSync(recoveryLockPath) && fs.readFileSync(recoveryLockPath, 'utf8') === recoveryLockContent) {
@@ -726,14 +771,17 @@ async function acquireStartupOwnership(params, options = {}) {
     instanceId,
     gatewayUrl,
     agentToken,
+    ipcSocketEndpoint,
     logger
   } = params;
 
-  try {
-    assertPrivateDirectory(controlDir, true);
-    assertSafeLockDirectory(lockDir);
-  } catch {
-    return { ok: false, reason: 'IPC_ACL_INVALID' };
+  if (!options.skipInitialDirPrecheck) {
+    try {
+      assertPrivateDirectory(controlDir, true);
+      assertSafeLockDirectory(lockDir);
+    } catch {
+      return { ok: false, reason: 'IPC_ACL_INVALID' };
+    }
   }
 
   let curBoot;
@@ -1176,6 +1224,13 @@ async function acquireStartupOwnership(params, options = {}) {
           options.renameSync || fs.renameSync,
           () => assertOwned('JOURNAL_DURING_ARCHIVE')
         );
+        cleanupVerifiedDeadPosixSocket(
+          controlDir,
+          deviceHash,
+          interruptedControl,
+          ipcSocketEndpoint,
+          () => assertOwned('JOURNAL_CLEANUP_DEAD_SOCKET')
+        );
         updatedJournal.archivedFiles = [...(journal.archivedFiles || []), ...movedNow];
       } catch (err) {
         const reason = err && err.message ? err.message : 'ARCHIVE_RESIDUALS_FAILED';
@@ -1350,6 +1405,13 @@ async function acquireStartupOwnership(params, options = {}) {
         '',
         options.renameSync || fs.renameSync,
         () => assertOwned('DURING_ARCHIVE')
+      );
+      cleanupVerifiedDeadPosixSocket(
+        controlDir,
+        deviceHash,
+        consistency.controlData,
+        ipcSocketEndpoint,
+        () => assertOwned('CLEANUP_DEAD_SOCKET')
       );
     } catch (err) {
       const reason = err && err.message ? err.message : 'ARCHIVE_RESIDUALS_FAILED';

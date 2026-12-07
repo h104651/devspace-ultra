@@ -252,8 +252,9 @@ async function runDaemon(overrides = {}) {
     instanceId,
     gatewayUrl,
     agentToken: childEnv.AGENT_TOKEN,
+    ipcSocketEndpoint: ipcTransport === 'socket' ? ipcEndpoint : undefined,
     logger
-  }, probeOptions);
+  }, { ...probeOptions, skipInitialDirPrecheck: true });
 
   if (!ownership.ok) {
     const isLockConflict = /CONFLICT|RESIDUAL|LEGACY|SAME_BOOT|CORRUPT|REGRESSION|MISSING|CLEARED|UNKNOWN_RESIDUAL|MAILBOX|ALIVE|INDETERMINATE|PRIOR_STOP|PRIOR_DAEMON|UNVERIFIED|ORPHAN|LIFECYCLE_GUARD/.test(ownership.reason);
