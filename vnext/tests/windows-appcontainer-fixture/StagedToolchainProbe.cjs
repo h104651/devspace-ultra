@@ -30,6 +30,7 @@ function denied(label,fn) {
     checks.push(key+'-confined');
   }
   assert.equal(process.env.DSU_SYNTHETIC_PRIVATE_ENV,undefined);
+  assert.equal(process.env.NODE_OPTIONS,undefined,'npm loader options must not leak to unrelated staged profiles');
   assert.equal(process.env.NPM_CONFIG_OFFLINE,'true');
   assert.equal(process.env.PIP_NO_INDEX,'1');
   assert.equal(fs.readFileSync(path.join(process.env.ANDROID_HOME,'sentinel.txt'),'utf8'),'sdk-fixture');

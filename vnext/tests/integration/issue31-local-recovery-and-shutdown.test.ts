@@ -181,14 +181,28 @@ function spawnDaemonWithProbeScript(dirs: ReturnType<typeof createIsolatedDirs>,
   hardKillAtStage?: 'AFTER_PREFLIGHT_VERIFIED' | 'DURING_ARCHIVING_RESIDUALS' | 'AFTER_ARCHIVED' | 'AFTER_SPAWNING_WORKER' | 'BEFORE_COMMIT' | 'AFTER_COMMIT';
   hardKillMarkerFile?: string;
   triggerOsShutdownSignalFile?: string;
+  fixtureSlowWritePreload?: string;
 }, extraEnv: Record<string, string> = {}): ChildProcess {
   const runnerPath = path.join(dirs.root, `run-daemon-${crypto.randomBytes(4).toString('hex')}.js`);
   const script = `
     const fs = require('fs');
     const path = require('path');
     const { hashCommandLine, probeProcessIdentity: realProbeProcessIdentity, probeSelfProcessIdentity: realProbeSelfProcessIdentity } = require(${JSON.stringify(BOOT_ID_MOD_PATH)});
-    const { runDaemon } = require(${JSON.stringify(DAEMON_MOD_PATH)});
     const spec = ${JSON.stringify(probeSpec)};
+    // Only this disposable test subprocess injects a delay into its exact worker.
+    // Keep the real production CLI and hostExecutionBlocked policy unchanged.
+    if (spec.fixtureSlowWritePreload) {
+      const cp = require('child_process');
+      const originalSpawn = cp.spawn;
+      const entry = path.join(${JSON.stringify(VNEXT_ROOT)}, 'dist', 'cli', 'agent-cli.js');
+      cp.spawn = function(exe, args, options) {
+        if (exe === process.execPath && Array.isArray(args) && args[0] === entry) {
+          return originalSpawn.call(this, exe, ['--require', spec.fixtureSlowWritePreload, ...args], options);
+        }
+        return originalSpawn.apply(this, arguments);
+      };
+    }
+    const { runDaemon } = require(${JSON.stringify(DAEMON_MOD_PATH)});
     const selfProc = process.platform === 'win32'
       ? realProbeSelfProcessIdentity()
       : {
@@ -280,7 +294,10 @@ function dumpDirsDiagnostics(label: string, dirs: ReturnType<typeof createIsolat
     if (fs.existsSync(dirs.controlDir)) {
       for (const f of fs.readdirSync(dirs.controlDir)) {
         if (f.endsWith('.json')) {
-          console.error(`[DIAG ${label}] control/${f}:`, fs.readFileSync(path.join(dirs.controlDir, f), 'utf8'));
+          // Never print IPC secrets or recovery tickets, even from a disposable fixture.
+          const record = JSON.parse(fs.readFileSync(path.join(dirs.controlDir, f), 'utf8'));
+          const safe = JSON.stringify(record, (key, value) => /secret|token|ticket|nonce|proof/i.test(key) ? '[REDACTED]' : value);
+          console.error(`[DIAG ${label}] control/${f}:`, safe);
         }
       }
     }
@@ -757,20 +774,42 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       const spawnedB: ChildProcess[] = [];
       try {
         await serverB.start();
-        const dev = serverB.authManager.registerDevice('WatcherMut', 'windows', ['local:read', 'local:exec', 'local:build_project'], 'i31-sw-mut');
+        const dev = serverB.authManager.registerDevice('WatcherMut', 'windows', ['local:read', 'local:write', 'local:write_file'], 'i31-sw-mut');
         fs.writeFileSync(path.join(dirsB.configDir, 'projects.json'), JSON.stringify({
           projects: [{
             projectId: 'slow', displayName: 'Slow', root: dirsB.workspaceDir,
-            permissions: { read: true, write: false, test: false, build: true, hostExecution: true },
-            commands: { build: { hold: { executable: process.execPath, args: ['-e', 'require("fs").writeFileSync("running.txt","1"); setTimeout(()=>{}, 20000);'] } } }
+            permissions: { read: true, write: true, test: false, build: false, hostExecution: false }
           }]
         }));
+        // Exercise an admitted real file mutation and then delay only its result.
+        // This models the side-effect-before-terminal-ACK window without enabling
+        // arbitrary host execution or replacing the worker/IPC/shutdown logic.
+        const preload = path.join(dirsB.root, 'slow-write-preload.cjs');
+        const marker = path.join(dirsB.root, 'slow-write-pending');
+        fs.writeFileSync(preload, `
+          const fs = require('fs');
+          const { TaskExecutor } = require(${JSON.stringify(path.join(VNEXT_ROOT, 'dist', 'local-agent', 'task-executor.js'))});
+          const original = TaskExecutor.prototype.executeTask;
+          TaskExecutor.prototype.executeTask = async function(task, ...args) {
+            const result = await original.call(this, task, ...args);
+            if (task.capability === 'local:write_file' &&
+                task.targetDeviceId === 'i31-sw-mut' &&
+                task.payload?.projectId === 'slow' &&
+                task.payload?.relativePath === 'running.txt' &&
+                task.payload?.content === '1') {
+              fs.writeFileSync(${JSON.stringify(marker)}, 'pending', { flag: 'wx' });
+              await new Promise(resolve => setTimeout(resolve, 20000));
+            }
+            return result;
+          };
+        `);
         fs.writeFileSync(path.join(dirsB.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${portB}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\nLOCAL_PROJECTS_CONFIG=projects.json\n`);
         const readyFile = path.join(dirsB.root, 'watcher-ready-mut.json');
         const daemon = spawnDaemonWithProbeScript(dirsB, {
           bootIdentity: makeBoot(1, '2026-12-03T09:39:59.3555894Z', 0),
           captureReadyHwndFile: readyFile,
-          watcherExePath: watcherExe
+          watcherExePath: watcherExe,
+          fixtureSlowWritePreload: preload
         }, { DEVSPACE_SHUTDOWN_TIMEOUT_MS: '600' });
         spawnedB.push(daemon);
 
@@ -778,9 +817,11 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
         const watcherInfo = JSON.parse(fs.readFileSync(readyFile, 'utf8'));
 
         const sub = await serverB.taskRouter.routeTaskSubmit({
-          backend: 'local', capability: 'local:build_project', targetDeviceId: dev.deviceId, payload: { projectId: 'slow', commandId: 'hold' }
-        }, ['admin', 'tasks:submit', 'local:read', 'local:exec', 'local:build_project'], 'tester');
-        await waitFor(() => fs.existsSync(path.join(dirsB.workspaceDir, 'running.txt')), 15000);
+          backend: 'local', capability: 'local:write_file', targetDeviceId: dev.deviceId, payload: { projectId: 'slow', relativePath: 'running.txt', content: '1' }
+        }, ['admin', 'tasks:submit', 'local:read', 'local:write', 'local:write_file'], 'tester');
+        await waitFor(() => fs.existsSync(marker) && serverB.taskStore.getTask(sub.taskId)?.status === 'running', 15000);
+        assert.strictEqual(fs.readFileSync(path.join(dirsB.workspaceDir, 'running.txt'), 'utf8'), '1');
+        assert.strictEqual(serverB.connectionManager.getAgent(dev.deviceId)?.capabilities.includes('local:build_project'), false);
 
         execFileSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-Command',

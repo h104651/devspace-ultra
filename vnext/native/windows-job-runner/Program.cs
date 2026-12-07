@@ -62,6 +62,7 @@ internal static class Program
         string exeDir=DirectDirectory(Path.GetDirectoryName(plan.Executable)!);
         if((File.GetAttributes(plan.Executable)&FileAttributes.ReparsePoint)!=0)
             throw new InvalidDataException("Staged executable reparse point");
+        bool fixedNpmProfile = false;
         if(plan.Verbatim) {
             // ParsePlan already validates the complete fixed cmd wrapper vector.
             // Independently constrain the first quoted executable to this
@@ -75,6 +76,15 @@ internal static class Program
                !Path.GetFullPath(wrapper).Equals(wrapper,StringComparison.OrdinalIgnoreCase)||
                (!ProtectedToolDirectory(wrapperDir)&&!(Within(work,wrapperDir)&&Path.GetFileName(wrapper).Equals("gradlew.bat",StringComparison.OrdinalIgnoreCase))))
                 throw new InvalidDataException("Staged wrapper outside approved layout");
+            // Only the locally staged, fixed npm profiles need this loader compatibility.
+            // Never accept caller-controlled NODE_OPTIONS or grant drive-root ACL access.
+            if(ProtectedToolDirectory(wrapperDir) && Path.GetFileName(wrapper).Equals("npm.cmd",StringComparison.OrdinalIgnoreCase)) {
+                string tail=command.Substring(end+1);
+                fixedNpmProfile=tail==@" ""--offline"" ""--ignore-scripts"" ""test""" ||
+                    tail==@" ""--offline"" ""--ignore-scripts"" ""run"" ""build""" ||
+                    tail==@" ""ci"" ""--offline"" ""--ignore-scripts"" ""--no-audit"" ""--no-fund""";
+                if(!fixedNpmProfile) throw new InvalidDataException("Staged npm wrapper profile denied");
+            }
         } else if(!ProtectedToolDirectory(exeDir))
             throw new InvalidDataException("Staged executable outside tools or sdk");
         var directories=new List<string>();
@@ -96,6 +106,10 @@ internal static class Program
             ["PIP_CACHE_DIR"]=DirectDirectory(Path.Combine(cache,"pip")),
             ["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",["NPM_CONFIG_OFFLINE"]="true",["PIP_NO_INDEX"]="1"
         };
+        // The official npm.cmd launches Node for npm-prefix.js and npm-cli.js.
+        // Avoid Node loader ancestor realpath probes under the restricted identity.
+        // This does not change AppContainer permissions, job containment or tool paths.
+        if(fixedNpmProfile) env["NODE_OPTIONS"]="--preserve-symlinks --preserve-symlinks-main";
         foreach(var pair in new[]{("java","JAVA_HOME"),("android","ANDROID_HOME"),("flutter","FLUTTER_ROOT")}) {
             string location=Path.Combine(sdk,pair.Item1);
             if(Directory.Exists(location)) env[pair.Item2]=DirectDirectory(location);
