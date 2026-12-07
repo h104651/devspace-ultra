@@ -140,16 +140,34 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
   const testMasterSecret = 'test-master-secret-32-characters-long!';
   const testAdminSecret = 'test-admin-secret-at-least-16-chars';
 
+  function createMockDoCtx(sql: TestSqlStorage, kv = new Map<string, any>()): any {
+    return {
+      storage: {
+        sql,
+        get: async (key: string) => kv.get(key),
+        put: async (keyOrEntries: string | Record<string, any>, value?: any) => {
+          if (typeof keyOrEntries === 'string') {
+            kv.set(keyOrEntries, structuredClone(value));
+          } else if (keyOrEntries && typeof keyOrEntries === 'object') {
+            for (const [k, v] of Object.entries(keyOrEntries)) kv.set(k, structuredClone(v));
+          } else {
+            throw new TypeError('Invalid DurableObjectStorage.put arguments');
+          }
+        },
+        setAlarm: async (_when: number) => {},
+        deleteAlarm: async () => {}
+      },
+      getWebSockets: () => []
+    };
+  }
+
   // ========================================================
   // SUITE 1: Task A - Admin Device Registration API & DO Persistence
   // ========================================================
 
   await test('Task A1: DO POST /admin/devices requires valid ADMIN_SECRET', async () => {
     const sql = new TestSqlStorage();
-    const mockCtx: any = {
-      storage: { sql },
-      getWebSockets: () => []
-    };
+    const mockCtx: any = createMockDoCtx(sql);
     const mockEnv: any = {
       GATEWAY_DO: {},
       MASTER_SECRET: testMasterSecret,
@@ -193,10 +211,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
   await test('Task A2: DO POST /admin/devices registers new device with independent ID and single-use token', async () => {
     const sql = new TestSqlStorage();
-    const mockCtx: any = {
-      storage: { sql },
-      getWebSockets: () => []
-    };
+    const mockCtx: any = createMockDoCtx(sql);
     const mockEnv: any = {
       GATEWAY_DO: {},
       MASTER_SECRET: testMasterSecret,
@@ -245,10 +260,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
   await test('Task A3: GET /admin/devices returns registered devices without revealing token or tokenHash', async () => {
     const sql = new TestSqlStorage();
-    const mockCtx: any = {
-      storage: { sql },
-      getWebSockets: () => []
-    };
+    const mockCtx: any = createMockDoCtx(sql);
     const mockEnv: any = {
       GATEWAY_DO: {},
       MASTER_SECRET: testMasterSecret,
@@ -278,7 +290,8 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
   await test('Task A4: Device data persists in SQLite across DO restarts', async () => {
     const sql = new TestSqlStorage();
-    const mockCtx1: any = { storage: { sql }, getWebSockets: () => [] };
+    const kv = new Map<string, any>();
+    const mockCtx1: any = createMockDoCtx(sql, kv);
     const mockEnv: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
 
     // Instance 1 registers a device
@@ -295,7 +308,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
     assert.deepStrictEqual(regData.device.capabilities, ['local:read', 'artifacts:read']);
 
     // Simulate DO cold-start restart with fresh DO instance pointing to same storage
-    const mockCtx2: any = { storage: { sql }, getWebSockets: () => [] };
+    const mockCtx2: any = createMockDoCtx(sql, kv);
     const gatewayDo2 = new GatewayDurableObject(mockCtx2, mockEnv);
 
     const listRes = await gatewayDo2.fetch(new Request('https://gateway.internal/admin/devices', {
@@ -393,7 +406,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
   await test('Task A8: Device registration defaults to minimal read-only scopes and sets no-store cache headers', async () => {
     const sql = new TestSqlStorage();
-    const mockCtx: any = { storage: { sql }, getWebSockets: () => [] };
+    const mockCtx: any = createMockDoCtx(sql);
     const mockEnv: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
     const gatewayDo = new GatewayDurableObject(mockCtx, mockEnv);
 
@@ -1231,7 +1244,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
       // 10. Verify SQLite persistence and Durable Object Cold Start path
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doInstance1 = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1308,7 +1321,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
     await test('Task B17: Gateway cold start with zero registered devices preserves legacy queued tasks until single agent reconnects', async () => {
       // 1. Setup DO with an unassigned legacy queued task in SQLite
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doInstance = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1380,7 +1393,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B18: New device connecting first must NOT acquire quarantined unassigned tasks', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doGateway = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1426,7 +1439,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B19: Old device connecting first only claims tasks with prior claimant or matching targetDeviceId', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doGateway = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1538,7 +1551,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B22: Quarantined legacy tasks require explicit admin assignment via POST /admin/tasks/assign-legacy', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doGateway = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1637,7 +1650,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B23: Durable Object cold start preserves quarantined tasks without auto-binding', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doInstance1 = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1706,7 +1719,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B25: Active Task Status Whitelisting and Terminal Task Assignment Exclusion', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doGateway = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 
@@ -1795,7 +1808,7 @@ export async function runMultiDeviceRoutingTests(): Promise<{ passed: number; fa
 
     await test('Task B26: Admin legacy task assignment strictly excludes tasks with active lease held by different claimant', async () => {
       const sql = new TestSqlStorage();
-      const mockCtxDo: any = { storage: { sql }, getWebSockets: () => [] };
+      const mockCtxDo: any = createMockDoCtx(sql);
       const mockEnvDo: any = { GATEWAY_DO: {}, MASTER_SECRET: testMasterSecret, ADMIN_SECRET: testAdminSecret };
       const doGateway = new GatewayDurableObject(mockCtxDo, mockEnvDo);
 

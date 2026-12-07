@@ -1,0 +1,81 @@
+=== Workstation-1 Issue #31 D07 Clean Stop & Restart Acceptance Log (Sanitized) ===
+Timestamp: 2026-12-07T16:07-16:11+08:00 (2026-12-07T08:07-08:11Z)
+Host: TESTPC (Workstation-1, win32/arm64, Windows 10.0.28000, Node v22.23.2)
+Release SHA: 139c5b90b319e9a3e048fd2c83e7b217375717e9
+Device ID: win11-arm64-workstation (Name: Workstation-1)
+
+--- 1. Pre-Stop Active Task & Session Check (2026-12-07T08:07Z) ---
+ipc-control.js status:
+  ok=true, schemaVersion=2, daemonPid=6460, agentPid=11152, instanceId=834f57489ce644cccfb014bb5612fe66
+  uptimeMs=630189, consecutiveRapidExits=0, lastExitClassification=null, recoveryPendingCommit=false
+  gatewayConnection={"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-07T08:07:16.625Z","ageMs":8065,"recentAck":true}
+agent-daemon.log: zero errors, zero crashes, zero in-flight task warnings since 2026-12-07T07:56:55.817Z.
+Note: Workstation-1 holds least-privilege AGENT_TOKEN only (no ADMIN_SECRET/CLIENT_TOKEN on-host); stop-agent.ps1 IPC SHUTDOWN enforces bounded in-flight task/mutation drain before clean exit.
+
+--- 2. Graceful Stop via stop-agent.ps1 (2026-12-07T08:07:59-08:08:01Z) ---
+$ stop-agent.ps1
+[SUCCESS] Target daemon and worker exited with a clean IPC acknowledgement.
+STOP_AGENT_EXIT=0
+
+agent-daemon.log stop sequence:
+[2026-12-07T08:07:59.945Z] [DAEMON][STOP] Initiating graceful shutdown (IPC SHUTDOWN, timeout=10000ms). Auto-restart disabled.
+[AGENT] Received IPC SHUTDOWN, stopping agent gracefully (timeout=10000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-12-07T08:08:01.593Z] [DAEMON] Agent worker PID 11152 exited (code=0, signal=null, reason=CLEAN_STOP, lived=667s).
+[2026-12-07T08:08:01.594Z] [DAEMON][STOP_COMPLETE] Worker PID 11152 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false).
+
+--- 3. Post-Stop Lock, Ownership & Lifecycle Guard Release Verification ---
+Remaining agent/daemon/watcher processes: 0 (PIDs 2292, 6460, 11152, 12960, 21120 all absent)
+ScheduledTask DevSpaceUltra_LocalAgent: State=Ready, LastTaskResult=0
+<USER_HOME>\.devspace-ultra\agent-locks\: empty (worker .lock released)
+<USER_HOME>\.devspace-ultra\agent-control\: only 9d966232...health.json and 9d966232...lifecycle.guard remain (.daemon.lock, .control.json, and .ipc mailbox removed)
+ipc-control.js status: {"ok":false,"error":"CONTROL_NOT_FOUND:...","lastKnownHealth":{"phase":"STOPPED","reason":"OPERATOR_STOP","recordedAt":"2026-12-07T08:08:01.605Z","exitCode":0}}
+
+Lifecycle Guard Release Probes:
+  - guardFilePath: <USER_HOME>\.devspace-ultra\agent-control\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lifecycle.guard
+  - LIFECYCLE_GUARD_FILE_LOCK_RELEASED=true (FileShare.None open succeeded)
+  - mutexName: Local\DevSpaceUltra-Lifecycle-1d1b182c926da8d0d9d4759f8e89ebaa
+  - LIFECYCLE_GUARD_MUTEX_EXISTS=False
+
+--- 4. Clean Shutdown Evidence (9d966232...health.json) ---
+{"version":1,"deviceId":"win11-arm64-workstation","instanceId":"834f57489ce644cccfb014bb5612fe66","daemonPid":6460,"workerPid":null,"phase":"STOPPED","reason":"OPERATOR_STOP","exitCode":0,"recordedAt":"2026-12-07T08:08:01.605Z","cleanShutdown":{"schemaVersion":2,"verified":true,"trigger":"IPC_SHUTDOWN","bootEpochFingerprint":"c20c3992ab3301662d07c5613b362d48c470c67a2f3fef2a0f4bf3750606205e","daemonPid":6460,"daemonCreationFileTime":"134411038133229751","workerExitCode":0,"lockReleased":true,"mailboxCleaned":false,"ipcEndpointName":"9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.834f57489ce644cccfb014bb5612fe66.ipc","stoppedAt":"2026-12-07T08:08:01.605Z"}}
+
+--- 5. Restart via start-agent.ps1 & Clean Start Verification (2026-12-07T08:09-08:11Z) ---
+$ start-agent.ps1
+[RUNNING] Device: win11-arm64-workstation | Daemon PID: 13780 | Agent PID: 17732 | Lock Owner Verified: True
+
+agent-daemon.log clean-start sequence:
+[2026-12-07T08:09:09.228Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-07T08:10:06.343Z] [DAEMON][CLEAN_START] Verified prior clean shutdown (v2, instance=834f57489ce644cccfb014bb5612fe66, reason=OPERATOR_STOP).
+[2026-12-07T08:10:09.366Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-07T08:10:11.662Z] [DAEMON] Starting agent-cli process (lockPath=<USER_HOME>\.devspace-ultra\agent-locks\9d966232...lock, recoveryMode=false, initialDelayMs=0)...
+[2026-12-07T08:10:11.722Z] [DAEMON] Agent worker started with PID: 17732
+[2026-12-07T08:10:13.242Z] [DAEMON][SHUTDOWN_WATCHER] Native watcher ready (pid=11036, hwnd=918492).
+[AGENT] Lock acquired: <USER_HOME>\.devspace-ultra\agent-locks\9d966232...lock (pid=17732)
+[2026-12-07T08:10:22.712Z] [DAEMON] Lock ownership confirmed for PID 17732 (<USER_HOME>\.devspace-ultra\agent-locks\9d966232...lock).
+[AGENT] Local Agent started; awaiting gateway registration.
+
+Single Process Chain:
+  - wscript.exe (PID 12652) -> launch-daemon.vbs
+  - node.exe (PID 13780, daemonCreationFileTime=134411045182505965, instanceId=21142b64dc7545239030f265bdd5add3) -> agent-daemon.js
+  - shutdown-watcher-arm64.exe --lifecycle-guard (PID 4656)
+  - shutdown-watcher-arm64.exe (PID 11036, hwnd=918492)
+  - node.exe (PID 17732, workerCreationFileTime=134411046116712955) -> agent-cli.js --supervised-recovery-delay-ms 0
+
+Single Outbound TCP Connection (PID 17732):
+  192.168.183.212:49984 -> 172.67.136.236:443 (Established)
+
+--- 6. Multiple Heartbeat ACK Verification (>= 3 Distinct ACKs) ---
+[ACK #1] lastAckAt=2026-12-07T08:10:33Z ageMs=2392 uptimeMs=26709
+[ACK #2] lastAckAt=2026-12-07T08:10:43Z ageMs=6285 uptimeMs=40644
+[ACK #3] lastAckAt=2026-12-07T08:10:53Z ageMs=2687 uptimeMs=47038
+
+check-status.ps1:
+[TASK] DevSpaceUltra_LocalAgent : Running
+[LOCAL_RUNNING] Device: win11-arm64-workstation | Name: Workstation-1 | Daemon: 13780 | Agent: 17732 | Lock owner: 17732
+[GATEWAY_ACK_RECENT] 12/07/2026 08:10:53 | Age: 6757 ms
+
+Final ipc-control.js status:
+  ok=true, schemaVersion=2, daemonPid=13780, agentPid=17732, instanceId=21142b64dc7545239030f265bdd5add3
+  consecutiveRapidExits=0, lastExitClassification=null, recoveryPendingCommit=false, uptimeMs=52343
+  gatewayConnection={"state":"HEARTBEAT_ACK","lastAckAt":"2026-12-07T08:10:53.675Z","ageMs":7992,"recentAck":true}

@@ -16,6 +16,13 @@ export interface AgentRegisterMessage {
   executionPolicyRevision?: string;
   reconnectProof?: string;
   reconnectSequence?: number;
+  recoveryTicket?: string;
+  recoveryEpoch?: number;
+  recoveryNonce?: string;
+  previousInstanceId?: string;
+  newInstanceId?: string;
+  previousBootFingerprint?: string;
+  currentBootFingerprint?: string;
 }
 
 export interface AgentRegisteredMessage {
@@ -26,6 +33,26 @@ export interface AgentRegisteredMessage {
   sessionId?: string;
   supportsArtifactTransfer?: boolean;
   supportsGitWrite?: boolean;
+  recoveryCommitRequired?: boolean;
+  recoveryEpoch?: number;
+}
+
+export interface AgentRecoveryCommitAckMessage {
+  type: 'AGENT_RECOVERY_COMMIT_ACK';
+  messageId: string;
+  timestamp: number;
+  deviceId: string;
+  sessionId?: string;
+  recoveryEpoch: number;
+}
+
+export interface AgentRecoveryCommittedMessage {
+  type: 'AGENT_RECOVERY_COMMITTED';
+  messageId: string;
+  timestamp: number;
+  deviceId: string;
+  sessionId: string;
+  recoveryEpoch: number;
 }
 
 export interface AgentHeartbeatMessage {
@@ -167,6 +194,8 @@ export type GatewayMessage =
   | ArtifactTransferAck
   | AgentRegisterMessage
   | AgentRegisteredMessage
+  | AgentRecoveryCommitAckMessage
+  | AgentRecoveryCommittedMessage
   | AgentHeartbeatMessage
   | AgentHeartbeatAckMessage
   | TaskClaimPollMessage

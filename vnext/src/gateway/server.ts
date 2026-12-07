@@ -14,6 +14,7 @@ import { IdempotencyStore } from '../storage/idempotency-store';
 import { KaggleBackend } from '../kaggle/backend';
 import { SwarmOrchestrator } from '../swarm/swarm-orchestrator';
 import { ConnectionManager } from './connection-manager';
+import { FileRecoveryReservationStore, validateAcknowledgeStaleRequest } from './recovery-authority';
 import { LeaseMonitor } from './lease-monitor';
 import { TaskRouter } from './task-router';
 import type { StagedToolchainRule } from './staged-toolchain-admission';
@@ -69,7 +70,8 @@ export class GatewayServer {
     this.kaggleBackend = new KaggleBackend(this.taskStore, this.artifactStore, undefined, storageDir, config.kagglePollIntervalMs || 15000);
     if (config.kaggleMockMode) this.kaggleBackend.getClient().setMockMode(true);
     this.swarmOrchestrator = new SwarmOrchestrator(this.taskStore);
-    this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore,
+    const recoveryStore = new FileRecoveryReservationStore(storageDir);
+    this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore,
       config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true);
     this.leaseMonitor = new LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
     this.taskRouter = new TaskRouter(
@@ -360,6 +362,59 @@ export class GatewayServer {
         }
       });
       return res.json({ ok: true, assignedCount: result.assigned, assignedTaskIds: result.taskIds });
+    });
+
+    const handleAcknowledgeStale = (req: Request, res: Response) => {
+      const taskId = req.params.taskId;
+      const task = this.taskStore.getTask(taskId);
+      const check = validateAcknowledgeStaleRequest(task, req.body);
+      if (!check.ok) {
+        return res.status(check.status!).json({ ok: false, error: check.error });
+      }
+      const reconciledAt = Date.now();
+      task!.metadata = {
+        ...(task!.metadata || {}),
+        operatorReconciledAt: reconciledAt,
+        operatorReconciledBy: check.operator,
+        operatorReconciledAttemptId: check.attemptId ?? 'none',
+        operatorReconciledEvidence: check.evidence
+      };
+      this.taskStore.updateTask(taskId, { metadata: task!.metadata });
+      this.auditLogger.log({
+        actor: check.operator,
+        actorType: 'admin',
+        action: 'ADMIN_ACKNOWLEDGE_UNCERTAIN_MUTATION',
+        resource: check.deviceId,
+        taskId,
+        result: 'SUCCESS',
+        details: {
+          deviceId: check.deviceId,
+          attemptId: check.attemptId ?? null,
+          reconciledAt,
+          evidence: check.evidence
+        }
+      });
+      return res.json({
+        ok: true,
+        taskId,
+        deviceId: check.deviceId,
+        attemptId: check.attemptId ?? null,
+        reconciledAt
+      });
+    };
+
+    this.app.post('/admin/tasks/:taskId/acknowledge-stale', this.authenticate('admin'), handleAcknowledgeStale);
+    this.app.post('/api/admin/tasks/:taskId/acknowledge-stale', this.authenticate('admin'), handleAcknowledgeStale);
+
+    this.app.post('/api/agent/recovery/preflight', (req: Request, res: Response) => {
+      const authHeader = req.headers.authorization;
+      if (!authHeader?.startsWith('Bearer ')) {
+        return res.status(401).json({ admitted: false, error: 'AUTH_REQUIRED' });
+      }
+      const rawToken = authHeader.substring(7);
+      const result = this.connectionManager.handleRecoveryPreflight(rawToken, req.body);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(result.status).json(result.body);
     });
 
     const handleRemoteMcp = async (req: Request, res: Response) => {

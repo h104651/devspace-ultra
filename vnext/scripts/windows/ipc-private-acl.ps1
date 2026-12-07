@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$LiteralPath,
     [Parameter(Mandatory=$true)][ValidateSet('Directory','File')][string]$Kind,
-    [switch]$Create
+    [switch]$Create,
+    [switch]$AllowTrustedInherited
 )
 $ErrorActionPreference = 'Stop'
 try {
@@ -9,23 +10,28 @@ try {
     if ($full -notmatch '^[A-Za-z]:\\') { throw 'IPC requires a local drive path.' }
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
     $trusted = @($sid.Value, 'S-1-5-18', 'S-1-5-32-544')
-    # No reparse points anywhere on the credential path.
+    # No reparse points anywhere on the credential path (pure .NET to avoid slow PS 5.1 module imports).
     $ancestor = $full
     while ($ancestor) {
-        if (Test-Path -LiteralPath $ancestor) {
-            $item = Get-Item -LiteralPath $ancestor -Force
-            if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        try {
+            $attrs = [IO.File]::GetAttributes($ancestor)
+            if (($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw 'Reparse point on IPC path.'
+            }
+        } catch {
+            $inner = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+            if (-not ($inner -is [System.IO.FileNotFoundException] -or $inner -is [System.IO.DirectoryNotFoundException])) {
+                throw
             }
         }
         $next = [IO.Path]::GetDirectoryName($ancestor)
-        if ($next -eq $ancestor) { break }
+        if (-not $next -or $next -eq $ancestor) { break }
         $ancestor = $next
     }
     # An ordinary different user must not be able to replace a private directory through its parent.
     $parent = [IO.Path]::GetDirectoryName($full)
-    if (-not $parent -or -not (Test-Path -LiteralPath $parent -PathType Container)) { throw 'IPC parent does not exist.' }
-    $parentAcl = Get-Acl -LiteralPath $parent
+    if (-not $parent -or -not [IO.Directory]::Exists($parent)) { throw 'IPC parent does not exist.' }
+    $parentAcl = [IO.Directory]::GetAccessControl($parent)
     if ($trusted -notcontains $parentAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted IPC parent owner.' }
     $danger = [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
               [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
@@ -37,24 +43,27 @@ try {
             throw 'Untrusted IPC parent replacement permission.'
         }
     }
-    if ($Create -and -not (Test-Path -LiteralPath $full)) {
+    if ($Create -and -not [IO.Directory]::Exists($full) -and -not [IO.File]::Exists($full)) {
         if ($Kind -ne 'Directory') { throw 'Only directories may be created here.' }
-        $security = New-Object System.Security.AccessControl.DirectorySecurity
+        $security = [System.Security.AccessControl.DirectorySecurity]::new()
         $security.SetOwner($sid)
         $security.SetAccessRuleProtection($true,$false)
-        foreach ($value in $trusted | Select-Object -Unique) {
+        $uniqueTrusted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($value in $trusted) { [void]$uniqueTrusted.Add($value) }
+        foreach ($value in $uniqueTrusted) {
             $identity = [System.Security.Principal.SecurityIdentifier]::new($value)
             $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
             $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($identity,[System.Security.AccessControl.FileSystemRights]::FullControl,$inherit,[System.Security.AccessControl.PropagationFlags]::None,[System.Security.AccessControl.AccessControlType]::Allow)
             $security.AddAccessRule($rule)
         }
-        [IO.Directory]::CreateDirectory($full,$security) | Out-Null
+        [void][IO.Directory]::CreateDirectory($full,$security)
     }
-    $item = Get-Item -LiteralPath $full -Force
-    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or ($Kind -eq 'Directory') -ne [bool]$item.PSIsContainer) { throw 'Unexpected IPC object type.' }
-    $acl = Get-Acl -LiteralPath $full
+    $targetAttrs = [IO.File]::GetAttributes($full)
+    $isDir = ($targetAttrs -band [IO.FileAttributes]::Directory) -ne 0
+    if (($targetAttrs -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or ($Kind -eq 'Directory') -ne $isDir) { throw 'Unexpected IPC object type.' }
+    $acl = if ($Kind -eq 'Directory') { [IO.Directory]::GetAccessControl($full) } else { [IO.File]::GetAccessControl($full) }
     if ($trusted -notcontains $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted IPC owner.' }
-    if ($Kind -eq 'Directory' -and -not $acl.AreAccessRulesProtected) { throw 'IPC directory DACL must be protected from inheritance.' }
+    if ($Kind -eq 'Directory' -and -not $AllowTrustedInherited -and -not $acl.AreAccessRulesProtected) { throw 'IPC directory DACL must be protected from inheritance.' }
     $userFull = $false
     foreach ($rule in $acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow') {

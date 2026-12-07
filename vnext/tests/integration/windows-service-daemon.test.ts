@@ -90,7 +90,7 @@ function createIsolatedDirs(prefix: string) {
   const workspaceDir = path.join(root, 'workspace');
   fs.mkdirSync(configDir, { recursive: true });
   fs.mkdirSync(logDir, { recursive: true });
-  fs.mkdirSync(lockDir, { recursive: true });
+  fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
   // The daemon creates and verifies the private control directory itself.
   fs.mkdirSync(workspaceDir, { recursive: true });
   return { root, releaseDir, configDir, logDir, homeDir, lockDir, controlDir, workspaceDir };
@@ -377,7 +377,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       const deviceId = 'lock-conflict-dev';
       const lp = lockPathFor(dirs.lockDir, deviceId);
       const sentinel = JSON.stringify({ pid: 999999, deviceId, startedAt: Date.now(), nonce: 'existing-sentinel' });
-      fs.writeFileSync(lp, sentinel);
+      fs.writeFileSync(lp, sentinel, { mode: 0o600 });
       fs.writeFileSync(
         path.join(dirs.configDir, '.env'),
         `GATEWAY_URL=ws://127.0.0.1:1/ws/agent\nAGENT_ID=${deviceId}\nAGENT_TOKEN=dsu_device_placeholder.sig\n`

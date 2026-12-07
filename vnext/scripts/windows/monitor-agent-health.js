@@ -32,8 +32,17 @@ function classifyHealth(status, context, ownerExists, previous, now) {
     }
     reason = identity ? 'GATEWAY_OR_WORKER_UNVERIFIED' : 'SERVICE_IDENTITY_MISMATCH';
   } else if (typeof status?.error === 'string' && status.error.startsWith('CONTROL_NOT_FOUND:')) {
+    const recDiag = status && status.recoveryDiagnostic;
     if (!ownerExists && historical?.phase === 'STOPPED' && historical.reason === 'OPERATOR_STOP') {
       return { phase: 'EXPECTED_STOP', reason: 'OPERATOR_STOP', firstUnhealthyAt: null };
+    }
+    if (recDiag?.state === 'RECOVERY_PENDING_GATEWAY') {
+      const firstPending = BAD_STATES.has(previous?.phase) && Number.isSafeInteger(previous.firstUnhealthyAt) &&
+        previous.firstUnhealthyAt > 0 && previous.firstUnhealthyAt <= now ? previous.firstUnhealthyAt : now;
+      return { phase: now - firstPending >= ALERT_AFTER_MS ? 'ALERT' : 'PENDING', reason: 'RECOVERY_PENDING_GATEWAY', firstUnhealthyAt: firstPending };
+    }
+    if (recDiag?.state === 'FAIL_CLOSED') {
+      return { phase: 'ALERT', reason: recDiag.reason || 'RECOVERY_FAIL_CLOSED', firstUnhealthyAt: now };
     }
     if (TERMINAL.has(historical?.phase)) {
       return { phase: 'ALERT', reason: historical.phase, firstUnhealthyAt: now };

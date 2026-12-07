@@ -67,7 +67,15 @@ function createContext(sql: SqlStorage) {
     storage: {
       sql,
       get: async (key: string) => kv.get(key),
-      put: async (key: string, value: any) => { kv.set(key, structuredClone(value)); },
+      put: async (keyOrEntries: string | Record<string, any>, value?: any) => {
+        if (typeof keyOrEntries === 'string') {
+          kv.set(keyOrEntries, structuredClone(value));
+        } else if (keyOrEntries && typeof keyOrEntries === 'object') {
+          for (const [k, v] of Object.entries(keyOrEntries)) kv.set(k, structuredClone(v));
+        } else {
+          throw new TypeError('Invalid DurableObjectStorage.put arguments');
+        }
+      },
       setAlarm: async (_when: number) => {},
       deleteAlarm: async () => {}
     },

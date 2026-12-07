@@ -3,25 +3,26 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
-function validateWindowsAcl(target, kind, create = false) {
+function validateWindowsAcl(target, kind, create = false, options = {}) {
   const root = process.env.SystemRoot || process.env.SYSTEMROOT || process.env.WINDIR;
   if (!root) throw new Error('IPC_ACL_UNAVAILABLE: SystemRoot missing');
   const powershell = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ipc-private-acl.ps1'), '-LiteralPath', target, '-Kind', kind];
+  const args = ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ipc-private-acl.ps1'), '-LiteralPath', target, '-Kind', kind];
   if (create) args.push('-Create');
+  if (options.allowTrustedInherited) args.push('-AllowTrustedInherited');
   // Windows PowerShell 5.1 must never inherit PowerShell 7 module search paths.
   // Normalize the key case too: Windows environment variable names are case-insensitive.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'));
   env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
-  const result = spawnSync(powershell, args, { env, windowsHide: true, encoding: 'utf8', timeout: 15000 });
+  const result = spawnSync(powershell, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, encoding: 'utf8', timeout: 60000 });
   if (result.error || result.status !== 0) throw new Error('IPC_ACL_INVALID: protected local control path not verified');
 }
 
-function assertPrivateDirectory(target, create = false) {
+function assertPrivateDirectory(target, create = false, options = {}) {
   target = path.resolve(target);
   if (create && !fs.existsSync(path.dirname(target))) fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   if (process.platform === 'win32') {
-    validateWindowsAcl(target, 'Directory', create);
+    validateWindowsAcl(target, 'Directory', create, options);
   } else {
     if (create) {
       try { fs.mkdirSync(target, { mode: 0o700 }); } catch (err) { if (err.code !== 'EEXIST') throw err; }
@@ -44,7 +45,13 @@ function assertPrivateFile(target) {
 function atomicJson(target, value) {
   const temp = target + '.' + process.pid + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
   try {
-    fs.writeFileSync(temp, JSON.stringify(value), { flag: 'wx', mode: 0o600 });
+    const fd = fs.openSync(temp, 'wx', 0o600);
+    try {
+      fs.writeFileSync(fd, JSON.stringify(value), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(temp, target);
   } finally {
     try { fs.unlinkSync(temp); } catch {}

@@ -216,7 +216,15 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
       storage: {
         sql: mockSql,
         get: async (key: string) => kv.get(key),
-        put: async (key: string, value: any) => { kv.set(key, structuredClone(value)); },
+        put: async (keyOrEntries: string | Record<string, any>, value?: any) => {
+          if (typeof keyOrEntries === 'string') {
+            kv.set(keyOrEntries, structuredClone(value));
+          } else if (keyOrEntries && typeof keyOrEntries === 'object') {
+            for (const [k, v] of Object.entries(keyOrEntries)) kv.set(k, structuredClone(v));
+          } else {
+            throw new TypeError('Invalid DurableObjectStorage.put arguments');
+          }
+        },
         setAlarm: async (when: number) => { alarmAt = when; },
         deleteAlarm: async () => { alarmAt = null; }
       },

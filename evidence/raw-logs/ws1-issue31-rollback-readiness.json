@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "backupDirectory": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207",
+  "backedUpAt": "2026-12-07T15:55:42.5940227+08:00",
+  "previousRelease": {
+    "sha": "df8152f8fef9a6375f202b006ee3e0c3d9ee23cf",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+    "retained": true,
+    "serviceConfig": {
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext",
+      "configDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+      "logDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs",
+      "maxLogBytes": 10485760,
+      "maxLogFiles": 5,
+      "maxRapidRestarts": 5,
+      "shutdownTimeoutMs": 10000
+    }
+  },
+  "activeRelease": {
+    "sha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+    "serviceConfig": {
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+      "configDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+      "logDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs",
+      "maxLogBytes": 10485760,
+      "maxLogFiles": 5,
+      "maxRapidRestarts": 5,
+      "shutdownTimeoutMs": 10000
+    }
+  },
+  "gateway": {
+    "activeVersionId": "5818b4d4-0df6-420a-83e7-7013b8137eb3",
+    "rollbackVersionId": "20a944b9-9492-42a8-8f72-5eb758bddcf0"
+  },
+  "rollbackSteps": [
+    "1. Run stop-agent.ps1 from C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows and verify zero residual node/watcher processes and released lock.",
+    "2. Re-register DevSpaceUltra_LocalAgent using C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-df8152f\\vnext\\scripts\\windows\\register-agent-task.ps1 -ReplaceExisting (or restore DevSpaceUltra_LocalAgent.xml from pre-139c5b9-20261207).",
+    "3. Note: pre-139c5b9 Schema v1 residual records are preserved in pre-139c5b9-20261207; start-agent.ps1 from devspace-ultra-df8152f\\vnext\\scripts\\windows restores the previous release."
+  ]
+}

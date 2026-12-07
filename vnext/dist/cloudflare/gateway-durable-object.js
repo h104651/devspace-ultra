@@ -60,6 +60,7 @@ const reliability_tools_1 = require("../mcp/reliability-tools");
 const oauth_manager_1 = require("../oauth/oauth-manager");
 const task_1 = require("../types/task");
 const connection_health_policy_1 = require("../gateway/connection-health-policy");
+const recovery_authority_1 = require("../gateway/recovery-authority");
 const protocol_1 = require("../mcp/protocol");
 const DEFAULT_PUBLIC_BASE_URL = 'https://devspace-ultra-gateway.abdul-hsu.workers.dev';
 const KAGGLE_POLLS_STORAGE_KEY = 'devspace:kaggle-polls:v1';
@@ -89,6 +90,9 @@ class GatewayDurableObject {
     activeSessions = new Map();
     // Durable authority is independent of residual WebSocket attachments.
     sessionAuthority = new Map();
+    recoveryReservations = new Map();
+    deviceGates = new Map();
+    authorityPersistQueue = Promise.resolve();
     watchdogDueAt;
     ready;
     baseUrl;
@@ -233,14 +237,19 @@ class GatewayDurableObject {
             console.error('Failed to hydrate artifact metadata:', err);
         }
         try {
-            if (typeof this.ctx.storage?.get === 'function') {
-                const authority = await this.ctx.storage.get('agent-session-authority-v1');
-                if (authority && typeof authority === 'object')
-                    this.sessionAuthority = new Map(Object.entries(authority));
-                const deadline = await this.ctx.storage.get('agent-watchdog-deadline-v1');
-                if (typeof deadline === 'number')
-                    this.watchdogDueAt = deadline;
+            if (typeof this.ctx.storage?.get !== 'function') {
+                throw new Error('DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required');
             }
+            const authority = await this.ctx.storage.get('agent-session-authority-v1');
+            if (authority && typeof authority === 'object')
+                this.sessionAuthority = new Map(Object.entries(authority));
+            const reservations = await this.ctx.storage.get('agent-recovery-reservations-v1');
+            if (reservations && typeof reservations === 'object') {
+                this.recoveryReservations = new Map(Object.entries(reservations));
+            }
+            const deadline = await this.ctx.storage.get('agent-watchdog-deadline-v1');
+            if (typeof deadline === 'number')
+                this.watchdogDueAt = deadline;
         }
         catch (err) {
             console.error('Failed to hydrate durable session authority:', err);
@@ -285,15 +294,82 @@ class GatewayDurableObject {
     async rearmKaggleAlarm(polls) {
         await this.rearmUnifiedAlarm(polls);
     }
+    async withAuthorityPersistLock(fn) {
+        const prev = this.authorityPersistQueue;
+        let release;
+        const next = new Promise(resolve => { release = resolve; });
+        this.authorityPersistQueue = prev.then(() => next, () => next);
+        await prev.catch(() => { });
+        try {
+            return await fn();
+        }
+        finally {
+            release();
+        }
+    }
+    assertDurableStoragePut() {
+        const put = this.ctx?.storage?.put;
+        if (typeof put !== 'function') {
+            throw new Error('DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.put is required');
+        }
+        return put.bind(this.ctx.storage);
+    }
     async persistSessionAuthority() {
-        if (typeof this.ctx.storage?.put !== 'function')
-            return;
-        await this.ctx.storage.put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
+        const put = this.assertDurableStoragePut();
+        await put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
+    }
+    async persistRecoveryReservations() {
+        const put = this.assertDurableStoragePut();
+        await put('agent-recovery-reservations-v1', Object.fromEntries(this.recoveryReservations));
+    }
+    async persistRecoveryAndSessionAuthorityAtomic() {
+        const put = this.assertDurableStoragePut();
+        // Always invoke Cloudflare DurableObjectStorage atomic multi-key batch put(entries).
+        // Never inspect function arity, never degrade to separate writes, and never silently succeed.
+        const entries = {
+            'agent-recovery-reservations-v1': Object.fromEntries(this.recoveryReservations),
+            'agent-session-authority-v1': Object.fromEntries(this.sessionAuthority)
+        };
+        await put(entries);
+    }
+    async withDeviceGate(deviceId, fn) {
+        const prev = this.deviceGates.get(deviceId) || Promise.resolve();
+        let release;
+        const next = new Promise(resolve => { release = resolve; });
+        const chain = prev.then(() => next, () => next);
+        this.deviceGates.set(deviceId, chain);
+        await prev.catch(() => { });
+        try {
+            return await fn();
+        }
+        finally {
+            release();
+            if (this.deviceGates.get(deviceId) === chain) {
+                this.deviceGates.delete(deviceId);
+            }
+        }
+    }
+    mergeLocalTasksSync(persisted) {
+        this.taskStore.recoverStaleTasks();
+        const merged = new Map();
+        for (const t of persisted) {
+            if (t?.taskId && t.backend === 'local')
+                merged.set(t.taskId, t);
+        }
+        for (const t of this.taskStore.listTasks({ backend: 'local' })) {
+            if (t?.taskId && t.backend === 'local')
+                merged.set(t.taskId, t);
+        }
+        return Array.from(merged.values());
+    }
+    async listAllLocalTasksForRecoveryCheck() {
+        const persisted = await this.storage.listTasks({ backend: 'local' });
+        return this.mergeLocalTasksSync(persisted);
     }
     artifactSessionAllowed(identity) {
         const agent = this.getActiveSession(identity.deviceId);
         const task = this.taskStore.getTask(identity.taskId);
-        return !!agent && !!task && agent.supportsArtifactTransfer === true &&
+        return !!agent && !!task && !agent.recoveryCommitPending && agent.supportsArtifactTransfer === true &&
             agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
             agent.capabilities.includes(task.capability) && (0, connection_health_policy_1.isSessionHealthy)(agent) &&
             this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
@@ -1073,6 +1149,254 @@ class GatewayDurableObject {
                 });
                 return Response.json({ ok: true, assignedCount: res.assigned, assignedTaskIds: res.taskIds });
             }
+            if ((url.pathname.startsWith('/admin/tasks/') || url.pathname.startsWith('/api/admin/tasks/')) &&
+                url.pathname.endsWith('/acknowledge-stale') && request.method === 'POST') {
+                const adminAuthError = this.authenticateAdmin(request);
+                if (adminAuthError)
+                    return adminAuthError;
+                const prefix = url.pathname.startsWith('/api/admin/tasks/') ? '/api/admin/tasks/' : '/admin/tasks/';
+                const taskId = decodeURIComponent(url.pathname.slice(prefix.length, -'/acknowledge-stale'.length));
+                if (!taskId) {
+                    return Response.json({ ok: false, error: 'TASK_ID_REQUIRED' }, { status: 400 });
+                }
+                let body = {};
+                try {
+                    body = await request.json();
+                }
+                catch {
+                    return Response.json({ ok: false, error: 'INVALID_JSON' }, { status: 400 });
+                }
+                const task = this.taskStore.getTask(taskId) || await this.storage.getTask(taskId);
+                const check = (0, recovery_authority_1.validateAcknowledgeStaleRequest)(task, body);
+                if (!check.ok) {
+                    return Response.json({ ok: false, error: check.error }, { status: check.status });
+                }
+                const reconciledAt = Date.now();
+                task.metadata = {
+                    ...(task.metadata || {}),
+                    operatorReconciledAt: reconciledAt,
+                    operatorReconciledBy: check.operator,
+                    operatorReconciledAttemptId: check.attemptId ?? 'none',
+                    operatorReconciledEvidence: check.evidence
+                };
+                await this.storage.saveTask(task);
+                if (this.taskStore.getTask(taskId)) {
+                    this.taskStore.hydrate([task]);
+                }
+                this.auditLogger.log({
+                    actor: check.operator,
+                    actorType: 'admin',
+                    action: 'ADMIN_ACKNOWLEDGE_UNCERTAIN_MUTATION',
+                    resource: check.deviceId,
+                    taskId,
+                    result: 'SUCCESS',
+                    details: {
+                        deviceId: check.deviceId,
+                        attemptId: check.attemptId ?? null,
+                        reconciledAt,
+                        evidence: check.evidence
+                    }
+                });
+                return Response.json({
+                    ok: true,
+                    taskId,
+                    deviceId: check.deviceId,
+                    attemptId: check.attemptId ?? null,
+                    reconciledAt
+                });
+            }
+            if (url.pathname === '/api/agent/recovery/preflight' && request.method === 'POST') {
+                const authHeader = request.headers.get('Authorization');
+                if (!authHeader?.startsWith('Bearer ')) {
+                    return Response.json({ admitted: false, error: 'AUTH_REQUIRED' }, { status: 401, headers: this.corsHeaders() });
+                }
+                const rawToken = authHeader.substring(7);
+                const val = this.authManager.validateToken(rawToken);
+                if (!val.valid || !val.payload || val.payload.type !== 'device' || await this.storage.isTokenRevoked(val.payload.tokenId)) {
+                    return Response.json({ admitted: false, error: `AUTH_FAILED: ${val.error || 'Device token required'}` }, { status: 401, headers: this.corsHeaders() });
+                }
+                const authoritativeDeviceId = val.payload.subjectId;
+                let body;
+                try {
+                    body = await request.json();
+                }
+                catch {
+                    return Response.json({ admitted: false, error: 'INVALID_JSON' }, { status: 400, headers: this.corsHeaders() });
+                }
+                const parsed = (0, recovery_authority_1.parseRecoveryPreflightRequest)(body, authoritativeDeviceId);
+                if (!parsed.ok) {
+                    return Response.json({ admitted: false, error: parsed.error }, { status: parsed.status, headers: this.corsHeaders() });
+                }
+                return await this.withDeviceGate(authoritativeDeviceId, async () => {
+                    const ks = this.killSwitch.getState();
+                    if (ks.globalEmergencyStop || ks.disableLocalAgentExecution || this.killSwitch.isDeviceRevoked(authoritativeDeviceId) ||
+                        this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
+                        return Response.json({ admitted: false, reason: 'DEVICE_REVOKED_OR_KILL_SWITCH' }, { status: 403, headers: this.corsHeaders() });
+                    }
+                    const initialNow = Date.now();
+                    const deviceSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s) => {
+                        const att = (typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null);
+                        return att && att.deviceId === authoritativeDeviceId;
+                    });
+                    for (const ws of deviceSockets) {
+                        const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null);
+                        if (att && (0, connection_health_policy_1.isSessionHealthy)(att, initialNow, connection_health_policy_1.HEARTBEAT_TTL_MS) && (ws.readyState === undefined || ws.readyState === 1)) {
+                            return Response.json({ admitted: false, reason: 'ACTIVE_SESSION_EXISTS' }, { status: 409, headers: this.corsHeaders() });
+                        }
+                    }
+                    // Evict stale zombie sockets & orphaned authority before eligibility evaluation.
+                    for (const ws of deviceSockets) {
+                        await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Stale session evicted during recovery preflight');
+                        try {
+                            ws.close(1000, 'Stale session evicted');
+                        }
+                        catch { }
+                    }
+                    const orphanSessionId = this.sessionAuthority.get(authoritativeDeviceId);
+                    if (orphanSessionId) {
+                        await this.withAuthorityPersistLock(async () => {
+                            const prevAuth = this.sessionAuthority.get(authoritativeDeviceId);
+                            if (prevAuth !== orphanSessionId)
+                                return;
+                            this.sessionAuthority.delete(authoritativeDeviceId);
+                            this.activeSessions.delete(authoritativeDeviceId);
+                            try {
+                                await this.persistSessionAuthority();
+                            }
+                            catch (err) {
+                                this.sessionAuthority.set(authoritativeDeviceId, prevAuth);
+                                throw err;
+                            }
+                        });
+                        this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, orphanSessionId, 'Stale session cleared on recovery preflight');
+                    }
+                    const persistedLocalTasks = await this.storage.listTasks({ backend: 'local' });
+                    // Zero-await synchronous re-check immediately before committing the durable reservation.
+                    const now = Date.now();
+                    const ksNow = this.killSwitch.getState();
+                    if (ksNow.globalEmergencyStop || ksNow.disableLocalAgentExecution || this.killSwitch.isDeviceRevoked(authoritativeDeviceId) ||
+                        this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
+                        return Response.json({ admitted: false, reason: 'DEVICE_REVOKED_OR_KILL_SWITCH' }, { status: 403, headers: this.corsHeaders() });
+                    }
+                    const activeNow = this.getActiveSession(authoritativeDeviceId);
+                    if (activeNow && (0, connection_health_policy_1.isSessionHealthy)(activeNow, now, connection_health_policy_1.HEARTBEAT_TTL_MS)) {
+                        return Response.json({ admitted: false, reason: 'ACTIVE_SESSION_EXISTS' }, { status: 409, headers: this.corsHeaders() });
+                    }
+                    const localTasks = this.mergeLocalTasksSync(persistedLocalTasks);
+                    const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(localTasks, authoritativeDeviceId);
+                    if (!eligibility.eligible) {
+                        return Response.json({
+                            admitted: false,
+                            reason: eligibility.reason,
+                            blockingTaskIds: eligibility.blockingTaskIds
+                        }, { status: 409, headers: this.corsHeaders() });
+                    }
+                    const tokenHash = (0, recovery_authority_1.sha256Hex)(rawToken);
+                    const tokenId = val.payload.tokenId;
+                    const existing = this.recoveryReservations.get(authoritativeDeviceId);
+                    let nextReservation;
+                    const ticket = (0, recovery_authority_1.mintRecoveryTicket)();
+                    if (parsed.phase === 'renew') {
+                        if (!existing || existing.status !== 'reserved' ||
+                            now > (0, recovery_authority_1.getReservationFenceExpiry)(existing) ||
+                            existing.recoveryEpoch !== parsed.recoveryEpoch ||
+                            existing.tokenId !== tokenId || existing.tokenHash !== tokenHash ||
+                            existing.previousInstanceId !== parsed.previousInstanceId ||
+                            existing.newInstanceId !== parsed.newInstanceId ||
+                            existing.previousBootFingerprint !== parsed.previousBootFingerprint ||
+                            existing.currentBootFingerprint !== parsed.currentBootFingerprint) {
+                            return Response.json({ admitted: false, reason: 'RECOVERY_RESERVATION_NOT_RENEWABLE' }, { status: 409, headers: this.corsHeaders() });
+                        }
+                        if (existing.renewalCount >= recovery_authority_1.MAX_RECOVERY_TICKET_RENEWALS) {
+                            return Response.json({ admitted: false, reason: 'RECOVERY_RENEWAL_LIMIT_EXCEEDED' }, { status: 409, headers: this.corsHeaders() });
+                        }
+                        nextReservation = {
+                            ...existing,
+                            ticketHash: (0, recovery_authority_1.sha256Hex)(ticket),
+                            nonce: parsed.nonce,
+                            issuedAt: now,
+                            expiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                            fenceExpiresAt: Math.max((0, recovery_authority_1.getReservationFenceExpiry)(existing), now + recovery_authority_1.RECOVERY_TICKET_TTL_MS),
+                            renewalCount: existing.renewalCount + 1
+                        };
+                    }
+                    else {
+                        const fenceCheck = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(existing, now);
+                        if (fenceCheck.blocked && existing) {
+                            const sup = parsed.supersedeInterruptedRecovery;
+                            const canSupersede = !!sup &&
+                                sup.interruptedInstanceId === existing.newInstanceId &&
+                                sup.recoveryEpoch === existing.recoveryEpoch &&
+                                sup.recoveryNonce === existing.nonce;
+                            if (!canSupersede) {
+                                return Response.json({ admitted: false, reason: 'ACTIVE_RECOVERY_RESERVATION_EXISTS' }, { status: 409, headers: this.corsHeaders() });
+                            }
+                        }
+                        const cooldownMs = parsed.cooldownDelayMs || 0;
+                        nextReservation = {
+                            deviceId: authoritativeDeviceId,
+                            recoveryEpoch: (existing?.recoveryEpoch || 0) + 1,
+                            ticketHash: (0, recovery_authority_1.sha256Hex)(ticket),
+                            nonce: parsed.nonce,
+                            tokenId,
+                            tokenHash,
+                            previousInstanceId: parsed.previousInstanceId,
+                            newInstanceId: parsed.newInstanceId,
+                            previousBootFingerprint: parsed.previousBootFingerprint,
+                            currentBootFingerprint: parsed.currentBootFingerprint,
+                            issuedAt: now,
+                            expiresAt: now + recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                            fenceExpiresAt: now + Math.max(recovery_authority_1.RECOVERY_RESERVATION_BASE_FENCE_MS, recovery_authority_1.RECOVERY_TICKET_TTL_MS + cooldownMs),
+                            renewalCount: 0,
+                            status: 'reserved'
+                        };
+                    }
+                    try {
+                        await this.withAuthorityPersistLock(async () => {
+                            const prevRes = this.recoveryReservations.get(authoritativeDeviceId);
+                            this.recoveryReservations.set(authoritativeDeviceId, nextReservation);
+                            try {
+                                await this.persistRecoveryReservations();
+                            }
+                            catch (err) {
+                                if (prevRes)
+                                    this.recoveryReservations.set(authoritativeDeviceId, prevRes);
+                                else
+                                    this.recoveryReservations.delete(authoritativeDeviceId);
+                                throw err;
+                            }
+                        });
+                    }
+                    catch {
+                        return Response.json({ admitted: false, error: 'RECOVERY_PERSISTENCE_FAILED' }, { status: 500, headers: { ...this.corsHeaders(), 'Cache-Control': 'no-store' } });
+                    }
+                    this.auditLogger.log({
+                        actor: authoritativeDeviceId,
+                        actorType: 'device',
+                        action: 'AGENT_RECOVERY_PREFLIGHT',
+                        result: 'SUCCESS',
+                        details: {
+                            phase: parsed.phase,
+                            recoveryEpoch: nextReservation.recoveryEpoch,
+                            previousInstanceId: nextReservation.previousInstanceId,
+                            newInstanceId: nextReservation.newInstanceId,
+                            expiresAt: nextReservation.expiresAt,
+                            fenceExpiresAt: nextReservation.fenceExpiresAt
+                        }
+                    });
+                    return Response.json({
+                        admitted: true,
+                        deviceId: authoritativeDeviceId,
+                        recoveryTicket: ticket,
+                        recoveryEpoch: nextReservation.recoveryEpoch,
+                        recoveryNonce: nextReservation.nonce,
+                        expiresAt: nextReservation.expiresAt,
+                        fenceExpiresAt: nextReservation.fenceExpiresAt,
+                        ttlMs: recovery_authority_1.RECOVERY_TICKET_TTL_MS,
+                        renewalCount: nextReservation.renewalCount
+                    }, { headers: { ...this.corsHeaders(), 'Cache-Control': 'no-store' } });
+                });
+            }
             if ((url.pathname === '/mcp' || url.pathname === '/api/mcp/v1') && request.method === 'GET') {
                 if (request.headers.get('MCP-Protocol-Version') === protocol_1.MCP_2026_VERSION) {
                     return new Response(null, {
@@ -1212,129 +1536,264 @@ class GatewayDurableObject {
                     return;
                 }
                 const authoritativeDeviceId = val.payload.subjectId;
-                if (this.killSwitch.isDeviceRevoked(authoritativeDeviceId) || this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
-                    ws.send(JSON.stringify({
-                        type: 'ERROR',
-                        error: 'DEVICE_REVOKED: Device is revoked'
-                    }));
-                    ws.close(1008, 'Device revoked');
-                    return;
-                }
-                const requestedCaps = (Array.isArray(msg.capabilities) && msg.capabilities.length > 0)
-                    ? msg.capabilities
-                    : [...capabilities_1.LOCAL_EXECUTABLE_CAPABILITIES];
-                const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
-                    ? msg.executionPolicyRevision : undefined;
-                const authorizedCaps = requestedCaps.filter(cap => {
-                    // Dedicated opt-in Git writer advertises no generic execution capability.
-                    if (msg.supportsGitWrite === true || requestedCaps.includes('local:git_write'))
-                        return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
-                            msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
-                            this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload.scopes.includes('local:git:write');
-                    if (!(0, capabilities_1.isLocalExecutableCapability)(cap))
-                        return false;
-                    if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true))
-                        return false;
-                    if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision)
-                        return false;
-                    const requiredScope = scope_checker_1.ScopeChecker.getRequiredScopeForCapability(cap);
-                    if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
-                        return val.payload.scopes.includes(requiredScope);
-                    return scope_checker_1.ScopeChecker.hasScope(val.payload.scopes, requiredScope);
-                });
-                // A healthy incumbent can only be replaced by the same authenticated process with a newer sequence.
-                const priorAttachment = ws.deserializeAttachment?.();
-                if (priorAttachment?.sessionId) {
-                    ws.close(1008, 'Already registered');
-                    return;
-                }
-                let reconnectIdentity;
-                try {
-                    reconnectIdentity = (0, connection_health_policy_1.parseReconnectIdentity)(msg);
-                }
-                catch {
-                    ws.close(1008, 'Invalid reconnect identity');
-                    return;
-                }
-                const incumbent = this.getActiveSession(authoritativeDeviceId);
-                const resume = (0, connection_health_policy_1.canResumeSession)(incumbent, reconnectIdentity);
-                if ((0, connection_health_policy_1.isSameReconnectIdentity)(incumbent, reconnectIdentity) && !resume) {
-                    ws.close(1008, 'Stale reconnect sequence');
-                    return;
-                }
-                if (incumbent && (0, connection_health_policy_1.isSessionHealthy)(incumbent) && !resume) {
-                    ws.close(1008, reconnectIdentity ? 'Duplicate active device instance' : 'Duplicate active device session');
-                    return;
-                }
-                // Session Fencing & Eviction: close stale prior connections.
-                const existingSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s) => {
-                    if (s === ws)
-                        return false;
-                    const att = (typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null);
-                    return att && att.deviceId === authoritativeDeviceId;
-                });
-                for (const oldWs of existingSockets) {
-                    const oldAtt = (typeof oldWs.deserializeAttachment === 'function' ? oldWs.deserializeAttachment() : null);
-                    if (oldAtt?.sessionId) {
-                        this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, oldAtt.sessionId, 'New registration superseded session');
+                await this.withDeviceGate(authoritativeDeviceId, async () => {
+                    if (this.killSwitch.isDeviceRevoked(authoritativeDeviceId) || this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
+                        ws.send(JSON.stringify({
+                            type: 'ERROR',
+                            error: 'DEVICE_REVOKED: Device is revoked'
+                        }));
+                        ws.close(1008, 'Device revoked');
+                        return;
                     }
-                    try {
-                        oldWs.close(1008, 'Superseded by new registration');
-                    }
-                    catch { }
-                    this.auditLogger.log({
-                        actor: authoritativeDeviceId,
-                        actorType: 'device',
-                        action: 'AGENT_SESSION_SUPERSEDED',
-                        result: 'SUCCESS',
-                        details: { oldSessionId: oldAtt?.sessionId, reason: 'Duplicate registration' }
+                    const requestedCaps = (Array.isArray(msg.capabilities) && msg.capabilities.length > 0)
+                        ? msg.capabilities
+                        : [...capabilities_1.LOCAL_EXECUTABLE_CAPABILITIES];
+                    const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
+                        ? msg.executionPolicyRevision : undefined;
+                    const authorizedCaps = requestedCaps.filter(cap => {
+                        // Dedicated opt-in Git writer advertises no generic execution capability.
+                        if (msg.supportsGitWrite === true || requestedCaps.includes('local:git_write'))
+                            return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                                msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                                this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload.scopes.includes('local:git:write');
+                        if (!(0, capabilities_1.isLocalExecutableCapability)(cap))
+                            return false;
+                        if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true))
+                            return false;
+                        if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision)
+                            return false;
+                        const requiredScope = scope_checker_1.ScopeChecker.getRequiredScopeForCapability(cap);
+                        if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+                            return val.payload.scopes.includes(requiredScope);
+                        return scope_checker_1.ScopeChecker.hasScope(val.payload.scopes, requiredScope);
                     });
-                }
-                const previousSessionId = this.sessionAuthority.get(authoritativeDeviceId);
-                if (previousSessionId)
-                    this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, previousSessionId, 'Stale session replaced');
-                const newSessionId = crypto.randomUUID();
-                const now = Date.now();
-                const attachmentData = {
-                    sessionId: newSessionId,
-                    supportsAttemptFencing: msg.supportsAttemptFencing === true,
-                    supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
-                    executionPolicyRevision,
-                    ...reconnectIdentity,
-                    deviceId: authoritativeDeviceId,
-                    name: msg.name || authoritativeDeviceId,
-                    platform: msg.platform || 'windows',
-                    capabilities: authorizedCaps,
-                    connectedAt: now,
-                    lastHeartbeatAt: now
-                };
-                ws.serializeAttachment(attachmentData);
-                this.activeSessions.set(authoritativeDeviceId, {
-                    ...attachmentData,
-                    socket: ws
+                    // A healthy incumbent can only be replaced by the same authenticated process with a newer sequence.
+                    const priorAttachment = ws.deserializeAttachment?.();
+                    if (priorAttachment?.sessionId) {
+                        ws.close(1008, 'Already registered');
+                        return;
+                    }
+                    let reconnectIdentity;
+                    try {
+                        reconnectIdentity = (0, connection_health_policy_1.parseReconnectIdentity)(msg);
+                    }
+                    catch {
+                        ws.close(1008, 'Invalid reconnect identity');
+                        return;
+                    }
+                    const recoveryClaim = (0, recovery_authority_1.extractRecoveryTicketClaim)(msg);
+                    let persistedLocalTasks;
+                    if (recoveryClaim.present || !(0, connection_health_policy_1.canResumeSession)(this.getActiveSession(authoritativeDeviceId), reconnectIdentity)) {
+                        persistedLocalTasks = await this.storage.listTasks({ backend: 'local' });
+                    }
+                    // Zero-await atomic re-check immediately prior to consuming ticket and publishing session authority.
+                    const now = Date.now();
+                    const ks = this.killSwitch.getState();
+                    if (this.killSwitch.isDeviceRevoked(authoritativeDeviceId) || this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'DEVICE_REVOKED: Device is revoked' }));
+                        ws.close(1008, 'Device revoked');
+                        return;
+                    }
+                    const incumbent = this.getActiveSession(authoritativeDeviceId);
+                    const resume = (0, connection_health_policy_1.canResumeSession)(incumbent, reconnectIdentity);
+                    if ((0, connection_health_policy_1.isSameReconnectIdentity)(incumbent, reconnectIdentity) && !resume) {
+                        ws.close(1008, 'Stale reconnect sequence');
+                        return;
+                    }
+                    if (incumbent && (0, connection_health_policy_1.isSessionHealthy)(incumbent, now) && !resume) {
+                        ws.close(1008, reconnectIdentity ? 'Duplicate active device instance' : 'Duplicate active device session');
+                        return;
+                    }
+                    const currentReservation = this.recoveryReservations.get(authoritativeDeviceId);
+                    let consumedReservation;
+                    let recoveryCommitPending = false;
+                    let recoveryEpoch;
+                    let recoveryNewInstanceId;
+                    if (recoveryClaim.present) {
+                        if (!recoveryClaim.valid || !recoveryClaim.claim) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: `RECOVERY_REJECTED: ${recoveryClaim.reason}` }));
+                            ws.close(1008, recoveryClaim.reason);
+                            return;
+                        }
+                        if (ks.globalEmergencyStop || ks.disableLocalAgentExecution) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_REJECTED: KILL_SWITCH_ACTIVE' }));
+                            ws.close(1008, 'Kill switch active');
+                            return;
+                        }
+                        const ticketCheck = (0, recovery_authority_1.validateReservationForRegistration)(currentReservation, recoveryClaim.claim, authoritativeDeviceId, val.payload.tokenId, msg.token, now);
+                        if (!ticketCheck.valid) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: `RECOVERY_REJECTED: ${ticketCheck.reason}` }));
+                            ws.close(1008, ticketCheck.reason);
+                            return;
+                        }
+                        if (incumbent && (0, connection_health_policy_1.isSessionHealthy)(incumbent, now, connection_health_policy_1.HEARTBEAT_TTL_MS)) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_REJECTED: ACTIVE_SESSION_EXISTS' }));
+                            ws.close(1008, 'Active session exists');
+                            return;
+                        }
+                        const localTasks = this.mergeLocalTasksSync(persistedLocalTasks || []);
+                        const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(localTasks, authoritativeDeviceId);
+                        if (!eligibility.eligible) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: `RECOVERY_REJECTED: ${eligibility.reason}` }));
+                            ws.close(1008, eligibility.reason);
+                            return;
+                        }
+                        consumedReservation = {
+                            ...currentReservation,
+                            status: 'consumed_pending_commit',
+                            consumedAt: now,
+                            commitFenceExpiresAt: now + recovery_authority_1.RECOVERY_COMMIT_FENCE_MS
+                        };
+                        recoveryCommitPending = true;
+                        recoveryEpoch = consumedReservation.recoveryEpoch;
+                        recoveryNewInstanceId = consumedReservation.newInstanceId;
+                    }
+                    else {
+                        const fence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(currentReservation, now, resume ? incumbent?.sessionId : undefined);
+                        if (fence.blocked) {
+                            ws.send(JSON.stringify({ type: 'ERROR', error: fence.reason }));
+                            ws.close(1008, 'Recovery fenced');
+                            return;
+                        }
+                        if (!resume) {
+                            const localTasks = this.mergeLocalTasksSync(persistedLocalTasks || []);
+                            const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(localTasks, authoritativeDeviceId);
+                            if (!eligibility.eligible && eligibility.reason === 'UNRESOLVED_MUTATION_AUDIT_REQUIRED') {
+                                ws.send(JSON.stringify({ type: 'ERROR', error: 'UNRESOLVED_MUTATION_AUDIT_REQUIRED' }));
+                                ws.close(1008, 'Unresolved mutation audit required');
+                                return;
+                            }
+                        }
+                        else if (incumbent?.recoveryCommitPending) {
+                            if (!currentReservation || currentReservation.status !== 'consumed_pending_commit' ||
+                                currentReservation.consumedBySessionId !== incumbent.sessionId ||
+                                currentReservation.recoveryEpoch !== incumbent.recoveryEpoch) {
+                                ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_RESERVATION_MISSING' }));
+                                ws.close(1008, 'Recovery reservation missing');
+                                return;
+                            }
+                            if (now > (0, recovery_authority_1.getCommitFenceExpiry)(currentReservation)) {
+                                ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EXPIRED' }));
+                                ws.close(1008, 'Recovery commit expired');
+                                return;
+                            }
+                            consumedReservation = {
+                                ...currentReservation
+                            };
+                            recoveryCommitPending = true;
+                            recoveryEpoch = currentReservation.recoveryEpoch;
+                            recoveryNewInstanceId = currentReservation.newInstanceId;
+                        }
+                    }
+                    const newSessionId = crypto.randomUUID();
+                    if (consumedReservation) {
+                        consumedReservation.consumedBySessionId = newSessionId;
+                    }
+                    const attachmentData = {
+                        sessionId: newSessionId,
+                        supportsAttemptFencing: msg.supportsAttemptFencing === true,
+                        supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                        executionPolicyRevision,
+                        ...reconnectIdentity,
+                        ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
+                        deviceId: authoritativeDeviceId,
+                        name: msg.name || authoritativeDeviceId,
+                        platform: msg.platform || 'windows',
+                        capabilities: authorizedCaps,
+                        connectedAt: now,
+                        lastHeartbeatAt: now
+                    };
+                    let previousSessionId;
+                    try {
+                        await this.withAuthorityPersistLock(async () => {
+                            const priorReservation = this.recoveryReservations.get(authoritativeDeviceId);
+                            const priorAuthority = this.sessionAuthority.get(authoritativeDeviceId);
+                            previousSessionId = priorAuthority;
+                            if (consumedReservation) {
+                                this.recoveryReservations.set(authoritativeDeviceId, consumedReservation);
+                            }
+                            this.sessionAuthority.set(authoritativeDeviceId, newSessionId);
+                            try {
+                                if (consumedReservation) {
+                                    await this.persistRecoveryAndSessionAuthorityAtomic();
+                                }
+                                else {
+                                    await this.persistSessionAuthority();
+                                }
+                            }
+                            catch (err) {
+                                if (priorAuthority !== undefined)
+                                    this.sessionAuthority.set(authoritativeDeviceId, priorAuthority);
+                                else
+                                    this.sessionAuthority.delete(authoritativeDeviceId);
+                                if (consumedReservation) {
+                                    if (priorReservation)
+                                        this.recoveryReservations.set(authoritativeDeviceId, priorReservation);
+                                    else
+                                        this.recoveryReservations.delete(authoritativeDeviceId);
+                                }
+                                throw err;
+                            }
+                        });
+                    }
+                    catch {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_PERSISTENCE_FAILED' }));
+                        ws.close(1011, 'Persistence failed');
+                        return;
+                    }
+                    // Session Fencing & Eviction: only evict prior sockets and fail old session tasks AFTER atomic durability succeeds.
+                    const existingSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s) => {
+                        if (s === ws)
+                            return false;
+                        const att = (typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null);
+                        return att && att.deviceId === authoritativeDeviceId;
+                    });
+                    for (const oldWs of existingSockets) {
+                        const oldAtt = (typeof oldWs.deserializeAttachment === 'function' ? oldWs.deserializeAttachment() : null);
+                        if (oldAtt?.sessionId) {
+                            this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, oldAtt.sessionId, 'New registration superseded session');
+                        }
+                        try {
+                            oldWs.close(1008, 'Superseded by new registration');
+                        }
+                        catch { }
+                        this.auditLogger.log({
+                            actor: authoritativeDeviceId,
+                            actorType: 'device',
+                            action: 'AGENT_SESSION_SUPERSEDED',
+                            result: 'SUCCESS',
+                            details: { oldSessionId: oldAtt?.sessionId, reason: 'Duplicate registration' }
+                        });
+                    }
+                    if (previousSessionId)
+                        this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, previousSessionId, 'Stale session replaced');
+                    ws.serializeAttachment(attachmentData);
+                    this.activeSessions.set(authoritativeDeviceId, {
+                        ...attachmentData,
+                        socket: ws
+                    });
+                    this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, authorizedCaps, msg.platform || 'windows');
+                    this.authManager.updateDeviceStatus(authoritativeDeviceId, 'online');
+                    this.authManager.updateDeviceHeartbeat(authoritativeDeviceId, now);
+                    const devRecord = this.authManager.getDevice(authoritativeDeviceId);
+                    if (devRecord) {
+                        await this.storage.saveDevice(devRecord);
+                    }
+                    await this.storage.updateDeviceStatus(authoritativeDeviceId, 'online', now);
+                    await this.storage.updateDeviceHeartbeat(authoritativeDeviceId, now);
+                    await this.rearmUnifiedAlarm();
+                    ws.send(JSON.stringify({
+                        type: 'AGENT_REGISTERED',
+                        messageId: msg.messageId || crypto.randomUUID(),
+                        timestamp: Date.now(),
+                        deviceId: authoritativeDeviceId,
+                        sessionId: newSessionId,
+                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                        supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write',
+                        ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
+                    }));
                 });
-                this.sessionAuthority.set(authoritativeDeviceId, newSessionId);
-                await this.persistSessionAuthority();
-                this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, authorizedCaps, msg.platform || 'windows');
-                this.authManager.updateDeviceStatus(authoritativeDeviceId, 'online');
-                this.authManager.updateDeviceHeartbeat(authoritativeDeviceId, now);
-                const devRecord = this.authManager.getDevice(authoritativeDeviceId);
-                if (devRecord) {
-                    await this.storage.saveDevice(devRecord);
-                }
-                await this.storage.updateDeviceStatus(authoritativeDeviceId, 'online', now);
-                await this.storage.updateDeviceHeartbeat(authoritativeDeviceId, now);
-                await this.rearmUnifiedAlarm();
-                ws.send(JSON.stringify({
-                    type: 'AGENT_REGISTERED',
-                    messageId: msg.messageId || crypto.randomUUID(),
-                    timestamp: Date.now(),
-                    deviceId: authoritativeDeviceId,
-                    sessionId: newSessionId,
-                    supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
-                    supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write'
-                }));
                 return;
             }
             const attachment = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null);
@@ -1347,7 +1806,7 @@ class GatewayDurableObject {
             const currentSessionId = attachment.sessionId;
             const authorizedCapabilities = attachment.capabilities || [];
             const supportsAttemptFencing = attachment.supportsAttemptFencing === true;
-            const ownsAttempt = (taskId, attemptId) => this.taskStore.ownsLocalAttempt(taskId, authenticatedDeviceId, currentSessionId, attemptId, supportsAttemptFencing);
+            const ownsAttempt = (taskId, attemptId) => !attachment.recoveryCommitPending && this.taskStore.ownsLocalAttempt(taskId, authenticatedDeviceId, currentSessionId, attemptId, supportsAttemptFencing);
             // Session Fencing Check: delayed events from an old superseded session must be rejected
             const activeSession = this.getActiveSession(authenticatedDeviceId);
             if (!activeSession || activeSession.sessionId !== currentSessionId || activeSession.socket !== ws) {
@@ -1406,7 +1865,153 @@ class GatewayDurableObject {
                 }));
                 return;
             }
+            if (msg.type === 'AGENT_RECOVERY_COMMIT_ACK') {
+                await this.withDeviceGate(authenticatedDeviceId, async () => {
+                    const now = Date.now();
+                    // Re-verify live session authority, socket ownership, revocation and health AFTER acquiring Device Gate.
+                    const latestAtt = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null);
+                    const latestActive = this.getActiveSession(authenticatedDeviceId);
+                    if (!latestAtt || latestAtt.deviceId !== authenticatedDeviceId || latestAtt.sessionId !== currentSessionId ||
+                        this.sessionAuthority.get(authenticatedDeviceId) !== currentSessionId ||
+                        !latestActive || latestActive.sessionId !== currentSessionId || latestActive.socket !== ws) {
+                        const reason = this.sessionFenceReason(authenticatedDeviceId, ws);
+                        ws.send(JSON.stringify({ type: 'ERROR', error: reason === 'Session fenced: authority missing' ? 'SESSION_FENCED: Authority missing' : 'SESSION_FENCED: Session is no longer active' }));
+                        try {
+                            ws.close(1008, reason);
+                        }
+                        catch { }
+                        return;
+                    }
+                    if (this.killSwitch.isDeviceRevoked(authenticatedDeviceId) || this.authManager.getDevice(authenticatedDeviceId)?.status === 'revoked') {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'DEVICE_REVOKED: Device is revoked' }));
+                        try {
+                            ws.close(1008, 'Device revoked');
+                        }
+                        catch { }
+                        return;
+                    }
+                    if (!(0, connection_health_policy_1.isSessionHealthy)(latestAtt, now, connection_health_policy_1.HEARTBEAT_TTL_MS)) {
+                        try {
+                            ws.close(1000, 'Heartbeat timeout');
+                        }
+                        catch { }
+                        return;
+                    }
+                    // Strict identity validation: require exact deviceId, sessionId, and recoveryEpoch.
+                    if (msg.deviceId !== authenticatedDeviceId ||
+                        msg.sessionId !== currentSessionId ||
+                        !Number.isSafeInteger(msg.recoveryEpoch) || msg.recoveryEpoch < 1) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_IDENTITY_MISMATCH' }));
+                        return;
+                    }
+                    const existingRes = this.recoveryReservations.get(authenticatedDeviceId);
+                    if (!existingRes) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_RESERVATION_MISSING' }));
+                        return;
+                    }
+                    if (existingRes.recoveryEpoch !== msg.recoveryEpoch) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EPOCH_MISMATCH' }));
+                        return;
+                    }
+                    if (existingRes.status === 'committed') {
+                        // Strict idempotent handling for duplicate ACK on the exact already-committed session & epoch.
+                        if (existingRes.consumedBySessionId === currentSessionId &&
+                            latestAtt.recoveryEpoch === msg.recoveryEpoch &&
+                            latestAtt.recoveryCommitPending === false) {
+                            ws.send(JSON.stringify({
+                                type: 'AGENT_RECOVERY_COMMITTED',
+                                messageId: msg.messageId || crypto.randomUUID(),
+                                timestamp: now,
+                                deviceId: authenticatedDeviceId,
+                                sessionId: currentSessionId,
+                                recoveryEpoch: existingRes.recoveryEpoch
+                            }));
+                            return;
+                        }
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_STATE_MISMATCH' }));
+                        return;
+                    }
+                    if (existingRes.status !== 'consumed_pending_commit') {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_RESERVATION_NOT_PENDING' }));
+                        return;
+                    }
+                    if (latestAtt.recoveryCommitPending !== true || latestAtt.recoveryEpoch !== existingRes.recoveryEpoch) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_NOT_PENDING_ON_SESSION' }));
+                        return;
+                    }
+                    if (!existingRes.consumedBySessionId || existingRes.consumedBySessionId !== currentSessionId) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_SESSION_MISMATCH' }));
+                        return;
+                    }
+                    if (now > (0, recovery_authority_1.getCommitFenceExpiry)(existingRes)) {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EXPIRED' }));
+                        try {
+                            ws.close(1008, 'Recovery commit expired');
+                        }
+                        catch { }
+                        return;
+                    }
+                    const committedRes = {
+                        ...existingRes,
+                        status: 'committed',
+                        committedAt: now
+                    };
+                    try {
+                        await this.withAuthorityPersistLock(async () => {
+                            const prevRes = this.recoveryReservations.get(authenticatedDeviceId);
+                            this.recoveryReservations.set(authenticatedDeviceId, committedRes);
+                            try {
+                                await this.persistRecoveryReservations();
+                            }
+                            catch (err) {
+                                if (prevRes)
+                                    this.recoveryReservations.set(authenticatedDeviceId, prevRes);
+                                else
+                                    this.recoveryReservations.delete(authenticatedDeviceId);
+                                throw err;
+                            }
+                        });
+                    }
+                    catch {
+                        ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_PERSISTENCE_FAILED' }));
+                        return;
+                    }
+                    latestAtt.recoveryCommitPending = false;
+                    ws.serializeAttachment(latestAtt);
+                    latestActive.recoveryCommitPending = false;
+                    ws.send(JSON.stringify({
+                        type: 'AGENT_RECOVERY_COMMITTED',
+                        messageId: msg.messageId || crypto.randomUUID(),
+                        timestamp: Date.now(),
+                        deviceId: authenticatedDeviceId,
+                        sessionId: currentSessionId,
+                        recoveryEpoch: existingRes.recoveryEpoch
+                    }));
+                });
+                return;
+            }
             if (msg.type === 'TASK_CLAIM_POLL') {
+                const curRes = this.recoveryReservations.get(authenticatedDeviceId);
+                if (attachment.recoveryCommitPending ||
+                    (curRes && curRes.status === 'consumed_pending_commit' && curRes.consumedBySessionId === currentSessionId)) {
+                    ws.send(JSON.stringify({
+                        type: 'ERROR',
+                        messageId: msg.messageId || crypto.randomUUID(),
+                        timestamp: Date.now(),
+                        error: 'RECOVERY_COMMIT_REQUIRED: Local recovery journal commit acknowledgement required before polling tasks'
+                    }));
+                    return;
+                }
+                const claimFence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(curRes, Date.now(), currentSessionId);
+                if (claimFence.blocked) {
+                    ws.send(JSON.stringify({
+                        type: 'ERROR',
+                        messageId: msg.messageId || crypto.randomUUID(),
+                        timestamp: Date.now(),
+                        error: claimFence.reason
+                    }));
+                    return;
+                }
                 // Only healthy, non-stale sessions are eligible to claim tasks
                 if (!(0, connection_health_policy_1.isSessionHealthy)(attachment, Date.now(), connection_health_policy_1.HEARTBEAT_TTL_MS)) {
                     return;
@@ -1470,7 +2075,7 @@ class GatewayDurableObject {
             if (msg.type === 'GIT_WRITE_COMPLETE') {
                 let ok = false;
                 try {
-                    ok = supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_write' &&
+                    ok = !attachment.recoveryCommitPending && supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_write' &&
                         this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
                         this.taskStore.completeStagedGitWrite(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
                 }
@@ -1530,9 +2135,23 @@ class GatewayDurableObject {
         const sessionId = att.sessionId;
         // A closed or stale session must never be restored from its attachment.
         if (this.sessionAuthority.get(deviceId) === sessionId) {
-            this.sessionAuthority.delete(deviceId);
-            this.activeSessions.delete(deviceId);
-            await this.persistSessionAuthority();
+            let cleared = false;
+            await this.withAuthorityPersistLock(async () => {
+                if (this.sessionAuthority.get(deviceId) !== sessionId)
+                    return;
+                this.sessionAuthority.delete(deviceId);
+                this.activeSessions.delete(deviceId);
+                try {
+                    await this.persistSessionAuthority();
+                    cleared = true;
+                }
+                catch (err) {
+                    this.sessionAuthority.set(deviceId, sessionId);
+                    throw err;
+                }
+            });
+            if (!cleared)
+                return;
             try {
                 this.taskStore.failTasksForSupersededSession(deviceId, sessionId, 'Connection ended');
             }

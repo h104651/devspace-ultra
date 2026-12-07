@@ -18,6 +18,9 @@ export interface AgentSessionAttachment {
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
+  recoveryCommitPending?: boolean;
+  recoveryEpoch?: number;
+  recoveryNewInstanceId?: string;
   deviceId: string;
   name: string;
   platform: 'windows' | 'linux' | 'darwin';
@@ -34,6 +37,9 @@ export interface AgentSessionInfo {
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
+  recoveryCommitPending?: boolean;
+  recoveryEpoch?: number;
+  recoveryNewInstanceId?: string;
   deviceId: string;
   name: string;
   platform: string;

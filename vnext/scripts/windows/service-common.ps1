@@ -64,7 +64,11 @@ function Assert-ServiceStatus($Status, $Context, [switch]$RequireWorker) {
         $daemon.CommandLine.IndexOf($daemonPath, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
         throw 'Daemon executable or command line does not match target launcher.'
     }
-    if ($Status.startedAt) {
+    if ($Status.daemonCreationFileTime) {
+        $daemonProc = Get-Process -Id $Status.daemonPid -ErrorAction Stop
+        $actualFt = $daemonProc.StartTime.ToFileTimeUtc().ToString()
+        if ($actualFt -cne [string]$Status.daemonCreationFileTime) { throw 'Daemon 64-bit creationFileTime mismatch.' }
+    } elseif ($Status.startedAt) {
         $actualStart = ([DateTimeOffset]$daemon.CreationDate).ToUnixTimeMilliseconds()
         if ([Math]::Abs($actualStart - [long]$Status.startedAt) -gt 15000) { throw 'Daemon creation time mismatch.' }
     } else { throw 'Daemon creation-time evidence missing.' }
@@ -76,7 +80,13 @@ function Assert-ServiceStatus($Status, $Context, [switch]$RequireWorker) {
             -not $Status.lockExists -or $Status.lockOwnerPid -ne $Status.agentPid) { throw 'Worker parent, executable, or lock ownership mismatch.' }
         $lock = Get-Content -LiteralPath $Status.lockPath -Raw | ConvertFrom-Json
         if ($lock.deviceId -ine $Context.deviceId -or $lock.pid -ne $Status.agentPid) { throw 'Worker lock identity mismatch.' }
-        $workerStart = ([DateTimeOffset]$worker.CreationDate).ToUnixTimeMilliseconds()
-        if ([Math]::Abs($workerStart - [long]$lock.startedAt) -gt 15000) { throw 'Worker creation time mismatch.' }
+        if ($lock.creationFileTime) {
+            $workerProc = Get-Process -Id $Status.agentPid -ErrorAction Stop
+            $workerFt = $workerProc.StartTime.ToFileTimeUtc().ToString()
+            if ($workerFt -cne [string]$lock.creationFileTime) { throw 'Worker 64-bit creationFileTime mismatch.' }
+        } else {
+            $workerStart = ([DateTimeOffset]$worker.CreationDate).ToUnixTimeMilliseconds()
+            if ([Math]::Abs($workerStart - [long]$lock.startedAt) -gt 15000) { throw 'Worker creation time mismatch.' }
+        }
     } elseif ($RequireWorker) { throw 'Worker not running.' }
 }

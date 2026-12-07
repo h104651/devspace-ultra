@@ -42,3 +42,5 @@ docs/DEVSPACE-ULTRA-HANDOFF-2026-08-18.md
 .devspace-storage*/
 .devspace-storage-test-*/
 vnext/workspace-astor-tuneup/archive/
+vnext/dist/windows/*.exe
+vnext/dist/windows/*.manifest.json
