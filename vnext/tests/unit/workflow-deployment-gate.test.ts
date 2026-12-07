@@ -22,6 +22,18 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
 
   const content = fs.readFileSync(workflowPath, 'utf8');
 
+  // The isolated native runner uses npm ci: keep package and lock root metadata aligned.
+  const packageRoot = path.resolve(__dirname, '../..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package-lock.json'), 'utf8'));
+  const lockedRoot = lock.packages?.[''];
+  ok(!!lockedRoot && lock.name === manifest.name && lock.version === manifest.version && lockedRoot.name === manifest.name && lockedRoot.version === manifest.version, 'vNext manifest and lock identity agree');
+  for (const field of ['dependencies', 'devDependencies', 'engines']) {
+    const ordered = (obj: Record<string, unknown> = {}) => Object.entries(obj).sort(([a], [b]) => a.localeCompare(b));
+    ok(JSON.stringify(ordered(manifest[field])) === JSON.stringify(ordered(lockedRoot[field])), 'vNext manifest and lock agree: ' + field);
+  }
+  ok(!Object.prototype.hasOwnProperty.call(manifest.dependencies || {}, manifest.name), 'No accidental root package self-dependency');
+
   // A malformed or accidentally duplicated workflow can prevent Actions from
   // registering at all. Keep exactly one definition of each critical job.
   for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity', 'deploy-production']) {
