@@ -1,0 +1,134 @@
+=== Workstation-1 Issue #31 Production Agent Migration Log (Sanitized) ===
+Timestamp: 2026-12-07T15:53-16:00+08:00 (2026-12-07T07:53-08:00Z)
+Host: TESTPC (Workstation-1, win32/arm64, Windows 10.0.28000, Node v22.23.2)
+Target Main SHA: 139c5b90b319e9a3e048fd2c83e7b217375717e9
+Previous Rollback SHA: df8152f8fef9a6375f202b006ee3e0c3d9ee23cf
+Authorized Gateway Version: 5818b4d4-0df6-420a-83e7-7013b8137eb3
+Device ID: win11-arm64-workstation (Name: Workstation-1)
+Device Hash: 9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5
+
+--- 1. Pre-Migration Audit (Legacy Daemon, Worker & Schema v1 Residuals) ---
+ScheduledTask DevSpaceUltra_LocalAgent:
+  State            : Ready
+  LastRunTime      : 2026-12-07T15:03:37+08:00
+  LastTaskResult   : 0
+  Action           : C:\Windows\System32\wscript.exe "<USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows\launch-daemon.vbs"
+  WorkingDirectory : <USER_HOME>\AppData\Local\devspace-ultra-df8152f\vnext\scripts\windows
+
+OS Boot State:
+  LastBootUpTime   : 2026-12-07 15:03:10 +08:00
+  Boot Identity    : kernelBootRecordId=205352, kernelStartTimeUtc=2026-12-07T07:03:10.4080416Z, kernelBootType=0, prefetchBootId=61, bootEpochFingerprint=c20c3992ab3301662d07c5613b362d48c470c67a2f3fef2a0f4bf3750606205e
+
+Running devspace-ultra Daemon / Worker / Watcher Processes: 0 (PIDs 38748 and 60064 absent)
+Legacy df8152f ipc-control.js status: {"ok":false,"error":"IPC_OWNER_NOT_LIVE: operator reconciliation required."}
+Legacy agent-daemon.log prior boot failures:
+  - 2026-12-07T06:51:09.333Z [DAEMON][FAIL_CLOSED] Duplicate or unreconciled daemon owner record. Operator audit required.
+  - 2026-12-07T07:03:38.766Z [DAEMON][FAIL_CLOSED] Duplicate or unreconciled daemon owner record. Operator audit required.
+
+Schema v1 Residual Records Audited (secrets redacted):
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...daemon.lock:
+    {"daemonPid":38748,"deviceId":"win11-arm64-workstation","instanceId":"4557ce2931fff82b4d47936742af0035","startedAt":1796367211786}
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...control.json:
+    {"daemonPid":38748,"agentPid":60064,"deviceId":"win11-arm64-workstation","user":"<USER>","ipcEndpoint":"<USER_HOME>\\.devspace-ultra\\agent-control\\9d966232...4557ce2931fff82b4d47936742af0035.ipc","ipcTransport":"mailbox","instanceId":"4557ce2931fff82b4d47936742af0035","ipcSecret":"<REDACTED>","releaseDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-df8152f\\vnext","configDir":"<USER_HOME>\\AppData\\Local\\devspace-ultra-config","lockPath":"<USER_HOME>\\.devspace-ultra\\agent-locks\\9d966232...lock","startedAt":1796367212019}
+  - <USER_HOME>\.devspace-ultra\agent-control\9d966232...health.json:
+    {"version":1,"deviceId":"win11-arm64-workstation","instanceId":"4557ce2931fff82b4d47936742af0035","daemonPid":38748,"workerPid":60064,"phase":"WORKER_RUNNING","reason":"LOCAL_LOCK_CONFIRMED","exitCode":null,"recordedAt":"2026-12-04T06:53:35.532Z"}
+  - <USER_HOME>\.devspace-ultra\agent-locks\9d966232...lock:
+    {"pid":60064,"deviceId":"win11-arm64-workstation","startedAt":1796367212328,"nonce":"674fab49-cba3-48b5-8052-ef522da73da8"}
+  - 4 empty IPC mailbox directories: 04033ca18cd2a41d6333a974642ec454.ipc, 07d3f204505716df1793abeee37192fb.ipc, 4557ce2931fff82b4d47936742af0035.ipc, ce253ab49f2cf08d3945fe575249e6a4.ipc
+
+Session Recovery Budget (9d966232...session-recovery.json): Absent (clean state, untouched)
+
+--- 2. ACL-Protected Private Backup (Zero Deletion) ---
+BackupDir: <USER_HOME>\AppData\Local\devspace-ultra-backups\pre-139c5b9-20261207
+ACL (verified via Windows PowerShell 5.1 ipc-private-acl.ps1):
+  Owner: <USER_PRINCIPAL>
+  AreAccessRulesProtected: True
+  DACL: NT AUTHORITY\SYSTEM (FullControl), BUILTIN\Administrators (FullControl), <USER_PRINCIPAL> (FullControl)
+Archived Items (all moved without deletion, every item verified via ipc-private-acl.ps1):
+  - agent-control\9d966232...daemon.lock
+  - agent-control\9d966232...control.json
+  - agent-control\9d966232...health.json
+  - agent-control\9d966232...04033ca18cd2a41d6333a974642ec454.ipc
+  - agent-control\9d966232...07d3f204505716df1793abeee37192fb.ipc
+  - agent-control\9d966232...4557ce2931fff82b4d47936742af0035.ipc
+  - agent-control\9d966232...ce253ab49f2cf08d3945fe575249e6a4.ipc
+  - agent-locks\9d966232...lock
+  - DevSpaceUltra_LocalAgent.xml
+  - DevSpaceUltra_LocalAgent.post-switch.xml
+  - service-config-df8152f.json
+  - version-info.json
+
+--- 3. Standalone Release Build & Dist Parity ---
+Release Directory: <USER_HOME>\AppData\Local\devspace-ultra-139c5b9
+Checked-out HEAD: 139c5b90b319e9a3e048fd2c83e7b217375717e9
+vnext npm install --ignore-scripts --no-audit --no-fund --no-save -> added 106 packages in 1s
+vnext npm run build -> tsc exited 0
+git diff --exit-code -- dist/local-agent/client.js dist/cli/agent-cli.js dist/cloudflare/gateway-durable-object.js dist/gateway/recovery-authority.js dist/gateway/connection-manager.js dist/gateway/server.js dist/gateway/connection-health-policy.js dist/types/gateway.js -> DIFF_CRITICAL_EXIT=0
+git diff --ignore-cr-at-eol --stat -> empty (zero semantic diff)
+
+--- 4. ARM64 Native Helper Provisioning ---
+Script: <USER_HOME>\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\provision-native-helper.ps1 -Arch arm64
+Manifest (<USER_HOME>\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.manifest.json):
+  schemaVersion: 1
+  arch: arm64
+  binaryName: shutdown-watcher-arm64.exe
+  binarySha256: e4c0178db8f5ac30541eeccea16652de0f69550fbf1d705260b8ecbcfbbdb9d3
+  sourceSha256: 6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4
+  commit: 139c5b90b319e9a3e048fd2c83e7b217375717e9
+  platformFlag: /platform:anycpu
+  compiler: C:\Windows\Microsoft.NET\FrameworkArm64\v4.0.30319\csc.exe
+  builtAt: 2026-12-07T07:56:35.9768709Z
+Probe: [PROVISION_OK] Host (arm64) native helper verified (pid=14936, filetime=134411037948823394)
+
+--- 5. Config Preservation & Scheduled Task Switch ---
+Preserved .env: <USER_HOME>\AppData\Local\devspace-ultra-config\.env (LastWriteTime=2026-11-25T16:08:19.1852194+08:00, AGENT_ID=win11-arm64-workstation, AGENT_NAME=Workstation-1, ALLOW_RAW_SHELL=false, AGENT_TOKEN=<REDACTED len=378>)
+Preserved projects.json: <USER_HOME>\AppData\Local\devspace-ultra-config\projects.json (LastWriteTime=2026-09-24T15:18:50.0179483+08:00, 6 projects)
+Scheduled Task: register-agent-task.ps1 -ReplaceExisting -> [SUCCESS]
+  Principal: <USER_PRINCIPAL> (Interactive, Limited)
+  Trigger  : AtLogOn (+10s delay)
+  Action   : C:\Windows\System32\wscript.exe "<USER_HOME>\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\launch-daemon.vbs"
+
+--- 6. Startup, Single Session & GATEWAY_ACK_RECENT Verification ---
+$ start-agent.ps1
+[RUNNING] Device: win11-arm64-workstation | Daemon PID: 6460 | Agent PID: 11152 | Lock Owner Verified: True
+
+Process Chain:
+  - wscript.exe (PID 2292) -> launch-daemon.vbs
+  - node.exe (PID 6460, CreationFileTime=134411038133229751) -> agent-daemon.js
+  - shutdown-watcher-arm64.exe --lifecycle-guard (PID 12960)
+  - shutdown-watcher-arm64.exe (PID 21120, hwnd=5374144)
+  - node.exe (PID 11152, CreationFileTime=134411038146650652) -> agent-cli.js --supervised-recovery-delay-ms 0
+
+Single Outbound TCP Connection (PID 11152):
+  192.168.183.212:51655 -> 172.67.136.236:443 (Established)
+
+Schema v2 State Files (secrets redacted):
+  - daemon.lock: schemaVersion=2, instanceId=834f57489ce644cccfb014bb5612fe66, daemonPid=6460, daemonProcess.creationFileTime=134411038133229751, workerProcess.pid=11152, workerProcess.creationFileTime=134411038146650652, bootEpochFingerprint=c20c3992ab3301662d07c5613b362d48c470c67a2f3fef2a0f4bf3750606205e
+  - worker.lock: schemaVersion=2, pid=11152, creationFileTime=134411038146650652, daemonInstanceId=834f57489ce644cccfb014bb5612fe66
+  - health.json: phase=WORKER_RUNNING, reason=LOCAL_LOCK_CONFIRMED, recordedAt=2026-12-07T07:56:55.817Z
+
+check-status.ps1 & ipc-control.js status:
+  - T+0m: [GATEWAY_ACK_RECENT] 2026-12-07T07:57:06.493Z | Age: 3669 ms
+  - T+2m: [GATEWAY_ACK_RECENT] 2026-12-07T07:58:56Z | Age: 2955 ms
+  - T+3.2m: [GATEWAY_ACK_RECENT] 2026-12-07T08:00:06.624Z | Age: 2930 ms (uptimeMs=195919, consecutiveRapidExits=0, lastExitClassification=null, recoveryPendingCommit=false)
+
+--- 7. Read-Only MCP & TaskExecutor Acceptance Verification ---
+Gateway Public & Fail-Closed Probes:
+  - GET /health -> 200 {"ok":true}
+  - GET /.well-known/oauth-authorization-server -> 200
+  - GET /.well-known/oauth-protected-resource/mcp -> 200 (scopes_supported includes local:read, local:write, local:test, mcp:access, tasks:submit, tasks:read)
+  - POST /mcp (unauthenticated) -> 401 with WWW-Authenticate challenge
+
+Local TaskExecutor Positive Read-Only Checks (6 configured projects, ALLOW_RAW_SHELL=false):
+  - local:list_projects -> ok=true, count=6
+  - local:project_status (devspace-ultra) -> ok=true, gitDetected=true
+  - local:list_directory (devspace-ultra, vnext) -> ok=true, entries=21
+  - local:find_files (devspace-ultra, agent-*) -> ok=true, files=27
+  - local:search_text (devspace-ultra, TaskExecutor in vnext) -> ok=true, matches=36
+  - local:git_status (devspace-ultra) -> ok=true
+  - local:find_repositories (devspace-ultra) -> ok=true, count=1
+  - local:read_file (devspace-ultra, README.md L1-10) -> ok=true, sha256=49ddaf6805a1796af0d0bd63e6a7971dc556b106e3a3a454fd0c228fa6bb1115
+
+Negative Boundary Checks:
+  - local:raw_shell -> denied=true, code=RAW_SHELL_DENIED
+  - local:read_file (../../devspace-ultra-config/.env) -> denied=true, code=LOCAL_PROJECT_PATH_ESCAPE
