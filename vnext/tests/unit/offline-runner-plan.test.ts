@@ -528,6 +528,14 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     assert.strictEqual(selected.chosen.group,'test');
     assert.throws(()=>selectStagedToolchainProfile(req,{...policy,approvedArtifacts:{node_version:['old.txt']}}),/VERSION_ARTIFACT_POLICY_DENIED/);
     assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:'npm_build'},policy).artifacts,['dist/result.txt']);
+    const pythonPolicy={...policy,planner:{tools:{python:'C:\\Stage\\tools\\python\\python.exe'},profiles:['python_version','python_pytest']},
+      approvedArtifacts:{python_version:['python-version.txt'],python_pytest:['pytest-result.json']}};
+    const pythonReq={...req,profileId:'python_version'};
+    assert.deepStrictEqual(selectStagedToolchainProfile(pythonReq,pythonPolicy).command.args,['--version']);
+    assert.deepStrictEqual(selectStagedToolchainProfile(pythonReq,pythonPolicy).artifacts,['python-version.txt']);
+    for(const denied of [['stdout.txt'],['../python-version.txt'],['python-version.txt','extra.txt']])
+      assert.throws(()=>selectStagedToolchainProfile(pythonReq,{...pythonPolicy,approvedArtifacts:{python_version:denied}}),/VERSION_ARTIFACT_POLICY_DENIED/);
+    assert.deepStrictEqual(selectStagedToolchainProfile({...pythonReq,profileId:'python_pytest'},pythonPolicy).command.args,['-I','-m','pytest']);
     for(const extra of [{args:['-e','bad']},{env:{}},{root:'C:\\Other'},{artifacts:['secret.txt']}])
       assert.throws(()=>selectStagedToolchainProfile({...req,...extra},policy),/INTENT_DENIED/);
     for(const profileId of ['git_log','npm_ci_offline','constructor','unknown'])

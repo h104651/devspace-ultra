@@ -275,7 +275,7 @@ internal static class Program {
             using(var integration=Process.Start(psi) ?? throw new InvalidOperationException("Integration start")) {
                 var output=integration.StandardOutput.ReadToEndAsync();
                 var error=integration.StandardError.ReadToEndAsync();
-                if(!integration.WaitForExit(180000)) {
+                if(!integration.WaitForExit(300000)) {
                     integration.Kill();
                     Require(integration.WaitForExit(5000),"Integration host exit unknown");
                     throw new TimeoutException("Integration host timeout; retain fixture");

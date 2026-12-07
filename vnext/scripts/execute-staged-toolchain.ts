@@ -45,7 +45,8 @@ export function selectStagedToolchainProfile(payload:unknown,policy:StagedToolch
   const command=plan.commands[chosen.group]![chosen.id];
   const approved=Object.prototype.hasOwnProperty.call(policy.approvedArtifacts,chosen.id)?policy.approvedArtifacts[chosen.id]:[];
   if(!Array.isArray(approved)||approved.length>32) throw new Error('STAGED_ARTIFACT_POLICY_DENIED');
-  if(chosen.id==='node_version'&&approved.length&&JSON.stringify(approved)!=='["stdout.txt"]')
+  const versionOutput=chosen.id==='node_version'?'stdout.txt':chosen.id==='python_version'?'python-version.txt':undefined;
+  if(versionOutput&&approved.length&&(approved.length!==1||approved[0]!==versionOutput))
     throw new Error('STAGED_VERSION_ARTIFACT_POLICY_DENIED');
   return {intent,chosen,command,artifacts:[...approved]};
 }
@@ -78,13 +79,14 @@ export async function executeStagedToolchainProfile(payload:unknown,policy:Stage
     const result=await executor.runStagedToolchainCandidate(selected.command.executable,selected.command.args,cwd,selected.command.timeoutMs!,
       {root,toolDirectories},signal);
     if(result.exitCode!==0||result.outputTruncated) throw new Error('STAGED_TOOLCHAIN_RESULT_UNCERTAIN');
-    // Version diagnostics have no child-created file output. The only approved
-    // node_version artifact is the exact bounded stdout of this drained run.
-    // Never apply this exception to build profiles.
-    if(selected.intent.profileId==='node_version'&&selected.artifacts.length) {
-      if(!/^v[0-9]+\.[0-9]+\.[0-9]+\r?\n?$/.test(result.stdout))
+    // Only exact, bounded stdout of these two drained version profiles may
+    // become a diagnostic artifact. Build/test profiles require child outputs.
+    const versionId=selected.intent.profileId;
+    if((versionId==='node_version'||versionId==='python_version')&&selected.artifacts.length) {
+      const pattern=versionId==='node_version'?/^v[0-9]+\.[0-9]+\.[0-9]+\r?\n?$/:/^Python [0-9]+\.[0-9]+\.[0-9]+\r?\n?$/;
+      if(!pattern.test(result.stdout))
         throw new Error('STAGED_VERSION_OUTPUT_DENIED');
-      const fd=fs.openSync(path.join(work,'stdout.txt'),'wx',0o600);
+      const fd=fs.openSync(path.join(work,selected.artifacts[0]),'wx',0o600);
       try {fs.writeFileSync(fd,result.stdout,'utf8');fs.fsyncSync(fd);} finally {fs.closeSync(fd);}
     }
     // Hold the shared writer fence through the post-drain artifact receipt.

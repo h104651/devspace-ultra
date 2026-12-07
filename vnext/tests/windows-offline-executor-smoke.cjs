@@ -471,10 +471,12 @@ async function main() {
     "const fs=require('node:fs');const {calculate}=require('./logic.cjs');const {left,right}=JSON.parse(fs.readFileSync('input.json','utf8'));fs.writeFileSync('build-result.json',JSON.stringify({schemaVersion:1,...calculate(left,right)}),{flag:'wx'});\n",{flag:'wx'});
   fs.writeFileSync(path.join(workspace,'test.cjs'),
     "const fs=require('node:fs');const assert=require('node:assert/strict');const {calculate}=require('./logic.cjs');assert.deepEqual(calculate(17,25),{sum:42,product:425});assert.deepEqual(calculate(-2,3),{sum:1,product:-6});fs.writeFileSync('test-result.json',JSON.stringify({schemaVersion:1,tests:2,passed:2,failed:0}),{flag:'wx'});\n",{flag:'wx'});
-  const planner={tools:{node:tool,npm:canon(stagedWrapper)},profiles:['node_version','npm_test','npm_build']};
-  const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json']};
+  const py=require('./windows-staged-python-fixture.cjs').stagePythonFixture(offline,workspace,port);
+  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python},profiles:['node_version','npm_test','npm_build','python_version','python_pytest']};
+  const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json'],
+    python_version:['python-version.txt'],python_pytest:['pytest-result.json']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
-    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:context.toolDirectories,planner,approvedArtifacts});
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory],planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
     kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files}))});
   let agent;
@@ -485,7 +487,7 @@ async function main() {
   let activeProfile;
   TaskExecutor.prototype.executeProcessWithoutShell=async function(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext) {
     if(!activeProfile||!stagedContext||path.resolve(stagedContext.root).toLowerCase()!==offline.toLowerCase()||
-       ![tool,canon(stagedWrapper)].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
+       ![tool,canon(stagedWrapper),py.python].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
       return originalAgentProcess.call(this,exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext);
     const profile=activeProfile, diagnostics=[];
     let captured=0;
@@ -549,7 +551,9 @@ async function main() {
     assert.equal(metadata.sha256,crypto.createHash('sha256').update(generated).digest('hex'));
     assert.equal(metadata.sizeBytes,generated.length);
     if(profileId==='node_version') assert.equal(generated.toString().trim(),process.version);
-    else assert.deepEqual(JSON.parse(generated.toString()),profileId==='npm_test'?expectedTest:expectedBuild);
+    else if(profileId==='python_version') assert.equal(generated.toString().trim(),py.version);
+    else assert.deepEqual(JSON.parse(generated.toString()),profileId==='python_pytest'?py.expected:profileId==='npm_test'?expectedTest:expectedBuild);
+    assert.equal(completed.task.attempts.length,1);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
     assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
     const ackDeadline=Date.now()+5000;
@@ -564,6 +568,10 @@ async function main() {
     await submitProfile('npm_test');
     await submitProfile('npm_build');
     console.log('PHASE4_REAL_NPM_TEST_BUILD_MCP PASS',process.arch,npmManifest.version);
+    await submitProfile('python_version');
+    await submitProfile('python_pytest');
+    assert.equal(fs.existsSync(path.join(py.toolDirectory,'python-write-denied.txt')),false);
+    console.log('PHASE4_REAL_PYTHON_PYTEST_MCP PASS',process.arch,py.version);
   } finally {
     activeProfile=undefined;
     TaskExecutor.prototype.executeProcessWithoutShell=originalAgentProcess;
