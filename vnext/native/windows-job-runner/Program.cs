@@ -79,7 +79,10 @@ internal static class Program
             // Only the locally staged, fixed npm profiles need this loader compatibility.
             // Never accept caller-controlled NODE_OPTIONS or grant drive-root ACL access.
             if(ProtectedToolDirectory(wrapperDir) && Path.GetFileName(wrapper).Equals("npm.cmd",StringComparison.OrdinalIgnoreCase)) {
-                string tail=command.Substring(end+1);
+                // cmd /s /c uses an additional outer quote pair. ParsePlan has
+                // already validated the entire quoted vector; remove only the
+                // final outer quote, retaining each individual argument quote.
+                string tail=command.Substring(end+1,command.Length-end-2);
                 fixedNpmProfile=tail==@" ""--offline"" ""--ignore-scripts"" ""test""" ||
                     tail==@" ""--offline"" ""--ignore-scripts"" ""run"" ""build""" ||
                     tail==@" ""ci"" ""--offline"" ""--ignore-scripts"" ""--no-audit"" ""--no-fund""";

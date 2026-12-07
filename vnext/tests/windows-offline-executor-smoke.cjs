@@ -449,6 +449,12 @@ async function main() {
   assert.match(npmManifest.version,/^[0-9]+\.[0-9]+\.[0-9]+/);
   assert.ok(fs.existsSync(path.join(npmDestination,'bin','npm-cli.js')));
   console.log('STAGED_REAL_NPM_DISTRIBUTION',process.arch,npmManifest.version,stagedEntries,stagedBytes);
+  // The native compatibility branch may admit only exact fixed vectors, not
+  // arbitrary npm operations, extra flags or a near-match of the quoted tail.
+  for(const denied of [['--offline','--ignore-scripts','run','unapproved'],['--offline','--ignore-scripts','test','--force'],['install']]) {
+    await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(canon(stagedWrapper),denied,workspace,10000,context),/LOCAL_RUNNER_REJECTED/);
+  }
+  console.log('STAGED_NPM_FIXED_VECTOR_NEGATIVES PASS',process.arch);
 
   // A dependency-free actual package, not a synthetic stdout-only profile.
   // The child scripts alone create their approved, exclusive fresh outputs.
