@@ -24,9 +24,14 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
 
   // A malformed or accidentally duplicated workflow can prevent Actions from
   // registering at all. Keep exactly one definition of each critical job.
-  for (const job of ['verify-vnext', 'verify-windows-runner', 'verify-windows-identity', 'deploy-production']) {
+  for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity', 'deploy-production']) {
     ok(content.split('\n').filter(line => line === '  ' + job + ':').length === 1, 'Exactly one job: ' + job);
   }
+  const deploymentNeeds = content.match(/^    needs: \[([^\]\r\n]+)\]$/m)?.[1].split(',').map(job => job.trim()) || [];
+  for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity']) {
+    ok(deploymentNeeds.includes(job), 'Production deploy requires ' + job);
+  }
+  ok(content.includes('tests/run-issue31-windows-tests.ts'), 'Issue #31 native recovery gate retained');
   ok(content.includes('os: windows-11-arm') && content.includes('arch: arm64'), 'Native ARM64 matrix retained');
   ok(content.includes('Native Windows Job Object process-tree fixture'), 'Native tree fixture retained');
   ok(content.includes('Verify native .NET architecture'), 'Native .NET architecture gate retained');

@@ -1200,6 +1200,33 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     failed++;
   }
 
+  // PR28/Issue31 sync: a staged assignment cannot bypass the pending recovery gate.
+  try {
+    const client: any = new LocalAgentClient({
+      gatewayUrl: 'ws://127.0.0.1:1', deviceId: 'recovery-staged-fixture', token: 'fixture'
+    });
+    const socket = {};
+    client.ws = socket;
+    client.registeredSocket = socket;
+    client.registeredSessionId = 'recovery-session';
+    client.isRunning = true;
+    client.recoveryCommitPending = true;
+    let sends = 0;
+    client.send = () => { sends++; };
+    for (const capability of ['local:run_tests', 'local:build_project', 'local:git_write']) {
+      client.handleGatewayMessage({ type: 'TASK_ASSIGNED', task: {
+        taskId: 'blocked-' + capability, capability, targetDeviceId: 'recovery-staged-fixture',
+        activeAttemptId: 'attempt-1', lease: { claimedSessionId: 'recovery-session' }
+      } }, socket);
+    }
+    assert.strictEqual(client.activeTasks.size, 0, 'Pending recovery must block all staged assignments');
+    assert.strictEqual(sends, 0, 'Pending recovery must not acknowledge staged assignments');
+    passed++;
+  } catch (err) {
+    console.error('PR28 Issue #31 staged recovery assignment fence FAILED:', err);
+    failed++;
+  }
+
   // R06/R07: an assignment may already have side effects even if ACK/RUNNING is lost.
   try {
     for (const stage of ['claimed', 'acknowledged', 'running'] as const) {

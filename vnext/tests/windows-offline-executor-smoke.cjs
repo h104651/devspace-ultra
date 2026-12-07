@@ -472,6 +472,33 @@ async function main() {
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
     kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files}))});
   let agent;
+  // Fixture-only diagnostics on the actual Agent-owned executor (not the earlier direct probe).
+  // The hosted fixture contains no production config or credentials. Preserve stdout-only
+  // result semantics and cap diagnostics; never weaken the native job or ACL checks.
+  const originalAgentProcess=TaskExecutor.prototype.executeProcessWithoutShell;
+  let activeProfile;
+  TaskExecutor.prototype.executeProcessWithoutShell=async function(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext) {
+    if(!activeProfile||!stagedContext||path.resolve(stagedContext.root).toLowerCase()!==offline.toLowerCase()||
+       ![tool,canon(stagedWrapper)].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
+      return originalAgentProcess.call(this,exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext);
+    const profile=activeProfile, diagnostics=[];
+    let captured=0;
+    try {
+      const result=await originalAgentProcess.call(this,exe,args,cwd,extra,line=>{
+        if(captured<4096) {
+          const part=String(line).slice(0,4096-captured);
+          diagnostics.push(part.split(root).join('<FIXTURE_ROOT>').split(nodeDistribution).join('<NODE_DISTRIBUTION>'));
+          captured+=part.length;
+        }
+        onLog(line);
+      },timeout,signal,stdoutOnly,stagedContext);
+      console.log('PHASE4_NATIVE_PROFILE_PROCESS PASS',profile,process.arch,result.exitCode);
+      return result;
+    } catch(error) {
+      console.error('PHASE4_NATIVE_PROFILE_PROCESS FAIL',profile,process.arch,diagnostics.join('\n'));
+      throw error;
+    }
+  };
   try {
     await gateway.start();
     const dev=gateway.authManager.registerDevice('Native Artifact Agent','windows',['local:execute:test','local:execute:build'],'native-artifact-device');
@@ -491,6 +518,7 @@ async function main() {
     assert.ok(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision,'Agent must negotiate staged transfer');
     const token=gateway.authManager.generateToken('native-artifact-client','client',['mcp:access','tasks:submit','tasks:read','local:execute:test','local:execute:build']).token;
     async function submitProfile(profileId) {
+    activeProfile=profileId;
     const output=approvedArtifacts[profileId][0];
     assert.equal(fs.existsSync(path.join(workspace,output)),false,'Output must not exist before submission');
     const submission=await fetch('http://127.0.0.1:'+gateway.httpServer.address().port+'/mcp',{
@@ -531,6 +559,8 @@ async function main() {
     await submitProfile('npm_build');
     console.log('PHASE4_REAL_NPM_TEST_BUILD_MCP PASS',process.arch,npmManifest.version);
   } finally {
+    activeProfile=undefined;
+    TaskExecutor.prototype.executeProcessWithoutShell=originalAgentProcess;
     await agent?.stop({timeoutMs:3000});
     await gateway.stop();
   }
