@@ -178,6 +178,9 @@ function spawnDaemonWithProbeScript(dirs: ReturnType<typeof createIsolatedDirs>,
   indeterminatePids?: number[];
   captureReadyHwndFile?: string;
   watcherExePath?: string;
+  hardKillAtStage?: 'AFTER_PREFLIGHT_VERIFIED' | 'DURING_ARCHIVING_RESIDUALS' | 'AFTER_ARCHIVED' | 'AFTER_SPAWNING_WORKER' | 'BEFORE_COMMIT' | 'AFTER_COMMIT';
+  hardKillMarkerFile?: string;
+  triggerOsShutdownSignalFile?: string;
 }, extraEnv: Record<string, string> = {}): ChildProcess {
   const runnerPath = path.join(dirs.root, `run-daemon-${crypto.randomBytes(4).toString('hex')}.js`);
   const script = `
@@ -195,6 +198,12 @@ function spawnDaemonWithProbeScript(dirs: ReturnType<typeof createIsolatedDirs>,
           executablePath: process.execPath,
           commandLineHash: hashCommandLine(process.argv.join(' '))
         };
+    function hardKillSelf(stage) {
+      if (spec.hardKillMarkerFile) {
+        try { fs.writeFileSync(spec.hardKillMarkerFile, stage); } catch {}
+      }
+      process.kill(process.pid, 'SIGKILL');
+    }
     const overrides = {
       bootProbe: () => spec.bootIdentity,
       checkPriorAnchorContinuity: () => ({ ok: spec.anchorOk !== false, reason: spec.anchorOk === false ? 'EVENT_LOG_CLEARED_SINCE_PREVIOUS_BOOT' : undefined }),
@@ -211,6 +220,26 @@ function spawnDaemonWithProbeScript(dirs: ReturnType<typeof createIsolatedDirs>,
       ...(spec.watcherExePath ? { watcherExePath: spec.watcherExePath } : {}),
       ...(spec.captureReadyHwndFile ? {
         onWatcherReady: (info) => { fs.writeFileSync(spec.captureReadyHwndFile, JSON.stringify(info)); }
+      } : {}),
+      ...(spec.hardKillAtStage && ['AFTER_PREFLIGHT_VERIFIED', 'DURING_ARCHIVING_RESIDUALS', 'AFTER_ARCHIVED', 'AFTER_SPAWNING_WORKER'].includes(spec.hardKillAtStage) ? {
+        faultHook: (hitStage) => { if (hitStage === spec.hardKillAtStage) hardKillSelf(hitStage); }
+      } : {}),
+      ...(spec.hardKillAtStage === 'BEFORE_COMMIT' ? {
+        beforeCommitHook: () => hardKillSelf('BEFORE_COMMIT')
+      } : {}),
+      ...(spec.hardKillAtStage === 'AFTER_COMMIT' ? {
+        afterCommitHook: () => hardKillSelf('AFTER_COMMIT')
+      } : {}),
+      ...(spec.triggerOsShutdownSignalFile ? {
+        startShutdownWatcher: ({ onOsShutdown }) => {
+          const timer = setInterval(() => {
+            if (fs.existsSync(spec.triggerOsShutdownSignalFile)) {
+              clearInterval(timer);
+              onOsShutdown(3500);
+            }
+          }, 50);
+          return { notifyDrainComplete: () => {}, stop: () => clearInterval(timer) };
+        }
       } : {})
     };
     runDaemon(overrides).catch((err) => { console.error(err); process.exitCode = 0; });
@@ -772,6 +801,501 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
         for (const a of serverB.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
         await serverB.stop().catch(() => {});
         cleanupSpawnedAndDir(spawnedB, dirsB.root);
+      }
+    });
+  }
+
+  // 6. Phase 2F F01: 3 consecutive Start/Stop cycles, Shutdown Watcher stop+restart, Legacy v1 upgrade & rollback, and fail-closed safety guards
+  await test('F01: 3 consecutive Start/Stop rounds, Shutdown Watcher stop+restart, legacy v1 upgrade/rollback, and unsafe state/mutation guards', async () => {
+    const boot1 = makeBoot(1, '2026-12-03T09:39:59.3555894Z', 0);
+    const dirs = createIsolatedDirs('dsu-f01-');
+    const port = 36100 + Math.floor(Math.random() * 800);
+    const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f01-master-secret-32chars!!!' });
+    const spawned: ChildProcess[] = [];
+
+    try {
+      await server.start();
+      const dev = server.authManager.registerDevice('F01Dev', 'windows', ['local:read', 'local:read_file', 'local:write_file'], 'i31-f01-dev');
+      const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+      const healthPath = path.join(dirs.controlDir, `${hash}.health.json`);
+      const ownerPath = path.join(dirs.controlDir, `${hash}.daemon.lock`);
+      const controlPath = path.join(dirs.controlDir, `${hash}.control.json`);
+      const workerLockPath = path.join(dirs.lockDir, `${hash}.lock`);
+      fs.writeFileSync(path.join(dirs.configDir, 'projects.json'), JSON.stringify({
+        projects: [{ projectId: 'p1', displayName: 'P1', root: dirs.workspaceDir, permissions: { read: true, write: true, test: false, build: false, hostExecution: false } }]
+      }));
+      fs.writeFileSync(path.join(dirs.workspaceDir, 'ping.txt'), 'f01-clean-cycle');
+      fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\nLOCAL_PROJECTS_CONFIG=projects.json\n`);
+
+      // A. 3 consecutive Start -> Task -> Clean IPC Stop cycles with ZERO manual cleanup!
+      for (let round = 1; round <= 3; round++) {
+        const daemon = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1 });
+        spawned.push(daemon);
+        await waitFor(() => server.connectionManager.getConnectedAgents().some(a => a.deviceId === dev.deviceId) && fs.existsSync(controlPath), IS_WINDOWS ? 60000 : 15000);
+
+        const t = server.taskStore.createTask({
+          backend: 'local', capability: 'local:read_file', targetDeviceId: dev.deviceId, payload: { projectId: 'p1', relativePath: 'ping.txt' }
+        });
+        await waitFor(() => server.taskStore.getTask(t.taskId)?.status === 'succeeded', IS_WINDOWS ? 30000 : 10000);
+
+        const stopOut = execFileSync(process.execPath, [
+          path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'),
+          'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'
+        ], { env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true });
+        const stopJson = JSON.parse(stopOut.trim());
+        assert.strictEqual(stopJson.ok, true, `Round ${round} clean IPC shutdown must succeed`);
+        assert.strictEqual(stopJson.clean, true);
+        await waitFor(() => daemon.exitCode !== null, 15000);
+
+        assert.strictEqual(fs.existsSync(ownerPath), false, `Round ${round}: daemon.lock removed`);
+        assert.strictEqual(fs.existsSync(controlPath), false, `Round ${round}: control.json removed`);
+        assert.strictEqual(fs.existsSync(workerLockPath), false, `Round ${round}: worker lock removed`);
+        assert.strictEqual(fs.existsSync(healthPath), true, `Round ${round}: health.json preserved for diagnostics`);
+        const health = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+        assert.strictEqual(health.version, 1);
+        assert.strictEqual(health.phase, 'STOPPED');
+        assert.strictEqual(health.reason, 'OPERATOR_STOP');
+        assert.strictEqual(health.cleanShutdown?.schemaVersion, 2);
+        assert.strictEqual(health.cleanShutdown?.verified, true);
+        assert.strictEqual(health.cleanShutdown?.lockReleased, true);
+        assert.ok(Buffer.byteLength(JSON.stringify(health), 'utf8') <= 4096, 'Rollback compatibility: health.json <= 4096 bytes');
+
+        // Verify rollback compatibility on round 3: legacy ipc-control status + monitor-agent-health report EXPECTED_STOP
+        if (round === 3) {
+          const monitorOut = execFileSync(process.execPath, [
+            path.join(VNEXT_ROOT, 'scripts', 'windows', 'monitor-agent-health.js')
+          ], { env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true });
+          const mon = JSON.parse(monitorOut.trim());
+          assert.strictEqual(mon.phase, 'EXPECTED_STOP');
+          assert.strictEqual(mon.reason, 'OPERATOR_STOP');
+          // Legacy v1 daemon creates daemon.lock with O_EXCL ('wx') cleanly after v2 clean stop
+          fs.writeFileSync(ownerPath, JSON.stringify({ daemonPid: 999999, deviceId: dev.deviceId, instanceId: crypto.randomBytes(16).toString('hex'), startedAt: Date.now() }), { flag: 'wx', mode: 0o600 });
+          fs.unlinkSync(ownerPath);
+        }
+      }
+
+      // B. Shutdown Watcher clean stop (including empty mailbox cleanup on Windows) -> immediate restart succeeds!
+      const osSignalFile = path.join(dirs.root, 'trigger-os-shutdown.flag');
+      const daemonSw = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, triggerOsShutdownSignalFile: osSignalFile });
+      spawned.push(daemonSw);
+      await waitFor(() => server.connectionManager.getConnectedAgents().some(a => a.deviceId === dev.deviceId) && fs.existsSync(controlPath), IS_WINDOWS ? 60000 : 15000);
+      const swControl = JSON.parse(fs.readFileSync(controlPath, 'utf8'));
+      fs.writeFileSync(osSignalFile, '1');
+      await waitFor(() => daemonSw.exitCode !== null, 20000);
+      assert.strictEqual(fs.existsSync(ownerPath), false);
+      assert.strictEqual(fs.existsSync(workerLockPath), false);
+      if (IS_WINDOWS) {
+        assert.strictEqual(fs.existsSync(swControl.ipcEndpoint), false, 'Shutdown watcher clean stop must remove empty mailbox');
+      }
+      const swHealth = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+      assert.strictEqual(swHealth.phase, 'STOPPED');
+      assert.strictEqual(swHealth.reason, 'OS_GRACEFUL_SHUTDOWN');
+      assert.strictEqual(swHealth.cleanShutdown?.trigger, 'OS_WM_ENDSESSION');
+
+      // Even if an empty matching mailbox directory remained (e.g. client crashed right after deleting resp), restart succeeds cleanly!
+      if (IS_WINDOWS) {
+        assertPrivateDirectory(swControl.ipcEndpoint, true);
+      }
+      const daemonAfterSw = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1 });
+      spawned.push(daemonAfterSw);
+      await waitFor(() => server.connectionManager.getConnectedAgents().some(a => a.deviceId === dev.deviceId), IS_WINDOWS ? 60000 : 15000);
+      execFileSync(process.execPath, [
+        path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'),
+        'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'
+      ], { env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true });
+      await waitFor(() => daemonAfterSw.exitCode !== null, 15000);
+
+      // C. Legacy v1 clean stop upgrade to v2 (no cleanShutdown field, optional empty matching mailbox) -> starts cleanly!
+      const legacyInst = crypto.randomBytes(16).toString('hex');
+      fs.writeFileSync(healthPath, JSON.stringify({
+        version: 1, deviceId: dev.deviceId, instanceId: legacyInst, daemonPid: 999888,
+        workerPid: null, phase: 'STOPPED', reason: 'OPERATOR_STOP', exitCode: null,
+        recordedAt: new Date(Date.now() - 10_000).toISOString()
+      }), { mode: 0o600 });
+      const legacyMb = path.join(dirs.controlDir, `${hash}.${legacyInst}.ipc`);
+      if (IS_WINDOWS) assertPrivateDirectory(legacyMb, true);
+      const daemonUpgraded = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, deadPids: [999888] });
+      spawned.push(daemonUpgraded);
+      await waitFor(() => server.connectionManager.getConnectedAgents().some(a => a.deviceId === dev.deviceId), IS_WINDOWS ? 60000 : 15000);
+      if (IS_WINDOWS) assert.strictEqual(fs.existsSync(legacyMb), false, 'Verified empty legacy mailbox cleaned on upgrade');
+      execFileSync(process.execPath, [
+        path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'),
+        'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'
+      ], { env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true });
+      await waitFor(() => daemonUpgraded.exitCode !== null, 15000);
+
+      // D. Unsafe health / mailbox states MUST STILL FAIL CLOSED!
+      const selfProc = { pid: 77701, creationFileTime: '134408499990000001', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') };
+      const unsafeCases: Array<{ name: string; setup: () => void; expectReason: RegExp }> = [
+        {
+          name: 'STOPPED_UNCLEAN',
+          setup: () => {
+            fs.writeFileSync(healthPath, JSON.stringify({
+              version: 1, deviceId: dev.deviceId, instanceId: crypto.randomBytes(16).toString('hex'),
+              daemonPid: 999881, workerPid: null, phase: 'STOPPED_UNCLEAN', reason: 'LOCK_RETAINED', exitCode: 13,
+              recordedAt: new Date().toISOString()
+            }), { mode: 0o600 });
+          },
+          expectReason: /PRIOR_STOP_UNCLEAN/
+        },
+        {
+          name: 'WORKER_RUNNING_WITHOUT_OWNER',
+          setup: () => {
+            fs.writeFileSync(healthPath, JSON.stringify({
+              version: 1, deviceId: dev.deviceId, instanceId: crypto.randomBytes(16).toString('hex'),
+              daemonPid: 999882, workerPid: 999883, phase: 'WORKER_RUNNING', reason: 'LOCAL_LOCK_CONFIRMED', exitCode: null,
+              recordedAt: new Date().toISOString()
+            }), { mode: 0o600 });
+          },
+          expectReason: /UNRECONCILED_HEALTH_STATE_WITHOUT_OWNER/
+        },
+        {
+          name: 'NON_EMPTY_MAILBOX_AFTER_CLEAN_STOP',
+          setup: () => {
+            const inst = crypto.randomBytes(16).toString('hex');
+            fs.writeFileSync(healthPath, JSON.stringify({
+              version: 1, deviceId: dev.deviceId, instanceId: inst,
+              daemonPid: 999884, workerPid: null, phase: 'STOPPED', reason: 'OPERATOR_STOP', exitCode: 0,
+              recordedAt: new Date().toISOString()
+            }), { mode: 0o600 });
+            const mb = path.join(dirs.controlDir, `${hash}.${inst}.ipc`);
+            assertPrivateDirectory(mb, true);
+            fs.writeFileSync(path.join(mb, 'req-1234567890abcdef1234567890abcdef.json'), '{"action":"STATUS"}', { mode: 0o600 });
+          },
+          expectReason: /NON_EMPTY_IPC_MAILBOX/
+        }
+      ];
+      for (const uc of unsafeCases) {
+        // Clean leftover mailboxes between subcases
+        for (const f of fs.readdirSync(dirs.controlDir)) {
+          if (f.endsWith('.ipc')) fs.rmSync(path.join(dirs.controlDir, f), { recursive: true, force: true });
+        }
+        uc.setup();
+        const r = await acquireStartupOwnership({
+          controlDir: dirs.controlDir, lockDir: dirs.lockDir, deviceId: dev.deviceId, deviceHash: hash,
+          instanceId: crypto.randomBytes(16).toString('hex'), gatewayUrl: `ws://127.0.0.1:${port}/ws/agent`, agentToken: dev.token
+        }, {
+          bootProbe: () => boot1, checkPriorAnchorContinuity: () => ({ ok: true }),
+          selfProcessProbe: () => selfProc, processProbe: () => ({ status: 'ABSENT' })
+        });
+        assert.strictEqual(r.ok, false, `Unsafe case ${uc.name} MUST fail closed`);
+        assert.match(r.reason, uc.expectReason);
+      }
+      // Remove test non-empty mailbox before Step E
+      for (const f of fs.readdirSync(dirs.controlDir)) {
+        if (f.endsWith('.ipc')) fs.rmSync(path.join(dirs.controlDir, f), { recursive: true, force: true });
+      }
+
+      // E. Unreconciled uncertain mutation MUST NEVER be unblocked by a clean stop record!
+      const mutTask = server.taskStore.createTask({
+        backend: 'local', capability: 'local:write_file', targetDeviceId: dev.deviceId, payload: { projectId: 'p1', relativePath: 'm.txt', content: 'x' }
+      });
+      server.taskStore.claimTaskById(mutTask.taskId, dev.deviceId, 1, 'old-mut-sess');
+      server.taskStore.startTask(mutTask.taskId, dev.deviceId, 'old-mut-sess');
+      mutTask.lease!.leaseExpiresAt = Date.now() - 1000;
+      server.taskStore.recoverStaleTasks();
+
+      fs.writeFileSync(healthPath, JSON.stringify({
+        version: 1, deviceId: dev.deviceId, instanceId: crypto.randomBytes(16).toString('hex'),
+        daemonPid: 999889, workerPid: null, phase: 'STOPPED', reason: 'OPERATOR_STOP', exitCode: 0,
+        recordedAt: new Date().toISOString()
+      }), { mode: 0o600 });
+
+      const daemonBlockedMut = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, deadPids: [999889] });
+      spawned.push(daemonBlockedMut);
+      await waitFor(() => daemonBlockedMut.exitCode !== null, IS_WINDOWS ? 60000 : 15000);
+      assert.strictEqual(daemonBlockedMut.exitCode, 0);
+      assert.strictEqual(server.connectionManager.getConnectedAgents().length, 0, 'Device with unresolved mutation MUST NOT stay registered');
+      const finalHealth = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+      assert.strictEqual(finalHealth.phase, 'FAIL_CLOSED');
+    } catch (e) {
+      dumpDirsDiagnostics('Test6-F01', dirs);
+      throw e;
+    } finally {
+      for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+      await server.stop().catch(() => {});
+      cleanupSpawnedAndDir(spawned, dirs.root);
+    }
+  });
+
+  // 7. Phase 2F F02: Real multiprocess simultaneous startup, dead recovery.lock takeover races (same-boot & cross-boot), and real SIGKILL crash recovery across stages
+  await test('F02: Real multiprocess normal & dead-recovery-lock takeover races (same-boot & cross-boot) and hard SIGKILL death across stages', async () => {
+    const boot1 = makeBoot(1, '2026-12-01T00:00:00.0000000Z', 0);
+    const boot2 = makeBoot(2, '2026-12-03T09:39:59.3555894Z', 0);
+
+    // A. Real multiprocess simultaneous normal startup (3 concurrent processes -> strictly 1 winner, 2 exit 0 fail-closed)
+    {
+      const dirs = createIsolatedDirs('dsu-f02n-');
+      const port = 37000 + Math.floor(Math.random() * 500);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f02n-master-secret-32chars!!' });
+      const spawned: ChildProcess[] = [];
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice('F02Norm', 'windows', ['local:read', 'local:read_file'], 'i31-f02-norm');
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const procs = [
+          spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2 }),
+          spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2 }),
+          spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2 })
+        ];
+        spawned.push(...procs);
+
+        await waitFor(() => procs.filter(p => p.exitCode !== null).length === 2 && server.connectionManager.getConnectedAgents().length === 1, IS_WINDOWS ? 90000 : 15000);
+        const losers = procs.filter(p => p.exitCode !== null);
+        const winners = procs.filter(p => p.exitCode === null);
+        assert.strictEqual(losers.length, 2);
+        assert.strictEqual(winners.length, 1);
+        for (const l of losers) assert.strictEqual(l.exitCode, 0);
+        assert.strictEqual(server.connectionManager.getConnectedAgents().length, 1);
+
+        execFileSync(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'), 'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'], {
+          env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true
+        });
+        await waitFor(() => winners[0].exitCode !== null, 15000);
+      } catch (e) {
+        dumpDirsDiagnostics('Test7A-F02Norm', dirs);
+        throw e;
+      } finally {
+        for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawned, dirs.root);
+      }
+    }
+
+    // B. Real multiprocess takeover race on EXISTING dead recovery.lock (Same-Boot fail-closed vs Cross-Boot single winner)
+    {
+      // B1: Same-boot dead recovery.lock without journal -> ALL contenders fail closed, lock preserved for audit!
+      const dirsSame = createIsolatedDirs('dsu-f02sb-');
+      const spawnedSame: ChildProcess[] = [];
+      try {
+        const deviceId = 'i31-f02-sameboot';
+        const hash = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
+        const deadLockPath = path.join(dirsSame.controlDir, `${hash}.recovery.lock`);
+        const deadLockRaw = JSON.stringify({
+          schemaVersion: 2, deviceId, instanceId: crypto.randomBytes(16).toString('hex'),
+          bootIdentity: boot1,
+          daemonProcess: { pid: 998877, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('dead') },
+          acquiredAt: new Date(Date.now() - 60_000).toISOString()
+        });
+        fs.writeFileSync(deadLockPath, deadLockRaw, { mode: 0o600 });
+        fs.writeFileSync(path.join(dirsSame.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:1/ws/agent\nAGENT_ID=${deviceId}\nAGENT_TOKEN=dsu_device_placeholder.sig\n`);
+
+        const p1 = spawnDaemonWithProbeScript(dirsSame, { bootIdentity: boot1, deadPids: [998877] });
+        const p2 = spawnDaemonWithProbeScript(dirsSame, { bootIdentity: boot1, deadPids: [998877] });
+        spawnedSame.push(p1, p2);
+        await waitFor(() => p1.exitCode !== null && p2.exitCode !== null, IS_WINDOWS ? 60000 : 15000);
+        assert.strictEqual(p1.exitCode, 0);
+        assert.strictEqual(p2.exitCode, 0);
+        assert.strictEqual(fs.readFileSync(deadLockPath, 'utf8'), deadLockRaw, 'Same-boot ambiguous dead recovery.lock MUST be preserved untouched');
+      } finally {
+        cleanupSpawnedAndDir(spawnedSame, dirsSame.root);
+      }
+
+      // B2: Cross-boot dead recovery.lock + dead residuals -> 3 concurrent contenders -> strictly 1 takes over & commits!
+      const dirsCross = createIsolatedDirs('dsu-f02cb-');
+      const portCross = 37600 + Math.floor(Math.random() * 400);
+      const serverCross = new GatewayServer({ port: portCross, host: '127.0.0.1', storageDir: path.join(dirsCross.root, 'gw'), masterSecret: 'i31-f02cb-master-secret-32chars!' });
+      const spawnedCross: ChildProcess[] = [];
+      try {
+        await serverCross.start();
+        const dev = serverCross.authManager.registerDevice('F02Cross', 'windows', ['local:read', 'local:read_file'], 'i31-f02-cross');
+        const resInfo = writeResidualV2State(dirsCross, dev.deviceId, boot1, { withIpcDir: true });
+        fs.writeFileSync(path.join(dirsCross.controlDir, `${resInfo.hash}.recovery.lock`), JSON.stringify({
+          schemaVersion: 2, deviceId: dev.deviceId, instanceId: crypto.randomBytes(16).toString('hex'),
+          bootIdentity: boot1,
+          daemonProcess: { pid: 998866, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('dead-rec') },
+          acquiredAt: new Date(Date.now() - 3600_000).toISOString()
+        }), { mode: 0o600 });
+        fs.writeFileSync(path.join(dirsCross.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${portCross}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const contenders = [
+          spawnDaemonWithProbeScript(dirsCross, { bootIdentity: boot2, deadPids: [998866, 999991, 999992] }),
+          spawnDaemonWithProbeScript(dirsCross, { bootIdentity: boot2, deadPids: [998866, 999991, 999992] }),
+          spawnDaemonWithProbeScript(dirsCross, { bootIdentity: boot2, deadPids: [998866, 999991, 999992] })
+        ];
+        spawnedCross.push(...contenders);
+
+        await waitFor(
+          () => contenders.filter(p => p.exitCode !== null).length === 2 &&
+            serverCross.connectionManager.getConnectedAgents().length === 1 &&
+            !fs.existsSync(path.join(dirsCross.controlDir, `${resInfo.hash}.recovery-journal.json`)) &&
+            !fs.existsSync(path.join(dirsCross.controlDir, `${resInfo.hash}.recovery.lock`)),
+          IS_WINDOWS ? 90000 : 20000
+        );
+        const winner = contenders.find(p => p.exitCode === null)!;
+        assert.ok(winner, 'Exactly one contender must win cross-boot dead recovery.lock takeover');
+        assert.strictEqual(fs.existsSync(path.join(dirsCross.controlDir, `${resInfo.hash}.recovery.lock`)), false, 'Winner committed and released recovery.lock');
+        assert.strictEqual(fs.existsSync(path.join(dirsCross.controlDir, `${resInfo.hash}.recovery-journal.json`)), false, 'Winner archived committed journal');
+
+        execFileSync(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'), 'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'], {
+          env: buildSubprocessEnv(dirsCross), encoding: 'utf8', timeout: 30000, windowsHide: true
+        });
+        await waitFor(() => winner.exitCode !== null, 15000);
+      } catch (e) {
+        dumpDirsDiagnostics('Test7B-F02Cross', dirsCross);
+        throw e;
+      } finally {
+        for (const a of serverCross.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await serverCross.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawnedCross, dirsCross.root);
+      }
+    }
+
+    // C. Real hard process death (SIGKILL) across Preflight, Archive, Worker Spawn, Before Commit, and After Commit!
+    const killStages = ['AFTER_PREFLIGHT_VERIFIED', 'DURING_ARCHIVING_RESIDUALS', 'AFTER_SPAWNING_WORKER', 'BEFORE_COMMIT', 'AFTER_COMMIT'] as const;
+    for (const stage of killStages) {
+      const dirs = createIsolatedDirs(`dsu-f02k-`);
+      const port = 38100 + Math.floor(Math.random() * 800);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f02kill-master-secret-32c!!' });
+      const spawned: ChildProcess[] = [];
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice(`F02Kill-${stage}`, 'windows', ['local:read', 'local:read_file'], `i31-f02k-${stage.toLowerCase()}`);
+        const resInfo = writeResidualV2State(dirs, dev.deviceId, boot1, { withIpcDir: true });
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+        const markerFile = path.join(dirs.root, `killed-${stage}.txt`);
+        const journalPath = path.join(dirs.controlDir, `${resInfo.hash}.recovery-journal.json`);
+        const recLockPath = path.join(dirs.controlDir, `${resInfo.hash}.recovery.lock`);
+
+        // 1. Spawn real daemon that hard-kills itself via SIGKILL at the target stage!
+        const victim = spawnDaemonWithProbeScript(dirs, {
+          bootIdentity: boot2,
+          deadPids: [999991, 999992],
+          hardKillAtStage: stage,
+          hardKillMarkerFile: markerFile
+        });
+        spawned.push(victim);
+        await waitFor(() => (victim.exitCode !== null || victim.signalCode !== null) && fs.existsSync(markerFile), IS_WINDOWS ? 60000 : 15000);
+        // Clean up any orphaned worker process if victim was killed after spawning worker (simulating machine/process-tree death)
+        const workerLockPath = path.join(dirs.lockDir, `${resInfo.hash}.lock`);
+        if (fs.existsSync(workerLockPath)) {
+          try {
+            const wl = JSON.parse(fs.readFileSync(workerLockPath, 'utf8'));
+            if (wl.pid && wl.pid !== 999992) {
+              if (IS_WINDOWS) {
+                try { execFileSync('taskkill.exe', ['/T', '/F', '/PID', String(wl.pid)], { stdio: 'ignore', windowsHide: true }); } catch {}
+              } else {
+                try { process.kill(wl.pid, 'SIGKILL'); } catch {}
+              }
+            }
+          } catch {}
+        }
+        // Evict victim's WebSocket if it connected before BEFORE_COMMIT / AFTER_COMMIT kill
+        for (const a of server.connectionManager.getConnectedAgents()) {
+          if (a.deviceId === dev.deviceId) try { a.socket.terminate(); } catch {}
+        }
+        await new Promise(r => setTimeout(r, 300));
+
+        if (stage === 'AFTER_COMMIT') {
+          // Journal was already committed & archived, recovery.lock released, daemon.lock remains from boot2 -> same-boot restart MUST FAIL CLOSED!
+          assert.strictEqual(fs.existsSync(journalPath), false, 'AFTER_COMMIT: active journal already archived');
+          assert.strictEqual(fs.existsSync(recLockPath), false, 'AFTER_COMMIT: recovery.lock already released');
+          assert.strictEqual(fs.existsSync(path.join(dirs.controlDir, `${resInfo.hash}.daemon.lock`)), true, 'AFTER_COMMIT: daemon.lock remains for audit');
+          const nextSameBoot = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2 });
+          spawned.push(nextSameBoot);
+          await waitFor(() => nextSameBoot.exitCode !== null, IS_WINDOWS ? 60000 : 15000);
+          assert.strictEqual(nextSameBoot.exitCode, 0);
+          assert.strictEqual(server.connectionManager.getConnectedAgents().length, 0, 'Same-boot restart after committed kill must fail closed');
+        } else {
+          // Journal AND recovery.lock remain auditable on disk; OS kernel freed lifecycle guard automatically!
+          assert.strictEqual(fs.existsSync(journalPath), true, `${stage}: auditable journal remains after SIGKILL`);
+          assert.strictEqual(fs.existsSync(recLockPath), true, `${stage}: auditable recovery.lock remains after SIGKILL`);
+
+          // Spawn 2 concurrent real successor daemons -> strictly 1 takes over & commits, other exits 0!
+          const s1 = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2, deadPids: [999991, 999992] });
+          const s2 = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot2, deadPids: [999991, 999992] });
+          spawned.push(s1, s2);
+          await waitFor(
+            () => (s1.exitCode !== null || s2.exitCode !== null) &&
+              server.connectionManager.getConnectedAgents().length === 1 &&
+              !fs.existsSync(journalPath) &&
+              !fs.existsSync(recLockPath),
+            IS_WINDOWS ? 90000 : 20000
+          );
+          const winner = s1.exitCode === null ? s1 : s2;
+          const loser = s1.exitCode !== null ? s1 : s2;
+          assert.strictEqual(loser.exitCode, 0);
+          assert.strictEqual(winner.exitCode, null);
+          assert.strictEqual(fs.existsSync(recLockPath), false);
+
+          execFileSync(process.execPath, [path.join(VNEXT_ROOT, 'scripts', 'windows', 'ipc-control.js'), 'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'], {
+            env: buildSubprocessEnv(dirs), encoding: 'utf8', timeout: 30000, windowsHide: true
+          });
+          await waitFor(() => winner.exitCode !== null, 15000);
+        }
+      } catch (e) {
+        dumpDirsDiagnostics(`Test7C-${stage}`, dirs);
+        throw e;
+      } finally {
+        for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawned, dirs.root);
+      }
+    }
+  });
+
+  // 8. Phase 2F F04: Native helper absent vs corrupted fail-closed behavior & release provisioning manifest verification (Windows)
+  if (IS_WINDOWS) {
+    await test('F04: Native helper provisioning manifest verification, absent-helper safe fallback, and corrupted-helper fail-closed', async () => {
+      const { acquireOsLifecycleGuard } = require(path.join(VNEXT_ROOT, 'scripts', 'windows', 'lifecycle-guard.js'));
+      const dirs = createIsolatedDirs('dsu-f04-');
+      try {
+        const hash = crypto.createHash('sha256').update('f04-helper-test').digest('hex');
+
+        // A. Absent helper -> safe .NET Local\ Named Mutex fallback STILL enforces mutual exclusion!
+        const missingExe = path.join(dirs.root, 'missing-helper.exe');
+        const g1 = await acquireOsLifecycleGuard({
+          controlDir: dirs.controlDir, deviceHash: hash, watcherExePath: missingExe
+        });
+        assert.strictEqual(g1.ok, true, 'Absent helper must fall back cleanly to Windows built-in .NET Mutex');
+        assert.strictEqual(g1.backend, 'windows-dotnet-mutex');
+        const g2 = await acquireOsLifecycleGuard({
+          controlDir: dirs.controlDir, deviceHash: hash, watcherExePath: missingExe
+        });
+        assert.strictEqual(g2.ok, false, 'Fallback .NET Mutex must reject concurrent contender');
+        assert.strictEqual(g2.busy, true);
+        await g1.releaseAsync();
+
+        // B. Corrupted helper present on disk -> MUST FAIL CLOSED (NEVER silently bypass!)
+        const corruptExe = path.join(dirs.root, 'corrupt-helper.exe');
+        fs.writeFileSync(corruptExe, 'NOT_A_VALID_PE_BINARY_CORRUPTED_BYTES');
+        const gCorrupt = await acquireOsLifecycleGuard({
+          controlDir: dirs.controlDir, deviceHash: hash, watcherExePath: corruptExe
+        });
+        assert.strictEqual(gCorrupt.ok, false, 'Corrupted native helper MUST fail closed');
+        assert.match(gCorrupt.reason, /LIFECYCLE_GUARD_HELPER_FAILED/);
+
+        // C. Official release provisioning script builds, verifies manifest SHA-256 + live FILETIME, and detects tampering!
+        const tempRelease = path.join(dirs.root, 'release-stage');
+        fs.mkdirSync(tempRelease, { recursive: true });
+        const archTag = process.arch === 'arm64' ? 'arm64' : 'x64';
+        const provOut = execFileSync('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+          '-File', path.join(VNEXT_ROOT, 'scripts', 'windows', 'provision-native-helper.ps1'),
+          '-ReleaseDir', tempRelease, '-Arch', archTag
+        ], { encoding: 'utf8', windowsHide: true, timeout: 45000 });
+        assert.ok(provOut.includes('[PROVISION_OK]'), 'Provisioning must verify native helper execution');
+        const stagedExe = path.join(tempRelease, 'dist', 'windows', `shutdown-watcher-${archTag}.exe`);
+        const stagedManifest = path.join(tempRelease, 'dist', 'windows', `shutdown-watcher-${archTag}.manifest.json`);
+        assert.strictEqual(fs.existsSync(stagedExe), true);
+        assert.strictEqual(fs.existsSync(stagedManifest), true);
+        const manifest = JSON.parse(fs.readFileSync(stagedManifest, 'utf8'));
+        assert.strictEqual(manifest.arch, archTag);
+        assert.match(manifest.binarySha256, /^[a-f0-9]{64}$/);
+        assert.match(manifest.sourceSha256, /^[a-f0-9]{64}$/);
+
+        // Tamper 1 byte -> -VerifyOnly MUST reject!
+        const raw = fs.readFileSync(stagedExe);
+        raw[raw.length - 1] ^= 0xff;
+        fs.writeFileSync(stagedExe, raw);
+        assert.throws(() => execFileSync('powershell.exe', [
+          '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+          '-File', path.join(VNEXT_ROOT, 'scripts', 'windows', 'build-shutdown-watcher.ps1'),
+          '-Arch', archTag, '-OutDir', path.join(tempRelease, 'dist', 'windows'), '-VerifyOnly'
+        ], { encoding: 'utf8', windowsHide: true, timeout: 30000 }), 'Tampered binary must fail SHA-256 verification');
+      } finally {
+        cleanupSpawnedAndDir([], dirs.root);
       }
     });
   }

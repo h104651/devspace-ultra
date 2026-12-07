@@ -64,7 +64,7 @@ jobs:
   verify-vnext-windows:
     name: vNext Windows native service verification
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: vnext
@@ -86,17 +86,50 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
           }
-      - name: Build Windows native shutdown watcher (x64)
+      - name: Provision and verify Windows native helper (x64)
         shell: pwsh
-        run: ./scripts/windows/build-shutdown-watcher.ps1 -Arch x64
+        run: ./scripts/windows/provision-native-helper.ps1 -Arch x64
       - name: Isolated Issue 29 service, fencing, and monitor tests
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
       - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests
         run: npx --no-install ts-node tests/run-issue31-windows-tests.ts
 
+  verify-vnext-windows-arm64:
+    name: vNext Windows ARM64 native service verification
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: vnext
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+      - name: Install
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: TypeScript build
+        run: npm run build
+      - name: Verify Windows launcher syntax
+        shell: pwsh
+        run: |
+          foreach ($file in (Get-ChildItem scripts/windows/*.ps1)) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
+          }
+      - name: Provision and verify Windows native helper (arm64)
+        shell: pwsh
+        run: ./scripts/windows/provision-native-helper.ps1 -Arch arm64
+      - name: Isolated Issue 29 service, fencing, and monitor tests (ARM64)
+        run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
+      - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests (ARM64)
+        run: npx --no-install ts-node tests/run-issue31-windows-tests.ts
+
   deploy-production:
     name: Deploy Cloudflare production
-    needs: [verify-vnext, verify-vnext-windows]
+    needs: [verify-vnext, verify-vnext-windows, verify-vnext-windows-arm64]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.deploy_production == true && inputs.preflight_inventory_confirmed == true
     runs-on: ubuntu-latest
     concurrency:

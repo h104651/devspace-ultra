@@ -157,7 +157,12 @@ class ConnectionManager {
                 status: 'reserved'
             };
         }
-        this.recoveryStore.set(authoritativeDeviceId, nextReservation);
+        try {
+            this.recoveryStore.set(authoritativeDeviceId, nextReservation);
+        }
+        catch {
+            return { status: 500, body: { admitted: false, error: 'RECOVERY_PERSISTENCE_FAILED' } };
+        }
         this.auditLogger.log({
             actor: authoritativeDeviceId,
             actorType: 'device',
@@ -365,9 +370,36 @@ class ConnectionManager {
                     }
                 }
                 else if (oldAgent?.recoveryCommitPending) {
+                    if (!currentReservation || currentReservation.status !== 'consumed_pending_commit' ||
+                        currentReservation.consumedBySessionId !== oldAgent.sessionId ||
+                        currentReservation.recoveryEpoch !== oldAgent.recoveryEpoch) {
+                        socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'RECOVERY_RESERVATION_MISSING' }));
+                        socket.close(1008, 'Recovery reservation missing');
+                        return;
+                    }
+                    if (now > (0, recovery_authority_1.getCommitFenceExpiry)(currentReservation)) {
+                        socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'RECOVERY_COMMIT_EXPIRED' }));
+                        socket.close(1008, 'Recovery commit expired');
+                        return;
+                    }
+                    consumedReservation = {
+                        ...currentReservation
+                    };
                     recoveryCommitPending = true;
-                    recoveryEpoch = oldAgent.recoveryEpoch;
-                    recoveryNewInstanceId = oldAgent.recoveryNewInstanceId;
+                    recoveryEpoch = currentReservation.recoveryEpoch;
+                    recoveryNewInstanceId = currentReservation.newInstanceId;
+                }
+            }
+            const sessionId = crypto.randomUUID();
+            if (consumedReservation) {
+                consumedReservation.consumedBySessionId = sessionId;
+                try {
+                    this.recoveryStore.set(authoritativeDeviceId, consumedReservation);
+                }
+                catch {
+                    socket.send(JSON.stringify({ type: 'ERROR', messageId: msg.messageId, timestamp: now, error: 'RECOVERY_PERSISTENCE_FAILED' }));
+                    socket.close(1011, 'Persistence failed');
+                    return;
                 }
             }
             if (oldAgent && oldAgent.socket !== socket) {
@@ -386,11 +418,6 @@ class ConnectionManager {
                     details: { oldSessionId: oldAgent.sessionId, reason: 'Duplicate registration' },
                     ip
                 });
-            }
-            const sessionId = crypto.randomUUID();
-            if (consumedReservation) {
-                consumedReservation.consumedBySessionId = sessionId;
-                this.recoveryStore.set(authoritativeDeviceId, consumedReservation);
             }
             setDeviceId(authoritativeDeviceId);
             const agent = {
@@ -484,33 +511,128 @@ class ConnectionManager {
             return;
         }
         if (msg.type === 'AGENT_RECOVERY_COMMIT_ACK') {
-            if ((msg.deviceId && msg.deviceId !== authenticatedDeviceId) ||
-                (msg.sessionId && msg.sessionId !== sessionId) ||
-                (agent.recoveryEpoch !== undefined && msg.recoveryEpoch !== agent.recoveryEpoch)) {
+            const now = Date.now();
+            const latestActive = this.agents.get(authenticatedDeviceId);
+            if (!latestActive || latestActive.sessionId !== sessionId || latestActive.socket !== socket) {
                 socket.send(JSON.stringify({
                     type: 'ERROR',
                     messageId: msg.messageId,
-                    timestamp: Date.now(),
+                    timestamp: now,
+                    error: 'SESSION_FENCED: Session is no longer active'
+                }));
+                try {
+                    socket.close(1008, 'Session fenced');
+                }
+                catch { }
+                return;
+            }
+            if (msg.deviceId !== authenticatedDeviceId ||
+                msg.sessionId !== sessionId ||
+                !Number.isSafeInteger(msg.recoveryEpoch) || msg.recoveryEpoch < 1) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
                     error: 'RECOVERY_COMMIT_IDENTITY_MISMATCH'
                 }));
                 return;
             }
             const existingRes = this.recoveryStore.get(authenticatedDeviceId);
-            if (existingRes && existingRes.status === 'consumed_pending_commit') {
-                if (existingRes.consumedBySessionId && existingRes.consumedBySessionId !== sessionId) {
+            if (!existingRes) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_RESERVATION_MISSING'
+                }));
+                return;
+            }
+            if (existingRes.recoveryEpoch !== msg.recoveryEpoch) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_EPOCH_MISMATCH'
+                }));
+                return;
+            }
+            if (existingRes.status === 'committed') {
+                if (existingRes.consumedBySessionId === sessionId &&
+                    agent.recoveryEpoch === msg.recoveryEpoch &&
+                    agent.recoveryCommitPending === false) {
                     socket.send(JSON.stringify({
-                        type: 'ERROR',
+                        type: 'AGENT_RECOVERY_COMMITTED',
                         messageId: msg.messageId,
-                        timestamp: Date.now(),
-                        error: 'RECOVERY_COMMIT_SESSION_MISMATCH'
+                        timestamp: now,
+                        deviceId: authenticatedDeviceId,
+                        sessionId,
+                        recoveryEpoch: existingRes.recoveryEpoch
                     }));
                     return;
                 }
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_STATE_MISMATCH'
+                }));
+                return;
+            }
+            if (existingRes.status !== 'consumed_pending_commit') {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_RESERVATION_NOT_PENDING'
+                }));
+                return;
+            }
+            if (agent.recoveryCommitPending !== true || agent.recoveryEpoch !== existingRes.recoveryEpoch) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_NOT_PENDING_ON_SESSION'
+                }));
+                return;
+            }
+            if (!existingRes.consumedBySessionId || existingRes.consumedBySessionId !== sessionId) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_SESSION_MISMATCH'
+                }));
+                return;
+            }
+            if (now > (0, recovery_authority_1.getCommitFenceExpiry)(existingRes)) {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_EXPIRED'
+                }));
+                try {
+                    socket.close(1008, 'Recovery commit expired');
+                }
+                catch { }
+                return;
+            }
+            try {
                 this.recoveryStore.set(authenticatedDeviceId, {
                     ...existingRes,
                     status: 'committed',
-                    committedAt: Date.now()
+                    committedAt: now
                 });
+            }
+            catch {
+                socket.send(JSON.stringify({
+                    type: 'ERROR',
+                    messageId: msg.messageId,
+                    timestamp: now,
+                    error: 'RECOVERY_COMMIT_PERSISTENCE_FAILED'
+                }));
+                return;
             }
             agent.recoveryCommitPending = false;
             socket.send(JSON.stringify({
@@ -519,12 +641,14 @@ class ConnectionManager {
                 timestamp: Date.now(),
                 deviceId: authenticatedDeviceId,
                 sessionId,
-                recoveryEpoch: agent.recoveryEpoch || msg.recoveryEpoch
+                recoveryEpoch: existingRes.recoveryEpoch
             }));
             return;
         }
         if (msg.type === 'TASK_CLAIM_POLL') {
-            if (agent.recoveryCommitPending) {
+            const curRes = this.recoveryStore.get(authenticatedDeviceId);
+            if (agent.recoveryCommitPending ||
+                (curRes && curRes.status === 'consumed_pending_commit' && curRes.consumedBySessionId === sessionId)) {
                 socket.send(JSON.stringify({
                     type: 'ERROR',
                     messageId: msg.messageId,
@@ -533,7 +657,7 @@ class ConnectionManager {
                 }));
                 return;
             }
-            const claimFence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(this.recoveryStore.get(authenticatedDeviceId), Date.now(), sessionId);
+            const claimFence = (0, recovery_authority_1.isReservationBlockingCompetingAccess)(curRes, Date.now(), sessionId);
             if (claimFence.blocked) {
                 socket.send(JSON.stringify({
                     type: 'ERROR',

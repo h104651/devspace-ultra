@@ -744,6 +744,421 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
     }
   });
 
+  // 5. Phase 2F F03: DO atomic batch put contract (no arity guessing, no fallback, fail-closed on missing/failed persistence)
+  await test('F03: DO requires real atomic storage.put(entries) regardless of arity and fails closed on persistence failure', async () => {
+    const sql = new TestMockSqlStorage();
+    const kv = new Map<string, any>();
+    const webSockets: TestMockWebSocket[] = [];
+    let batchCalls = 0;
+    let singleKeyCalls = 0;
+    let injectFailMode: 'none' | 'preflight' | 'batch' | 'commit' = 'none';
+
+    // Deliberately declare 2 parameters (put.length === 2) to prove DO NEVER uses storage.put.length!
+    const put = async (keyOrEntries: string | Record<string, any>, value?: any) => {
+      if (typeof keyOrEntries === 'string') {
+        singleKeyCalls++;
+        if (injectFailMode === 'preflight' && keyOrEntries === 'agent-recovery-reservations-v1') {
+          throw new Error('INJECTED_PREFLIGHT_PUT_FAIL');
+        }
+        if (injectFailMode === 'commit' && keyOrEntries === 'agent-recovery-reservations-v1') {
+          throw new Error('INJECTED_COMMIT_PUT_FAIL');
+        }
+        kv.set(keyOrEntries, structuredClone(value));
+      } else if (keyOrEntries && typeof keyOrEntries === 'object') {
+        batchCalls++;
+        if (injectFailMode === 'batch') {
+          throw new Error('INJECTED_ATOMIC_BATCH_PUT_FAIL');
+        }
+        const entries = Object.entries(keyOrEntries).map(([k, v]) => [k, structuredClone(v)] as const);
+        for (const [k, v] of entries) kv.set(k, v);
+      } else {
+        throw new TypeError('Invalid put args');
+      }
+    };
+    assert.strictEqual(put.length, 2, 'Test fixture deliberately has put.length === 2');
+
+    const ctx = {
+      storage: {
+        sql,
+        get: async (key: string) => kv.get(key),
+        put,
+        setAlarm: async (when: number) => { kv.set('alarm', when); },
+        deleteAlarm: async () => { kv.delete('alarm'); }
+      },
+      getWebSockets: () => webSockets.filter(ws => !ws.closed),
+      acceptWebSocket: () => {},
+      blockConcurrencyWhile: async (fn: () => Promise<void>) => { await fn(); }
+    };
+    const env = { MASTER_SECRET: 'f03-master-secret-at-least-32-chars!!', ADMIN_SECRET: 'f03-admin-secret-at-least-32-chars!!' };
+    const gateway = new GatewayDurableObject(ctx, env as any);
+    await (gateway as any).ready;
+
+    const dev = (gateway as any).authManager.registerDevice('F03Dev', 'windows', ['local:read', 'local:read_file'], 'f03-dev-atomic');
+    await (gateway as any).storage.saveDevice(dev.record);
+    const prevInst = hex32('f03-p1');
+    const newInst = hex32('f03-n1');
+    const prevBoot = hex64('f03-b1');
+    const curBoot = hex64('f03-b2');
+
+    // A. Missing storage.put -> fail closed, NEVER silently succeed
+    const noPutCtx = {
+      storage: { sql, get: async () => undefined },
+      getWebSockets: () => [],
+      acceptWebSocket: () => {},
+      blockConcurrencyWhile: async (fn: () => Promise<void>) => { await fn(); }
+    };
+    const noPutDO = new GatewayDurableObject(noPutCtx, env as any);
+    await (noPutDO as any).ready;
+    const noPutDev = (noPutDO as any).authManager.registerDevice('NoPut', 'windows', ['local:read'], 'f03-noput');
+    await (noPutDO as any).storage.saveDevice(noPutDev.record);
+    const noPutPf = await noPutDO.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${noPutDev.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: noPutDev.deviceId, previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'noput-nonce-123456' })
+    }));
+    assert.strictEqual(noPutPf.status, 500, 'Missing storage.put must fail closed with 500');
+    assert.strictEqual((noPutDO as any).recoveryReservations.has(noPutDev.deviceId), false);
+
+    // B. Missing storage.get -> fail closed on ready initialization
+    const noGetCtx = {
+      storage: { sql, put },
+      getWebSockets: () => [],
+      acceptWebSocket: () => {},
+      blockConcurrencyWhile: async (fn: () => Promise<void>) => { try { await fn(); } catch {} }
+    };
+    const noGetDO = new GatewayDurableObject(noGetCtx, env as any);
+    await assert.rejects((noGetDO as any).ready, /DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE/);
+
+    // C. Injected preflight persistence failure -> 500 & rollback in memory
+    injectFailMode = 'preflight';
+    const failPf = await gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: dev.deviceId, previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'fail-pf-nonce-123456' })
+    }));
+    assert.strictEqual(failPf.status, 500);
+    assert.strictEqual((gateway as any).recoveryReservations.has(dev.deviceId), false);
+    injectFailMode = 'none';
+
+    // D. Valid preflight
+    const okPfResp = await gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${dev.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: dev.deviceId, previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'ok-pf-nonce-123456' })
+    }));
+    assert.strictEqual(okPfResp.status, 200);
+    const pf: any = await okPfResp.json();
+
+    // E. Injected atomic batch put failure on recovery AGENT_REGISTER -> error, close 1011, full rollback of both maps!
+    injectFailMode = 'batch';
+    const wsFailReg = new TestMockWebSocket();
+    webSockets.push(wsFailReg);
+    const beforeBatchCalls = batchCalls;
+    await gateway.webSocketMessage(wsFailReg as any, JSON.stringify({
+      type: 'AGENT_REGISTER', deviceId: dev.deviceId, token: dev.token, capabilities: ['local:read_file'],
+      supportsAttemptFencing: true,
+      recoveryTicket: pf.recoveryTicket, recoveryEpoch: pf.recoveryEpoch, recoveryNonce: pf.recoveryNonce,
+      previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+    }));
+    assert.strictEqual(batchCalls, beforeBatchCalls + 1, 'Must invoke atomic multi-key put(entries) even when put.length === 2');
+    assert.strictEqual(wsFailReg.closed, true);
+    assert.strictEqual(wsFailReg.closeCode, 1011);
+    assert.ok(wsFailReg.sentMessages.some(m => m.error === 'RECOVERY_PERSISTENCE_FAILED'));
+    assert.strictEqual((gateway as any).sessionAuthority.has(dev.deviceId), false, 'Session authority must roll back');
+    assert.strictEqual((gateway as any).recoveryReservations.get(dev.deviceId)?.status, 'reserved', 'Reservation must remain reserved after atomic failure');
+    assert.strictEqual(kv.get('agent-recovery-reservations-v1')?.[dev.deviceId]?.status, 'reserved');
+    assert.strictEqual(kv.get('agent-session-authority-v1')?.[dev.deviceId], undefined);
+    injectFailMode = 'none';
+
+    // F. Succeeding recovery AGENT_REGISTER uses single atomic batch put (no split writes!)
+    const wsOk = new TestMockWebSocket();
+    webSockets.push(wsOk);
+    const singleBefore = singleKeyCalls;
+    const batchBefore = batchCalls;
+    await gateway.webSocketMessage(wsOk as any, JSON.stringify({
+      type: 'AGENT_REGISTER', deviceId: dev.deviceId, token: dev.token, capabilities: ['local:read_file'],
+      supportsAttemptFencing: true,
+      recoveryTicket: pf.recoveryTicket, recoveryEpoch: pf.recoveryEpoch, recoveryNonce: pf.recoveryNonce,
+      previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+    }));
+    const regMsg = wsOk.sentMessages.find(m => m.type === 'AGENT_REGISTERED');
+    assert.ok(regMsg && regMsg.recoveryCommitRequired === true);
+    assert.strictEqual(batchCalls, batchBefore + 1, 'Atomic batch put must be called once');
+    // Only watchdog deadline update uses single-key put during rearmUnifiedAlarm; neither authority nor reservation used split put.
+    assert.ok(singleKeyCalls <= singleBefore + 1);
+    assert.strictEqual(kv.get('agent-session-authority-v1')?.[dev.deviceId], regMsg.sessionId);
+    assert.strictEqual(kv.get('agent-recovery-reservations-v1')?.[dev.deviceId]?.status, 'consumed_pending_commit');
+
+    // G. Injected commit ACK persistence failure -> pending MUST remain true, reservation stays consumed_pending_commit, TASK_CLAIM_POLL still blocked!
+    const queuedTask = (gateway as any).taskStore.createTask({
+      backend: 'local', capability: 'local:read_file', targetDeviceId: dev.deviceId, payload: { path: 'a.txt' }
+    });
+    injectFailMode = 'commit';
+    await gateway.webSocketMessage(wsOk as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev.deviceId, sessionId: regMsg.sessionId, recoveryEpoch: pf.recoveryEpoch
+    }));
+    assert.ok(wsOk.sentMessages.some(m => m.error === 'RECOVERY_COMMIT_PERSISTENCE_FAILED'));
+    assert.strictEqual(wsOk.deserializeAttachment().recoveryCommitPending, true, 'Pending must remain true on commit persistence failure');
+    assert.strictEqual((gateway as any).recoveryReservations.get(dev.deviceId)?.status, 'consumed_pending_commit');
+    injectFailMode = 'none';
+
+    await gateway.webSocketMessage(wsOk as any, JSON.stringify({
+      type: 'TASK_CLAIM_POLL', deviceId: dev.deviceId, supportedCapabilities: ['local:read_file']
+    }));
+    assert.ok(wsOk.sentMessages.some(m => m.error?.includes('RECOVERY_COMMIT_REQUIRED')));
+    assert.strictEqual((gateway as any).taskStore.getTask(queuedTask.taskId)?.status, 'queued');
+  });
+
+  // 6. Phase 2F F03: Strict Commit ACK authority re-check, missing/mismatched reservation, duplicate ACK, expired commit, reconnect during pending, concurrent devices + DO cold start
+  await test('F03: DO commit ACK strict validation, stale session/gate race, missing reservation, duplicate ACK, expired/resumed commit, concurrent devices', async () => {
+    const { gateway, sql, kv, webSockets } = createDOEnv();
+    await (gateway as any).ready;
+    const auth = (gateway as any).authManager;
+
+    const devA = auth.registerDevice('F03-A', 'windows', ['local:read', 'local:read_file'], 'f03-dev-a');
+    const devB = auth.registerDevice('F03-B', 'windows', ['local:read', 'local:read_file'], 'f03-dev-b');
+    await (gateway as any).storage.saveDevice(devA.record);
+    await (gateway as any).storage.saveDevice(devB.record);
+
+    const prevBoot = hex64('f03-multi-b1');
+    const curBoot = hex64('f03-multi-b2');
+
+    // Concurrent multi-device preflight for devA and devB
+    const [pfAResp, pfBResp] = await Promise.all([
+      gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${devA.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: devA.deviceId, previousInstanceId: hex32('a-p1'), newInstanceId: hex32('a-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'nonce-a-12345678' })
+      })),
+      gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${devB.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: devB.deviceId, previousInstanceId: hex32('b-p1'), newInstanceId: hex32('b-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'nonce-b-12345678' })
+      }))
+    ]);
+    assert.strictEqual(pfAResp.status, 200);
+    assert.strictEqual(pfBResp.status, 200);
+    const pfA: any = await pfAResp.json();
+    const pfB: any = await pfBResp.json();
+
+    const wsA = new TestMockWebSocket();
+    const wsB = new TestMockWebSocket();
+    webSockets.push(wsA, wsB);
+    const reconnectProofA = hex64('f03-proof-a');
+
+    await Promise.all([
+      gateway.webSocketMessage(wsA as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: devA.deviceId, token: devA.token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: reconnectProofA, reconnectSequence: 1,
+        recoveryTicket: pfA.recoveryTicket, recoveryEpoch: pfA.recoveryEpoch, recoveryNonce: pfA.recoveryNonce,
+        previousInstanceId: hex32('a-p1'), newInstanceId: hex32('a-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      })),
+      gateway.webSocketMessage(wsB as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: devB.deviceId, token: devB.token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true,
+        recoveryTicket: pfB.recoveryTicket, recoveryEpoch: pfB.recoveryEpoch, recoveryNonce: pfB.recoveryNonce,
+        previousInstanceId: hex32('b-p1'), newInstanceId: hex32('b-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      }))
+    ]);
+    const regA = wsA.sentMessages.find(m => m.type === 'AGENT_REGISTERED');
+    const regB = wsB.sentMessages.find(m => m.type === 'AGENT_REGISTERED');
+    assert.ok(regA && regB);
+
+    // Wrong epoch / wrong sessionId -> rejected, pending NOT cleared
+    await gateway.webSocketMessage(wsA as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: regA.sessionId, recoveryEpoch: 999
+    }));
+    assert.ok(wsA.sentMessages.some(m => m.error === 'RECOVERY_COMMIT_EPOCH_MISMATCH'));
+    assert.strictEqual(wsA.deserializeAttachment().recoveryCommitPending, true);
+
+    await gateway.webSocketMessage(wsA as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: 'wrong-session', recoveryEpoch: pfA.recoveryEpoch
+    }));
+    assert.ok(wsA.sentMessages.some(m => m.error === 'RECOVERY_COMMIT_IDENTITY_MISMATCH'));
+    assert.strictEqual(wsA.deserializeAttachment().recoveryCommitPending, true);
+
+    // Missing reservation -> MUST NOT clear pending!
+    const savedResA = (gateway as any).recoveryReservations.get(devA.deviceId);
+    (gateway as any).recoveryReservations.delete(devA.deviceId);
+    await gateway.webSocketMessage(wsA as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: regA.sessionId, recoveryEpoch: pfA.recoveryEpoch
+    }));
+    assert.ok(wsA.sentMessages.some(m => m.error === 'RECOVERY_RESERVATION_MISSING'));
+    assert.strictEqual(wsA.deserializeAttachment().recoveryCommitPending, true, 'Missing reservation MUST NOT clear recoveryCommitPending');
+    (gateway as any).recoveryReservations.set(devA.deviceId, savedResA);
+
+    // Reconnect (resume) during recoveryCommitPending -> atomically updates consumedBySessionId, old session ACK rejected!
+    const wsAResume = new TestMockWebSocket();
+    webSockets.push(wsAResume);
+    await gateway.webSocketMessage(wsAResume as any, JSON.stringify({
+      type: 'AGENT_REGISTER', deviceId: devA.deviceId, token: devA.token, capabilities: ['local:read_file'],
+      supportsAttemptFencing: true, reconnectProof: reconnectProofA, reconnectSequence: 2
+    }));
+    const regA2 = wsAResume.sentMessages.find(m => m.type === 'AGENT_REGISTERED');
+    assert.ok(regA2 && regA2.recoveryCommitRequired === true && regA2.sessionId !== regA.sessionId);
+    assert.strictEqual((gateway as any).recoveryReservations.get(devA.deviceId).consumedBySessionId, regA2.sessionId);
+
+    // Old superseded wsA tries to send AGENT_RECOVERY_COMMIT_ACK -> SESSION_FENCED!
+    wsA.closed = false; // simulate delayed frame from stale socket
+    await gateway.webSocketMessage(wsA as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: regA.sessionId, recoveryEpoch: pfA.recoveryEpoch
+    }));
+    assert.ok(wsA.sentMessages.some(m => m.error?.includes('SESSION_FENCED')));
+    assert.strictEqual((gateway as any).recoveryReservations.get(devA.deviceId).status, 'consumed_pending_commit');
+
+    // Commit ACK on resumed session succeeds, and duplicate ACK is idempotent!
+    await gateway.webSocketMessage(wsAResume as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: regA2.sessionId, recoveryEpoch: pfA.recoveryEpoch
+    }));
+    assert.strictEqual(wsAResume.sentMessages.filter(m => m.type === 'AGENT_RECOVERY_COMMITTED').length, 1);
+    assert.strictEqual(wsAResume.deserializeAttachment().recoveryCommitPending, false);
+
+    // Duplicate ACK on exact committed session + epoch -> idempotent AGENT_RECOVERY_COMMITTED
+    await gateway.webSocketMessage(wsAResume as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devA.deviceId, sessionId: regA2.sessionId, recoveryEpoch: pfA.recoveryEpoch
+    }));
+    assert.strictEqual(wsAResume.sentMessages.filter(m => m.type === 'AGENT_RECOVERY_COMMITTED').length, 2);
+
+    // Expired commit fence on devB -> rejected with RECOVERY_COMMIT_EXPIRED and closed 1008, pending NOT cleared!
+    (gateway as any).recoveryReservations.get(devB.deviceId).commitFenceExpiresAt = Date.now() - 1000;
+    await gateway.webSocketMessage(wsB as any, JSON.stringify({
+      type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: devB.deviceId, sessionId: regB.sessionId, recoveryEpoch: pfB.recoveryEpoch
+    }));
+    assert.ok(wsB.sentMessages.some(m => m.error === 'RECOVERY_COMMIT_EXPIRED'));
+    assert.strictEqual(wsB.closed, true);
+    assert.strictEqual(wsB.closeCode, 1008);
+    assert.strictEqual((gateway as any).recoveryReservations.get(devB.deviceId).status, 'consumed_pending_commit');
+
+    // DO Cold Start preserves committed devA and uncommitted devB across cold restart!
+    const { gateway: coldDO } = createDOEnv(sql, kv, [wsAResume]);
+    await (coldDO as any).ready;
+    assert.strictEqual((coldDO as any).recoveryReservations.get(devA.deviceId)?.status, 'committed');
+    assert.strictEqual((coldDO as any).sessionAuthority.get(devA.deviceId), regA2.sessionId);
+    assert.strictEqual((coldDO as any).recoveryReservations.get(devB.deviceId)?.status, 'consumed_pending_commit');
+  });
+
+  // 7. Phase 2F F03: Node GatewayServer strict parity for Commit ACK, missing reservation, duplicate ACK, expired commit, and resume
+  await test('F03: Node GatewayServer parity for strict commit ACK, missing reservation, duplicate ACK, resume, and expiry', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'i31-node-f03-'));
+    const port = 31900 + Math.floor(Math.random() * 600);
+    const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: tmpDir, masterSecret: 'i31-node-f03-master-secret-32c!!' });
+    const sockets: WebSocket[] = [];
+
+    async function nextJson(ws: WebSocket, timeoutMs = 5000): Promise<any> {
+      return new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('WS timeout')), timeoutMs);
+        ws.once('message', (data) => {
+          clearTimeout(t);
+          resolve(JSON.parse(data.toString('utf8')));
+        });
+      });
+    }
+
+    try {
+      await server.start();
+      const dev = server.authManager.registerDevice('NodeF03', 'windows', ['local:read', 'local:read_file'], 'node-f03-dev');
+      const prevInst = hex32('nf03-p1');
+      const newInst = hex32('nf03-n1');
+      const prevBoot = hex64('nf03-b1');
+      const curBoot = hex64('nf03-b2');
+
+      const pfResp = await fetch(`http://127.0.0.1:${port}/api/agent/recovery/preflight`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dev.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: dev.deviceId, previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'nf03-nonce-123456' })
+      });
+      assert.strictEqual(pfResp.status, 200);
+      const pf: any = await pfResp.json();
+
+      const ws1 = new WebSocket(`ws://127.0.0.1:${port}/ws/agent`);
+      sockets.push(ws1);
+      await new Promise<void>(r => ws1.once('open', () => r()));
+      const proof = hex64('nf03-proof');
+      const reg1P = nextJson(ws1);
+      ws1.send(JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: dev.deviceId, token: dev.token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proof, reconnectSequence: 1,
+        recoveryTicket: pf.recoveryTicket, recoveryEpoch: pf.recoveryEpoch, recoveryNonce: pf.recoveryNonce,
+        previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      }));
+      const reg1 = await reg1P;
+      assert.strictEqual(reg1.type, 'AGENT_REGISTERED');
+      assert.strictEqual(reg1.recoveryCommitRequired, true);
+
+      // Missing reservation -> RECOVERY_RESERVATION_MISSING, pending stays true!
+      const recoveryStore = (server.connectionManager as any).recoveryStore;
+      const saved = recoveryStore.get(dev.deviceId);
+      (recoveryStore as any).reservations.delete(dev.deviceId);
+      const missP = nextJson(ws1);
+      ws1.send(JSON.stringify({ type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev.deviceId, sessionId: reg1.sessionId, recoveryEpoch: pf.recoveryEpoch }));
+      const miss = await missP;
+      assert.strictEqual(miss.error, 'RECOVERY_RESERVATION_MISSING');
+      assert.strictEqual(server.connectionManager.getAgent(dev.deviceId)?.recoveryCommitPending, true);
+      (recoveryStore as any).reservations.set(dev.deviceId, saved);
+
+      // Resume during pending commit -> updates consumedBySessionId, then commit & duplicate ACK succeed!
+      const ws2 = new WebSocket(`ws://127.0.0.1:${port}/ws/agent`);
+      sockets.push(ws2);
+      await new Promise<void>(r => ws2.once('open', () => r()));
+      const reg2P = nextJson(ws2);
+      ws2.send(JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: dev.deviceId, token: dev.token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proof, reconnectSequence: 2
+      }));
+      const reg2 = await reg2P;
+      assert.strictEqual(reg2.type, 'AGENT_REGISTERED');
+      assert.strictEqual(reg2.recoveryCommitRequired, true);
+      assert.strictEqual(recoveryStore.get(dev.deviceId)?.consumedBySessionId, reg2.sessionId);
+
+      // Wrong epoch -> rejected, pending stays true
+      const badEpochP = nextJson(ws2);
+      ws2.send(JSON.stringify({ type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev.deviceId, sessionId: reg2.sessionId, recoveryEpoch: 99 }));
+      assert.strictEqual((await badEpochP).error, 'RECOVERY_COMMIT_EPOCH_MISMATCH');
+      assert.strictEqual(server.connectionManager.getAgent(dev.deviceId)?.recoveryCommitPending, true);
+
+      // Valid commit ACK
+      const okCommitP = nextJson(ws2);
+      ws2.send(JSON.stringify({ type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev.deviceId, sessionId: reg2.sessionId, recoveryEpoch: pf.recoveryEpoch }));
+      assert.strictEqual((await okCommitP).type, 'AGENT_RECOVERY_COMMITTED');
+      assert.strictEqual(server.connectionManager.getAgent(dev.deviceId)?.recoveryCommitPending, false);
+
+      // Duplicate ACK -> idempotent AGENT_RECOVERY_COMMITTED
+      const dupCommitP = nextJson(ws2);
+      ws2.send(JSON.stringify({ type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev.deviceId, sessionId: reg2.sessionId, recoveryEpoch: pf.recoveryEpoch }));
+      assert.strictEqual((await dupCommitP).type, 'AGENT_RECOVERY_COMMITTED');
+
+      // Expired commit fence on a second device -> RECOVERY_COMMIT_EXPIRED + close 1008
+      const dev2 = server.authManager.registerDevice('NodeF03Exp', 'windows', ['local:read'], 'node-f03-exp');
+      const pf2Resp = await fetch(`http://127.0.0.1:${port}/api/agent/recovery/preflight`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${dev2.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: dev2.deviceId, previousInstanceId: hex32('e-p1'), newInstanceId: hex32('e-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'nf03-exp-1234567' })
+      });
+      const pf2: any = await pf2Resp.json();
+      const ws3 = new WebSocket(`ws://127.0.0.1:${port}/ws/agent`);
+      sockets.push(ws3);
+      await new Promise<void>(r => ws3.once('open', () => r()));
+      const reg3P = nextJson(ws3);
+      ws3.send(JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: dev2.deviceId, token: dev2.token, capabilities: ['local:read'],
+        supportsAttemptFencing: true,
+        recoveryTicket: pf2.recoveryTicket, recoveryEpoch: pf2.recoveryEpoch, recoveryNonce: pf2.recoveryNonce,
+        previousInstanceId: hex32('e-p1'), newInstanceId: hex32('e-n1'), previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      }));
+      const reg3 = await reg3P;
+      recoveryStore.get(dev2.deviceId).commitFenceExpiresAt = Date.now() - 1000;
+      const expP = nextJson(ws3);
+      const closeP = new Promise<number>(r => ws3.once('close', code => r(code)));
+      ws3.send(JSON.stringify({ type: 'AGENT_RECOVERY_COMMIT_ACK', deviceId: dev2.deviceId, sessionId: reg3.sessionId, recoveryEpoch: pf2.recoveryEpoch }));
+      assert.strictEqual((await expP).error, 'RECOVERY_COMMIT_EXPIRED');
+      assert.strictEqual(await closeP, 1008);
+    } finally {
+      for (const s of sockets) try { s.terminate(); } catch {}
+      await server.stop().catch(() => {});
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   return { passed, failed };
 }
 

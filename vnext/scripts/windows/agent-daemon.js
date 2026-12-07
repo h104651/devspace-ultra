@@ -11,6 +11,7 @@ const { createSessionRecoveryBudget } = require('./session-recovery-budget');
 const { computeBootEpochFingerprint, hashCommandLine } = require('./windows-boot-identity');
 const {
   assertSafeLockDirectory,
+  assertRecoveryOwnership,
   acquireStartupOwnership,
   renewRecoveryPreflight,
   commitRecoveryJournal,
@@ -245,6 +246,7 @@ async function runDaemon(overrides = {}) {
   const ownership = await acquireStartupOwnership({
     controlDir,
     lockDir,
+    releaseDir: cfg.releaseDir,
     deviceId,
     deviceHash,
     instanceId,
@@ -254,7 +256,7 @@ async function runDaemon(overrides = {}) {
   }, probeOptions);
 
   if (!ownership.ok) {
-    const isLockConflict = /CONFLICT|RESIDUAL|LEGACY|SAME_BOOT|CORRUPT|REGRESSION|MISSING|CLEARED|UNKNOWN_RESIDUAL|MAILBOX|ALIVE|INDETERMINATE/.test(ownership.reason);
+    const isLockConflict = /CONFLICT|RESIDUAL|LEGACY|SAME_BOOT|CORRUPT|REGRESSION|MISSING|CLEARED|UNKNOWN_RESIDUAL|MAILBOX|ALIVE|INDETERMINATE|PRIOR_STOP|PRIOR_DAEMON|UNVERIFIED|ORPHAN|LIFECYCLE_GUARD/.test(ownership.reason);
     logger.log(`[DAEMON][FAIL_CLOSED]${isLockConflict ? ' LOCK_CONFLICT:' : ''} ${ownership.reason}. Operator audit required.`);
     process.exit(0);
   }
@@ -264,9 +266,14 @@ async function runDaemon(overrides = {}) {
   let ownerRecordObj = ownership.ownerRecordObj;
   const bootIdentity = ownership.bootIdentity;
   const selfProcess = ownership.selfProcess;
+  const lifecycleGuard = ownership.lifecycleGuard;
   let recoverySession = ownership.mode === 'RECOVERY' ? ownership : null;
   let recoveryCommitted = ownership.mode !== 'RECOVERY';
+  let exiting = false;
 
+  if (ownership.priorCleanShutdown) {
+    logger.log(`[DAEMON][CLEAN_START] Verified prior clean shutdown (${ownership.priorCleanShutdown.mode}, instance=${ownership.priorCleanShutdown.instanceId}, reason=${ownership.priorCleanShutdown.reason}).`);
+  }
   if (recoverySession) {
     logger.log(`[DAEMON][RECOVERY] Cross-boot recovery authorized (epoch=${recoverySession.recoveryAuthorization.recoveryEpoch}, backupDir=${recoverySession.backupDir}).`);
   }
@@ -277,6 +284,7 @@ async function runDaemon(overrides = {}) {
         failCloseRecoveryJournal({ ...recoverySession, controlDir, deviceHash, deviceId }, 'IPC_ACL_INVALID_MAILBOX');
       }
       logger.log('[DAEMON][FAIL_CLOSED] IPC_ACL_INVALID: private mailbox not verified; owner retained for audit.');
+      try { await lifecycleGuard?.releaseAsync?.(); } catch {}
       process.exit(0);
     }
   }
@@ -309,17 +317,26 @@ async function runDaemon(overrides = {}) {
 
   // Diagnostic only: this record is never used to authorize a restart or a task.
   // Only the exclusive daemon owner can publish it. Do not include tokens, IPC secrets or logs.
-  function writeHealth(phase, reason, exitCode = null) {
+  function writeHealth(phase, reason, exitCode = null, extraFields = undefined) {
     try {
       if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) return;
       atomicJson(healthPath, {
         version: 1, deviceId, instanceId, daemonPid: process.pid,
         workerPid: activeAgentPid, phase, reason, exitCode,
-        recordedAt: new Date().toISOString()
+        recordedAt: new Date().toISOString(),
+        ...(extraFields || {})
       });
     } catch {
       try { logger.log('[DAEMON][HEALTH_WRITE_FAILED] Unable to persist diagnostic state.'); } catch {}
     }
+  }
+
+  if (lifecycleGuard && typeof lifecycleGuard.onLost === 'function') {
+    lifecycleGuard.onLost(() => {
+      if (!exiting && !isTerminating) {
+        failClosed('LIFECYCLE_GUARD_LOST');
+      }
+    });
   }
 
   writeHealth('STARTING', recoverySession ? 'RECOVERY_DAEMON_INITIALIZING' : 'DAEMON_INITIALIZING');
@@ -383,7 +400,23 @@ async function runDaemon(overrides = {}) {
     }
   }
 
-  function cleanupAndExit(exitCode = 0, phase = 'STOPPED', reason = 'OPERATOR_STOP', workerExitCode = null) {
+  function tryCleanOwnEmptyMailbox() {
+    if (ipcTransport !== 'mailbox' || !fs.existsSync(ipcEndpoint)) return true;
+    try {
+      if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) return false;
+      assertPrivateDirectory(ipcEndpoint, false);
+      const entries = fs.readdirSync(ipcEndpoint);
+      if (entries.length > 0) return false;
+      fs.rmdirSync(ipcEndpoint);
+      return !fs.existsSync(ipcEndpoint);
+    } catch {
+      return false;
+    }
+  }
+
+  function cleanupAndExit(exitCode = 0, phase = 'STOPPED', reason = 'OPERATOR_STOP', workerExitCode = null, stopMeta = {}) {
+    if (exiting) return;
+    exiting = true;
     if (restartTimer) {
       clearTimeout(restartTimer);
       restartTimer = null;
@@ -391,6 +424,7 @@ async function runDaemon(overrides = {}) {
     if (mailboxTimer) { clearInterval(mailboxTimer); mailboxTimer = null; }
     stopShutdownWatcher();
     if (phase === 'STOPPED' && fs.existsSync(lockPath)) { phase = 'STOPPED_UNCLEAN'; reason = 'LOCK_RETAINED'; }
+    if (phase === 'STOPPED' && activeAgentPid !== null) { phase = 'STOPPED_UNCLEAN'; reason = 'WORKER_STILL_RECORDED'; }
     if (recoverySession && !recoveryCommitted) {
       failCloseRecoveryJournal({
         ...recoverySession,
@@ -398,14 +432,59 @@ async function runDaemon(overrides = {}) {
         deviceHash,
         deviceId
       }, reason);
+      if (phase === 'STOPPED') {
+        phase = 'STOPPED_UNCLEAN';
+        reason = 'RECOVERY_NOT_COMMITTED';
+      }
     }
-    writeHealth(phase, reason, workerExitCode);
+    if (phase === 'STOPPED' && lifecycleGuard && typeof lifecycleGuard.isHeld === 'function' && !lifecycleGuard.isHeld()) {
+      phase = 'STOPPED_UNCLEAN';
+      reason = 'LIFECYCLE_GUARD_LOST';
+    }
+
+    let healthExtra;
+    if (phase === 'STOPPED') {
+      let mailboxCleaned = ipcTransport !== 'mailbox';
+      if (ipcTransport === 'mailbox' && !stopMeta.preserveMailboxForResponse) {
+        mailboxCleaned = tryCleanOwnEmptyMailbox();
+      }
+      const trigger = ['IPC_SHUTDOWN', 'OS_WM_ENDSESSION', 'SIGNAL_STOP'].includes(stopMeta.trigger)
+        ? stopMeta.trigger
+        : 'IPC_SHUTDOWN';
+      healthExtra = {
+        cleanShutdown: {
+          schemaVersion: 2,
+          verified: true,
+          trigger,
+          bootEpochFingerprint: bootIdentity.bootEpochFingerprint,
+          daemonPid: process.pid,
+          daemonCreationFileTime: selfProcess.creationFileTime,
+          workerExitCode: workerExitCode ?? 0,
+          lockReleased: true,
+          mailboxCleaned,
+          ipcEndpointName: ipcTransport === 'mailbox' ? path.basename(ipcEndpoint) : null,
+          stoppedAt: new Date().toISOString()
+        }
+      };
+    }
+
+    writeHealth(phase, reason, workerExitCode, healthExtra);
     removeOwnControlFile();
     if (ipcServer) {
       try { ipcServer.close(); } catch {}
       ipcServer = null;
     }
-    process.exit(exitCode);
+    const finishExit = () => process.exit(exitCode);
+    if (lifecycleGuard && typeof lifecycleGuard.releaseAsync === 'function') {
+      const safetyTimer = setTimeout(finishExit, 1500);
+      safetyTimer.unref();
+      void lifecycleGuard.releaseAsync().finally(() => {
+        clearTimeout(safetyTimer);
+        finishExit();
+      });
+      return;
+    }
+    finishExit();
   }
 
   function initiateGracefulShutdown(reason, requestedTimeoutMs) {
@@ -472,6 +551,22 @@ async function runDaemon(overrides = {}) {
 
   function startAgent() {
     if (isTerminating) return;
+    try {
+      assertRecoveryOwnership({
+        lifecycleGuard,
+        ownerPath,
+        ownerRecord,
+        ...(recoverySession && !recoveryCommitted ? {
+          recoveryLockPath: recoverySession.recoveryLockPath,
+          recoveryLockContent: recoverySession.recoveryLockContent
+        } : {})
+      }, 'BEFORE_WORKER_SPAWN');
+    } catch (err) {
+      const reason = err && err.message ? err.message : 'DAEMON_OWNERSHIP_LOST';
+      logger.log(`[DAEMON][FAIL_CLOSED] ${reason}`);
+      cleanupAndExit(0, 'FAIL_CLOSED', reason, AGENT_EXIT_CODES.CONFIG_ERROR);
+      return;
+    }
     let recoveryBudget, initialDelay;
     try {
       recoveryBudget = createSessionRecoveryBudget(controlDir, deviceId, () => fs.readFileSync(ownerPath, 'utf8') === ownerRecord);
@@ -527,6 +622,20 @@ async function runDaemon(overrides = {}) {
       if (msg && msg.type === 'WORKER_READY_FOR_CONTEXT') {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId) return;
         try {
+          assertRecoveryOwnership({
+            lifecycleGuard,
+            ownerPath,
+            ownerRecord,
+            ...(useRecoveryMode && recoverySession && !recoveryCommitted ? {
+              recoveryLockPath: recoverySession.recoveryLockPath,
+              recoveryLockContent: recoverySession.recoveryLockContent
+            } : {})
+          }, 'WORKER_CONTEXT_HANDSHAKE');
+        } catch (err) {
+          failClosed(err && err.message ? err.message : 'DAEMON_OWNERSHIP_LOST');
+          return;
+        }
+        try {
           if (useRecoveryMode && recoverySession && !recoveryCommitted) {
             child.send({
               type: 'RECOVERY_AUTHORIZATION',
@@ -548,6 +657,18 @@ async function runDaemon(overrides = {}) {
       if (msg && msg.type === 'RECOVERY_TICKET_RENEW') {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId || !recoverySession || recoveryCommitted ||
             typeof msg.requestId !== 'string') return;
+        try {
+          assertRecoveryOwnership({
+            lifecycleGuard,
+            ownerPath,
+            ownerRecord,
+            recoveryLockPath: recoverySession.recoveryLockPath,
+            recoveryLockContent: recoverySession.recoveryLockContent
+          }, 'BEFORE_TICKET_RENEW');
+        } catch (err) {
+          failClosed(err && err.message ? err.message : 'DAEMON_OWNERSHIP_LOST');
+          return;
+        }
         void renewRecoveryPreflight({
           gatewayUrl,
           agentToken: childEnv.AGENT_TOKEN,
@@ -558,7 +679,19 @@ async function runDaemon(overrides = {}) {
           currentBootFingerprint: recoverySession.recoveryAuthorization.currentBootFingerprint,
           recoveryEpoch: msg.currentEpoch
         }, probeOptions).then((res) => {
-          if (activeChild !== child || isTerminating) return;
+          if (activeChild !== child || isTerminating || !recoverySession || recoveryCommitted) return;
+          try {
+            assertRecoveryOwnership({
+              lifecycleGuard,
+              ownerPath,
+              ownerRecord,
+              recoveryLockPath: recoverySession.recoveryLockPath,
+              recoveryLockContent: recoverySession.recoveryLockContent
+            }, 'AFTER_TICKET_RENEW');
+          } catch (err) {
+            failClosed(err && err.message ? err.message : 'DAEMON_OWNERSHIP_LOST');
+            return;
+          }
           if (res.ok) {
             recoverySession.recoveryAuthorization = {
               ...recoverySession.recoveryAuthorization,
@@ -597,6 +730,9 @@ async function runDaemon(overrides = {}) {
         if (msg.pid !== child.pid || msg.deviceId !== deviceId || !recoverySession || recoveryCommitted ||
             typeof msg.requestId !== 'string') return;
         try {
+          if (typeof overrides.beforeCommitHook === 'function') {
+            overrides.beforeCommitHook({ sessionId: msg.sessionId, recoveryEpoch: msg.recoveryEpoch });
+          }
           commitRecoveryJournal({
             controlDir,
             deviceHash,
@@ -607,11 +743,15 @@ async function runDaemon(overrides = {}) {
             backupDir: recoverySession.backupDir,
             recoveryLockPath: recoverySession.recoveryLockPath,
             recoveryLockContent: recoverySession.recoveryLockContent,
+            lifecycleGuard,
             sessionId: msg.sessionId,
             recoveryEpoch: msg.recoveryEpoch
           });
           recoveryCommitted = true;
           recoverySession = null;
+          if (typeof overrides.afterCommitHook === 'function') {
+            overrides.afterCommitHook({ sessionId: msg.sessionId, recoveryEpoch: msg.recoveryEpoch });
+          }
           logger.log(`[DAEMON][RECOVERY] Recovery journal committed for session ${msg.sessionId || '<unknown>'}.`);
           try {
             child.send({
@@ -801,9 +941,13 @@ async function runDaemon(overrides = {}) {
           logger.log(`[DAEMON][OS_SHUTDOWN] Graceful OS shutdown signal received (timeout=${timeoutMs}ms).`);
           void initiateGracefulShutdown('OS_WM_ENDSESSION', timeoutMs).then((res) => {
             try { shutdownWatcherHandle?.notifyDrainComplete(); } catch {}
-            const phase = res && !res.clean ? 'STOPPED_UNCLEAN' : 'STOPPED';
-            const exitReason = res && !res.clean ? 'OS_SHUTDOWN_DRAIN_TIMEOUT' : 'OS_GRACEFUL_SHUTDOWN';
-            cleanupAndExit(0, phase, exitReason, res ? (res.exitCode ?? null) : null);
+            const clean = !!(res && res.clean);
+            const phase = clean ? 'STOPPED' : 'STOPPED_UNCLEAN';
+            const exitReason = clean ? 'OS_GRACEFUL_SHUTDOWN' : 'OS_SHUTDOWN_DRAIN_TIMEOUT';
+            cleanupAndExit(0, phase, exitReason, res ? (res.exitCode ?? null) : null, {
+              trigger: 'OS_WM_ENDSESSION',
+              preserveMailboxForResponse: false
+            });
           });
         }
       });
@@ -821,9 +965,13 @@ async function runDaemon(overrides = {}) {
         onOsShutdown: (timeoutMs) => {
           void initiateGracefulShutdown('OS_WM_ENDSESSION', timeoutMs).then((res) => {
             try { shutdownWatcherHandle?.notifyDrainComplete(); } catch {}
-            const phase = res && !res.clean ? 'STOPPED_UNCLEAN' : 'STOPPED';
-            const exitReason = res && !res.clean ? 'OS_SHUTDOWN_DRAIN_TIMEOUT' : 'OS_GRACEFUL_SHUTDOWN';
-            cleanupAndExit(0, phase, exitReason, res ? (res.exitCode ?? null) : null);
+            const clean = !!(res && res.clean);
+            const phase = clean ? 'STOPPED' : 'STOPPED_UNCLEAN';
+            const exitReason = clean ? 'OS_GRACEFUL_SHUTDOWN' : 'OS_SHUTDOWN_DRAIN_TIMEOUT';
+            cleanupAndExit(0, phase, exitReason, res ? (res.exitCode ?? null) : null, {
+              trigger: 'OS_WM_ENDSESSION',
+              preserveMailboxForResponse: false
+            });
           });
         }
       }, probeOptions);
@@ -851,7 +999,17 @@ async function runDaemon(overrides = {}) {
           try { fs.unlinkSync(requestPath); } catch { continue; }
           const result = await handleIpcRequest(req);
           atomicJson(responsePath, result.response);
-          if (result.shutdown) { cleanupAndExit(0); return; }
+          if (result.shutdown) {
+            const clean = !!(result.response && result.response.clean);
+            cleanupAndExit(
+              0,
+              clean ? 'STOPPED' : 'STOPPED_UNCLEAN',
+              clean ? 'OPERATOR_STOP' : (result.response?.lockRetained ? 'LOCK_RETAINED' : 'WORKER_UNCLEAN_EXIT'),
+              result.response?.exitCode ?? null,
+              { trigger: 'IPC_SHUTDOWN', preserveMailboxForResponse: true }
+            );
+            return;
+          }
         }
       } catch {
         failClosed('IPC_MAILBOX_FAILURE');
@@ -890,7 +1048,14 @@ async function runDaemon(overrides = {}) {
         try {
           const result = await handleIpcRequest(req);
           if (result.shutdown) {
-            const finish = () => cleanupAndExit(0);
+            const clean = !!(result.response && result.response.clean);
+            const finish = () => cleanupAndExit(
+              0,
+              clean ? 'STOPPED' : 'STOPPED_UNCLEAN',
+              clean ? 'OPERATOR_STOP' : (result.response?.lockRetained ? 'LOCK_RETAINED' : 'WORKER_UNCLEAN_EXIT'),
+              result.response?.exitCode ?? null,
+              { trigger: 'IPC_SHUTDOWN', preserveMailboxForResponse: false }
+            );
             socket.once('close', finish);
             socket.end(JSON.stringify(result.response) + '\n', finish);
             setTimeout(finish, 1000).unref();
@@ -911,17 +1076,22 @@ async function runDaemon(overrides = {}) {
     });
   }
 
-  process.on('SIGINT', () => {
-    void initiateGracefulShutdown('SIGINT').then(() => cleanupAndExit(0));
-  });
+  function handleSignalShutdown(sig) {
+    void initiateGracefulShutdown(sig).then((res) => {
+      const clean = !!(res && res.clean);
+      cleanupAndExit(
+        0,
+        clean ? 'STOPPED' : 'STOPPED_UNCLEAN',
+        clean ? 'OPERATOR_STOP' : (res?.lockRetained ? 'LOCK_RETAINED' : 'SIGNAL_SHUTDOWN_UNCLEAN'),
+        res?.exitCode ?? null,
+        { trigger: 'SIGNAL_STOP', preserveMailboxForResponse: false }
+      );
+    });
+  }
 
-  process.on('SIGTERM', () => {
-    void initiateGracefulShutdown('SIGTERM').then(() => cleanupAndExit(0));
-  });
-
-  process.on('SIGHUP', () => {
-    void initiateGracefulShutdown('SIGHUP').then(() => cleanupAndExit(0));
-  });
+  process.on('SIGINT', () => handleSignalShutdown('SIGINT'));
+  process.on('SIGTERM', () => handleSignalShutdown('SIGTERM'));
+  process.on('SIGHUP', () => handleSignalShutdown('SIGHUP'));
 }
 
 if (require.main === module) {

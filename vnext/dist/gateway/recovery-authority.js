@@ -40,6 +40,7 @@ exports.isValidHex32 = isValidHex32;
 exports.isValidHex64 = isValidHex64;
 exports.isValidNonce = isValidNonce;
 exports.getReservationFenceExpiry = getReservationFenceExpiry;
+exports.getCommitFenceExpiry = getCommitFenceExpiry;
 exports.isReservationBlockingCompetingAccess = isReservationBlockingCompetingAccess;
 exports.taskBelongsToDevice = taskBelongsToDevice;
 exports.isActiveLocalTaskForDevice = isActiveLocalTaskForDevice;
@@ -93,6 +94,12 @@ function getReservationFenceExpiry(reservation) {
     }
     return reservation.expiresAt;
 }
+function getCommitFenceExpiry(reservation) {
+    if (typeof reservation.commitFenceExpiresAt === 'number' && Number.isFinite(reservation.commitFenceExpiresAt)) {
+        return reservation.commitFenceExpiresAt;
+    }
+    return (reservation.consumedAt || reservation.issuedAt) + exports.RECOVERY_COMMIT_FENCE_MS;
+}
 function isReservationBlockingCompetingAccess(reservation, now = Date.now(), activeSessionId) {
     if (!reservation)
         return { blocked: false };
@@ -106,9 +113,7 @@ function isReservationBlockingCompetingAccess(reservation, now = Date.now(), act
         if (activeSessionId && reservation.consumedBySessionId === activeSessionId) {
             return { blocked: false };
         }
-        const commitFenceUntil = typeof reservation.commitFenceExpiresAt === 'number'
-            ? reservation.commitFenceExpiresAt
-            : ((reservation.consumedAt || reservation.issuedAt) + exports.RECOVERY_COMMIT_FENCE_MS);
+        const commitFenceUntil = getCommitFenceExpiry(reservation);
         if (now <= commitFenceUntil) {
             return { blocked: true, reason: 'RECOVERY_FENCED: Recovery journal commit pending' };
         }
@@ -464,8 +469,18 @@ class FileRecoveryReservationStore {
         return this.reservations.get(deviceId);
     }
     set(deviceId, reservation) {
+        const previous = this.reservations.get(deviceId);
         this.reservations.set(deviceId, reservation);
-        this.save();
+        try {
+            this.save();
+        }
+        catch (err) {
+            if (previous !== undefined)
+                this.reservations.set(deviceId, previous);
+            else
+                this.reservations.delete(deviceId);
+            throw err;
+        }
     }
 }
 exports.FileRecoveryReservationStore = FileRecoveryReservationStore;

@@ -109,6 +109,13 @@ export function getReservationFenceExpiry(reservation: DeviceRecoveryReservation
   return reservation.expiresAt;
 }
 
+export function getCommitFenceExpiry(reservation: DeviceRecoveryReservation): number {
+  if (typeof reservation.commitFenceExpiresAt === 'number' && Number.isFinite(reservation.commitFenceExpiresAt)) {
+    return reservation.commitFenceExpiresAt;
+  }
+  return (reservation.consumedAt || reservation.issuedAt) + RECOVERY_COMMIT_FENCE_MS;
+}
+
 export function isReservationBlockingCompetingAccess(
   reservation: DeviceRecoveryReservation | undefined,
   now = Date.now(),
@@ -125,9 +132,7 @@ export function isReservationBlockingCompetingAccess(
     if (activeSessionId && reservation.consumedBySessionId === activeSessionId) {
       return { blocked: false };
     }
-    const commitFenceUntil = typeof reservation.commitFenceExpiresAt === 'number'
-      ? reservation.commitFenceExpiresAt
-      : ((reservation.consumedAt || reservation.issuedAt) + RECOVERY_COMMIT_FENCE_MS);
+    const commitFenceUntil = getCommitFenceExpiry(reservation);
     if (now <= commitFenceUntil) {
       return { blocked: true, reason: 'RECOVERY_FENCED: Recovery journal commit pending' };
     }
@@ -560,7 +565,14 @@ export class FileRecoveryReservationStore {
   }
 
   public set(deviceId: string, reservation: DeviceRecoveryReservation): void {
+    const previous = this.reservations.get(deviceId);
     this.reservations.set(deviceId, reservation);
-    this.save();
+    try {
+      this.save();
+    } catch (err) {
+      if (previous !== undefined) this.reservations.set(deviceId, previous);
+      else this.reservations.delete(deviceId);
+      throw err;
+    }
   }
 }

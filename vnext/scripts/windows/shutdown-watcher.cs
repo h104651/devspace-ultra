@@ -108,10 +108,190 @@ namespace DevSpaceUltra.WindowsAgent
 
     internal static class Program
     {
+        private static string UnescapeJsonString(string raw)
+        {
+            if (string.IsNullOrEmpty(raw) || raw.IndexOf('\\') < 0) return raw;
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(raw.Length);
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                if (c == '\\' && i + 1 < raw.Length)
+                {
+                    char next = raw[++i];
+                    switch (next)
+                    {
+                        case '"': sb.Append('"'); break;
+                        case '\\': sb.Append('\\'); break;
+                        case '/': sb.Append('/'); break;
+                        case 'b': sb.Append('\b'); break;
+                        case 'f': sb.Append('\f'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 't': sb.Append('\t'); break;
+                        case 'u':
+                            if (i + 4 < raw.Length)
+                            {
+                                ushort code;
+                                if (ushort.TryParse(raw.Substring(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                                {
+                                    sb.Append((char)code);
+                                    i += 4;
+                                    break;
+                                }
+                            }
+                            sb.Append("\\u");
+                            break;
+                        default:
+                            sb.Append(next);
+                            break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+
         private static string ExtractJsonString(string json, string key)
         {
-            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"([^\"]+)\"");
-            return m.Success ? m.Groups[1].Value : null;
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+            if (!m.Success) return null;
+            return UnescapeJsonString(m.Groups[1].Value);
+        }
+
+        private static int RunLifecycleGuard()
+        {
+            string initLine = Console.In.ReadLine();
+            if (string.IsNullOrEmpty(initLine)) return 2;
+
+            int parentPid = ExtractJsonInt(initLine, "parentPid", -1);
+            string parentCreationFileTime = ExtractJsonString(initLine, "parentCreationFileTime");
+            string mutexName = ExtractJsonString(initLine, "mutexName");
+            string guardFilePath = ExtractJsonString(initLine, "guardFilePath");
+            string nonce = ExtractJsonString(initLine, "nonce");
+
+            if (parentPid <= 0 ||
+                string.IsNullOrEmpty(parentCreationFileTime) ||
+                string.IsNullOrEmpty(mutexName) || !Regex.IsMatch(mutexName, "^Local\\\\DevSpaceUltra-Lifecycle-[a-f0-9]{32}$") ||
+                string.IsNullOrEmpty(guardFilePath) || !Path.IsPathRooted(guardFilePath) ||
+                string.IsNullOrEmpty(nonce) || !Regex.IsMatch(nonce, "^[a-f0-9]{32,64}$"))
+            {
+                return 3;
+            }
+
+            Process parentProc;
+            try
+            {
+                parentProc = Process.GetProcessById(parentPid);
+                string actualFt = parentProc.StartTime.ToFileTimeUtc().ToString(CultureInfo.InvariantCulture);
+                if (!string.Equals(actualFt, parentCreationFileTime, StringComparison.Ordinal))
+                {
+                    return 4;
+                }
+            }
+            catch
+            {
+                return 4;
+            }
+
+            bool createdNew;
+            Mutex mutex = new Mutex(false, mutexName, out createdNew);
+            bool mutexOwned = false;
+            bool abandoned = false;
+            FileStream guardStream = null;
+            try
+            {
+                try
+                {
+                    mutexOwned = mutex.WaitOne(0, false);
+                }
+                catch (AbandonedMutexException)
+                {
+                    mutexOwned = true;
+                    abandoned = true;
+                }
+
+                if (!mutexOwned)
+                {
+                    Console.Out.WriteLine(string.Format(
+                        "{{\"type\":\"GUARD_BUSY\",\"nonce\":\"{0}\"}}",
+                        nonce));
+                    Console.Out.Flush();
+                    return 10;
+                }
+
+                try
+                {
+                    guardStream = new FileStream(guardFilePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+                }
+                catch (IOException)
+                {
+                    Console.Out.WriteLine(string.Format(
+                        "{{\"type\":\"GUARD_BUSY\",\"nonce\":\"{0}\"}}",
+                        nonce));
+                    Console.Out.Flush();
+                    return 10;
+                }
+
+                ManualResetEventSlim releaseEvent = new ManualResetEventSlim(false);
+
+                Thread stdinThread = new Thread(delegate ()
+                {
+                    try
+                    {
+                        string line;
+                        while ((line = Console.In.ReadLine()) != null)
+                        {
+                            string msgType = ExtractJsonString(line, "type");
+                            string msgNonce = ExtractJsonString(line, "nonce");
+                            if (msgType == "RELEASE" && string.Equals(msgNonce, nonce, StringComparison.Ordinal))
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        releaseEvent.Set();
+                    }
+                });
+                stdinThread.IsBackground = true;
+                stdinThread.Start();
+
+                Thread parentWatchThread = new Thread(delegate ()
+                {
+                    try { parentProc.WaitForExit(); } catch { }
+                    releaseEvent.Set();
+                });
+                parentWatchThread.IsBackground = true;
+                parentWatchThread.Start();
+
+                Console.Out.WriteLine(string.Format(
+                    "{{\"type\":\"GUARD_ACQUIRED\",\"pid\":{0},\"abandoned\":{1},\"nonce\":\"{2}\"}}",
+                    Process.GetCurrentProcess().Id,
+                    abandoned ? "true" : "false",
+                    nonce));
+                Console.Out.Flush();
+
+                releaseEvent.Wait();
+                return 0;
+            }
+            finally
+            {
+                if (guardStream != null)
+                {
+                    try { guardStream.Dispose(); } catch { }
+                }
+                if (mutexOwned)
+                {
+                    try { mutex.ReleaseMutex(); } catch { }
+                }
+                try { mutex.Dispose(); } catch { }
+                try { parentProc.Dispose(); } catch { }
+            }
         }
 
         private static int ExtractJsonInt(string json, string key, int fallback)
@@ -126,10 +306,14 @@ namespace DevSpaceUltra.WindowsAgent
         {
             try
             {
-                // A bounded, one-shot OS identity query, separate from the window
-                // message loop. No input script, network, or process mutation.
+                // Bounded helper modes separate from the shutdown window message loop.
+                // No input script, network, or process mutation.
                 if (args.Length != 0)
                 {
+                    if (args.Length == 1 && args[0] == "--lifecycle-guard")
+                    {
+                        return RunLifecycleGuard();
+                    }
                     int pid;
                     if (args.Length != 2 || args[0] != "--probe-creation-filetime" ||
                         !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out pid) || pid <= 0)

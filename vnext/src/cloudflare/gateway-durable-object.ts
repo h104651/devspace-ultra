@@ -31,6 +31,7 @@ import {
   MAX_RECOVERY_TICKET_RENEWALS,
   sha256Hex,
   getReservationFenceExpiry,
+  getCommitFenceExpiry,
   isReservationBlockingCompetingAccess,
   evaluateDeviceRecoveryEligibility,
   parseRecoveryPreflightRequest,
@@ -101,6 +102,7 @@ export class GatewayDurableObject {
   private sessionAuthority = new Map<string, string>();
   private recoveryReservations = new Map<string, DeviceRecoveryReservation>();
   private deviceGates = new Map<string, Promise<void>>();
+  private authorityPersistQueue: Promise<void> = Promise.resolve();
   private watchdogDueAt?: number;
   private ready: Promise<void>;
   private baseUrl: string;
@@ -253,16 +255,17 @@ export class GatewayDurableObject {
       console.error('Failed to hydrate artifact metadata:', err);
     }
     try {
-      if (typeof this.ctx.storage?.get === 'function') {
-        const authority = await this.ctx.storage.get('agent-session-authority-v1');
-        if (authority && typeof authority === 'object') this.sessionAuthority = new Map(Object.entries(authority as Record<string, string>));
-        const reservations = await this.ctx.storage.get('agent-recovery-reservations-v1');
-        if (reservations && typeof reservations === 'object') {
-          this.recoveryReservations = new Map(Object.entries(reservations as Record<string, DeviceRecoveryReservation>));
-        }
-        const deadline = await this.ctx.storage.get('agent-watchdog-deadline-v1');
-        if (typeof deadline === 'number') this.watchdogDueAt = deadline;
+      if (typeof this.ctx.storage?.get !== 'function') {
+        throw new Error('DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required');
       }
+      const authority = await this.ctx.storage.get('agent-session-authority-v1');
+      if (authority && typeof authority === 'object') this.sessionAuthority = new Map(Object.entries(authority as Record<string, string>));
+      const reservations = await this.ctx.storage.get('agent-recovery-reservations-v1');
+      if (reservations && typeof reservations === 'object') {
+        this.recoveryReservations = new Map(Object.entries(reservations as Record<string, DeviceRecoveryReservation>));
+      }
+      const deadline = await this.ctx.storage.get('agent-watchdog-deadline-v1');
+      if (typeof deadline === 'number') this.watchdogDueAt = deadline;
     } catch (err) {
       console.error('Failed to hydrate durable session authority:', err);
       throw err;
@@ -301,28 +304,46 @@ export class GatewayDurableObject {
     await this.rearmUnifiedAlarm(polls);
   }
 
+  private async withAuthorityPersistLock<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.authorityPersistQueue;
+    let release!: () => void;
+    const next = new Promise<void>(resolve => { release = resolve; });
+    this.authorityPersistQueue = prev.then(() => next, () => next);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private assertDurableStoragePut(): (keyOrEntries: any, value?: any) => Promise<void> {
+    const put = this.ctx?.storage?.put;
+    if (typeof put !== 'function') {
+      throw new Error('DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.put is required');
+    }
+    return put.bind(this.ctx.storage);
+  }
+
   private async persistSessionAuthority(): Promise<void> {
-    if (typeof this.ctx.storage?.put !== 'function') return;
-    await this.ctx.storage.put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
+    const put = this.assertDurableStoragePut();
+    await put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
   }
 
   private async persistRecoveryReservations(): Promise<void> {
-    if (typeof this.ctx.storage?.put !== 'function') return;
-    await this.ctx.storage.put('agent-recovery-reservations-v1', Object.fromEntries(this.recoveryReservations));
+    const put = this.assertDurableStoragePut();
+    await put('agent-recovery-reservations-v1', Object.fromEntries(this.recoveryReservations));
   }
 
   private async persistRecoveryAndSessionAuthorityAtomic(): Promise<void> {
-    if (typeof this.ctx.storage?.put !== 'function') return;
+    const put = this.assertDurableStoragePut();
+    // Always invoke Cloudflare DurableObjectStorage atomic multi-key batch put(entries).
+    // Never inspect function arity, never degrade to separate writes, and never silently succeed.
     const entries: Record<string, any> = {
       'agent-recovery-reservations-v1': Object.fromEntries(this.recoveryReservations),
       'agent-session-authority-v1': Object.fromEntries(this.sessionAuthority)
     };
-    if (this.ctx.storage.put.length <= 1) {
-      await this.ctx.storage.put(entries);
-    } else {
-      await this.ctx.storage.put('agent-recovery-reservations-v1', entries['agent-recovery-reservations-v1']);
-      await this.ctx.storage.put('agent-session-authority-v1', entries['agent-session-authority-v1']);
-    }
+    await put(entries);
   }
 
   private async withDeviceGate<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
@@ -1254,9 +1275,18 @@ export class GatewayDurableObject {
           }
           const orphanSessionId = this.sessionAuthority.get(authoritativeDeviceId);
           if (orphanSessionId) {
-            this.sessionAuthority.delete(authoritativeDeviceId);
-            this.activeSessions.delete(authoritativeDeviceId);
-            await this.persistSessionAuthority();
+            await this.withAuthorityPersistLock(async () => {
+              const prevAuth = this.sessionAuthority.get(authoritativeDeviceId);
+              if (prevAuth !== orphanSessionId) return;
+              this.sessionAuthority.delete(authoritativeDeviceId);
+              this.activeSessions.delete(authoritativeDeviceId);
+              try {
+                await this.persistSessionAuthority();
+              } catch (err) {
+                this.sessionAuthority.set(authoritativeDeviceId, prevAuth);
+                throw err;
+              }
+            });
             this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, orphanSessionId, 'Stale session cleared on recovery preflight');
           }
 
@@ -1344,13 +1374,23 @@ export class GatewayDurableObject {
             };
           }
 
-          this.recoveryReservations.set(authoritativeDeviceId, nextReservation);
           try {
-            await this.persistRecoveryReservations();
-          } catch (err) {
-            if (existing) this.recoveryReservations.set(authoritativeDeviceId, existing);
-            else this.recoveryReservations.delete(authoritativeDeviceId);
-            throw err;
+            await this.withAuthorityPersistLock(async () => {
+              const prevRes = this.recoveryReservations.get(authoritativeDeviceId);
+              this.recoveryReservations.set(authoritativeDeviceId, nextReservation);
+              try {
+                await this.persistRecoveryReservations();
+              } catch (err) {
+                if (prevRes) this.recoveryReservations.set(authoritativeDeviceId, prevRes);
+                else this.recoveryReservations.delete(authoritativeDeviceId);
+                throw err;
+              }
+            });
+          } catch {
+            return Response.json(
+              { admitted: false, error: 'RECOVERY_PERSISTENCE_FAILED' },
+              { status: 500, headers: { ...this.corsHeaders(), 'Cache-Control': 'no-store' } }
+            );
           }
 
           this.auditLogger.log({
@@ -1642,13 +1682,78 @@ export class GatewayDurableObject {
                 return;
               }
             } else if (incumbent?.recoveryCommitPending) {
+              if (!currentReservation || currentReservation.status !== 'consumed_pending_commit' ||
+                  currentReservation.consumedBySessionId !== incumbent.sessionId ||
+                  currentReservation.recoveryEpoch !== incumbent.recoveryEpoch) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_RESERVATION_MISSING' }));
+                ws.close(1008, 'Recovery reservation missing');
+                return;
+              }
+              if (now > getCommitFenceExpiry(currentReservation)) {
+                ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EXPIRED' }));
+                ws.close(1008, 'Recovery commit expired');
+                return;
+              }
+              consumedReservation = {
+                ...currentReservation
+              };
               recoveryCommitPending = true;
-              recoveryEpoch = incumbent.recoveryEpoch;
-              recoveryNewInstanceId = incumbent.recoveryNewInstanceId;
+              recoveryEpoch = currentReservation.recoveryEpoch;
+              recoveryNewInstanceId = currentReservation.newInstanceId;
             }
           }
 
-          // Session Fencing & Eviction: close stale prior connections.
+          const newSessionId = crypto.randomUUID();
+          if (consumedReservation) {
+            consumedReservation.consumedBySessionId = newSessionId;
+          }
+
+          const attachmentData: AgentSessionAttachment = {
+            sessionId: newSessionId,
+            supportsAttemptFencing: msg.supportsAttemptFencing === true,
+            ...reconnectIdentity,
+            ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
+            deviceId: authoritativeDeviceId,
+            name: msg.name || authoritativeDeviceId,
+            platform: (msg.platform as any) || 'windows',
+            capabilities: authorizedCaps,
+            connectedAt: now,
+            lastHeartbeatAt: now
+          };
+
+          let previousSessionId: string | undefined;
+          try {
+            await this.withAuthorityPersistLock(async () => {
+              const priorReservation = this.recoveryReservations.get(authoritativeDeviceId);
+              const priorAuthority = this.sessionAuthority.get(authoritativeDeviceId);
+              previousSessionId = priorAuthority;
+              if (consumedReservation) {
+                this.recoveryReservations.set(authoritativeDeviceId, consumedReservation);
+              }
+              this.sessionAuthority.set(authoritativeDeviceId, newSessionId);
+              try {
+                if (consumedReservation) {
+                  await this.persistRecoveryAndSessionAuthorityAtomic();
+                } else {
+                  await this.persistSessionAuthority();
+                }
+              } catch (err) {
+                if (priorAuthority !== undefined) this.sessionAuthority.set(authoritativeDeviceId, priorAuthority);
+                else this.sessionAuthority.delete(authoritativeDeviceId);
+                if (consumedReservation) {
+                  if (priorReservation) this.recoveryReservations.set(authoritativeDeviceId, priorReservation);
+                  else this.recoveryReservations.delete(authoritativeDeviceId);
+                }
+                throw err;
+              }
+            });
+          } catch {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_PERSISTENCE_FAILED' }));
+            ws.close(1011, 'Persistence failed');
+            return;
+          }
+
+          // Session Fencing & Eviction: only evict prior sockets and fail old session tasks AFTER atomic durability succeeds.
           const existingSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s: any) => {
             if (s === ws) return false;
             const att = (typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null) as AgentSessionAttachment | null;
@@ -1672,47 +1777,7 @@ export class GatewayDurableObject {
             });
           }
 
-          const previousSessionId = this.sessionAuthority.get(authoritativeDeviceId);
           if (previousSessionId) this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, previousSessionId, 'Stale session replaced');
-          const newSessionId = crypto.randomUUID();
-          if (consumedReservation) {
-            consumedReservation.consumedBySessionId = newSessionId;
-          }
-
-          const attachmentData: AgentSessionAttachment = {
-            sessionId: newSessionId,
-            supportsAttemptFencing: msg.supportsAttemptFencing === true,
-            ...reconnectIdentity,
-            ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
-            deviceId: authoritativeDeviceId,
-            name: msg.name || authoritativeDeviceId,
-            platform: (msg.platform as any) || 'windows',
-            capabilities: authorizedCaps,
-            connectedAt: now,
-            lastHeartbeatAt: now
-          };
-
-          const priorReservation = currentReservation;
-          const priorAuthority = previousSessionId;
-          if (consumedReservation) {
-            this.recoveryReservations.set(authoritativeDeviceId, consumedReservation);
-          }
-          this.sessionAuthority.set(authoritativeDeviceId, newSessionId);
-          try {
-            if (consumedReservation) {
-              await this.persistRecoveryAndSessionAuthorityAtomic();
-            } else {
-              await this.persistSessionAuthority();
-            }
-          } catch (err) {
-            if (priorAuthority !== undefined) this.sessionAuthority.set(authoritativeDeviceId, priorAuthority);
-            else this.sessionAuthority.delete(authoritativeDeviceId);
-            if (consumedReservation) {
-              if (priorReservation) this.recoveryReservations.set(authoritativeDeviceId, priorReservation);
-              else this.recoveryReservations.delete(authoritativeDeviceId);
-            }
-            throw err;
-          }
 
           (ws as any).serializeAttachment(attachmentData);
 
@@ -1812,50 +1877,122 @@ export class GatewayDurableObject {
 
       if (msg.type === 'AGENT_RECOVERY_COMMIT_ACK') {
         await this.withDeviceGate(authenticatedDeviceId, async () => {
-          if ((msg.deviceId && msg.deviceId !== authenticatedDeviceId) ||
-              (msg.sessionId && msg.sessionId !== currentSessionId) ||
-              (attachment.recoveryEpoch !== undefined && msg.recoveryEpoch !== attachment.recoveryEpoch)) {
+          const now = Date.now();
+          // Re-verify live session authority, socket ownership, revocation and health AFTER acquiring Device Gate.
+          const latestAtt = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as AgentSessionAttachment | null;
+          const latestActive = this.getActiveSession(authenticatedDeviceId);
+          if (!latestAtt || latestAtt.deviceId !== authenticatedDeviceId || latestAtt.sessionId !== currentSessionId ||
+              this.sessionAuthority.get(authenticatedDeviceId) !== currentSessionId ||
+              !latestActive || latestActive.sessionId !== currentSessionId || latestActive.socket !== ws) {
+            const reason = this.sessionFenceReason(authenticatedDeviceId, ws);
+            ws.send(JSON.stringify({ type: 'ERROR', error: reason === 'Session fenced: authority missing' ? 'SESSION_FENCED: Authority missing' : 'SESSION_FENCED: Session is no longer active' }));
+            try { ws.close(1008, reason); } catch {}
+            return;
+          }
+          if (this.killSwitch.isDeviceRevoked(authenticatedDeviceId) || this.authManager.getDevice(authenticatedDeviceId)?.status === 'revoked') {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'DEVICE_REVOKED: Device is revoked' }));
+            try { ws.close(1008, 'Device revoked'); } catch {}
+            return;
+          }
+          if (!isSessionHealthy(latestAtt, now, HEARTBEAT_TTL_MS)) {
+            try { ws.close(1000, 'Heartbeat timeout'); } catch {}
+            return;
+          }
+
+          // Strict identity validation: require exact deviceId, sessionId, and recoveryEpoch.
+          if (msg.deviceId !== authenticatedDeviceId ||
+              msg.sessionId !== currentSessionId ||
+              !Number.isSafeInteger(msg.recoveryEpoch) || msg.recoveryEpoch < 1) {
             ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_IDENTITY_MISMATCH' }));
             return;
           }
+
           const existingRes = this.recoveryReservations.get(authenticatedDeviceId);
-          if (existingRes && existingRes.status === 'consumed_pending_commit') {
-            if (existingRes.consumedBySessionId && existingRes.consumedBySessionId !== currentSessionId) {
-              ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_SESSION_MISMATCH' }));
+          if (!existingRes) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_RESERVATION_MISSING' }));
+            return;
+          }
+          if (existingRes.recoveryEpoch !== msg.recoveryEpoch) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EPOCH_MISMATCH' }));
+            return;
+          }
+          if (existingRes.status === 'committed') {
+            // Strict idempotent handling for duplicate ACK on the exact already-committed session & epoch.
+            if (existingRes.consumedBySessionId === currentSessionId &&
+                latestAtt.recoveryEpoch === msg.recoveryEpoch &&
+                latestAtt.recoveryCommitPending === false) {
+              ws.send(JSON.stringify({
+                type: 'AGENT_RECOVERY_COMMITTED',
+                messageId: (msg as any).messageId || crypto.randomUUID(),
+                timestamp: now,
+                deviceId: authenticatedDeviceId,
+                sessionId: currentSessionId,
+                recoveryEpoch: existingRes.recoveryEpoch
+              }));
               return;
             }
-            const committedRes: DeviceRecoveryReservation = {
-              ...existingRes,
-              status: 'committed',
-              committedAt: Date.now()
-            };
-            this.recoveryReservations.set(authenticatedDeviceId, committedRes);
-            try {
-              await this.persistRecoveryReservations();
-            } catch (err) {
-              this.recoveryReservations.set(authenticatedDeviceId, existingRes);
-              throw err;
-            }
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_STATE_MISMATCH' }));
+            return;
           }
-          attachment.recoveryCommitPending = false;
-          (ws as any).serializeAttachment(attachment);
-          if (activeSession) {
-            activeSession.recoveryCommitPending = false;
+          if (existingRes.status !== 'consumed_pending_commit') {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_RESERVATION_NOT_PENDING' }));
+            return;
           }
+          if (latestAtt.recoveryCommitPending !== true || latestAtt.recoveryEpoch !== existingRes.recoveryEpoch) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_NOT_PENDING_ON_SESSION' }));
+            return;
+          }
+          if (!existingRes.consumedBySessionId || existingRes.consumedBySessionId !== currentSessionId) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_SESSION_MISMATCH' }));
+            return;
+          }
+          if (now > getCommitFenceExpiry(existingRes)) {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_EXPIRED' }));
+            try { ws.close(1008, 'Recovery commit expired'); } catch {}
+            return;
+          }
+
+          const committedRes: DeviceRecoveryReservation = {
+            ...existingRes,
+            status: 'committed',
+            committedAt: now
+          };
+          try {
+            await this.withAuthorityPersistLock(async () => {
+              const prevRes = this.recoveryReservations.get(authenticatedDeviceId);
+              this.recoveryReservations.set(authenticatedDeviceId, committedRes);
+              try {
+                await this.persistRecoveryReservations();
+              } catch (err) {
+                if (prevRes) this.recoveryReservations.set(authenticatedDeviceId, prevRes);
+                else this.recoveryReservations.delete(authenticatedDeviceId);
+                throw err;
+              }
+            });
+          } catch {
+            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_COMMIT_PERSISTENCE_FAILED' }));
+            return;
+          }
+
+          latestAtt.recoveryCommitPending = false;
+          (ws as any).serializeAttachment(latestAtt);
+          latestActive.recoveryCommitPending = false;
           ws.send(JSON.stringify({
             type: 'AGENT_RECOVERY_COMMITTED',
             messageId: (msg as any).messageId || crypto.randomUUID(),
             timestamp: Date.now(),
             deviceId: authenticatedDeviceId,
             sessionId: currentSessionId,
-            recoveryEpoch: attachment.recoveryEpoch || msg.recoveryEpoch
+            recoveryEpoch: existingRes.recoveryEpoch
           }));
         });
         return;
       }
 
       if (msg.type === 'TASK_CLAIM_POLL') {
-        if (attachment.recoveryCommitPending) {
+        const curRes = this.recoveryReservations.get(authenticatedDeviceId);
+        if (attachment.recoveryCommitPending ||
+            (curRes && curRes.status === 'consumed_pending_commit' && curRes.consumedBySessionId === currentSessionId)) {
           ws.send(JSON.stringify({
             type: 'ERROR',
             messageId: (msg as any).messageId || crypto.randomUUID(),
@@ -1865,7 +2002,7 @@ export class GatewayDurableObject {
           return;
         }
         const claimFence = isReservationBlockingCompetingAccess(
-          this.recoveryReservations.get(authenticatedDeviceId),
+          curRes,
           Date.now(),
           currentSessionId
         );
@@ -1964,9 +2101,20 @@ export class GatewayDurableObject {
 
     // A closed or stale session must never be restored from its attachment.
     if (this.sessionAuthority.get(deviceId) === sessionId) {
-      this.sessionAuthority.delete(deviceId);
-      this.activeSessions.delete(deviceId);
-      await this.persistSessionAuthority();
+      let cleared = false;
+      await this.withAuthorityPersistLock(async () => {
+        if (this.sessionAuthority.get(deviceId) !== sessionId) return;
+        this.sessionAuthority.delete(deviceId);
+        this.activeSessions.delete(deviceId);
+        try {
+          await this.persistSessionAuthority();
+          cleared = true;
+        } catch (err) {
+          this.sessionAuthority.set(deviceId, sessionId);
+          throw err;
+        }
+      });
+      if (!cleared) return;
       try {
         this.taskStore.failTasksForSupersededSession(deviceId, sessionId, 'Connection ended');
       } catch (err) {

@@ -5,6 +5,8 @@
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
+    "build:windows-helper": "pwsh -NoProfile -File scripts/windows/build-shutdown-watcher.ps1 -Arch auto",
+    "build:windows-helper:all": "pwsh -NoProfile -File scripts/windows/build-shutdown-watcher.ps1 -Arch all",
     "gateway": "ts-node src/cli/gateway-cli.ts",
     "agent": "ts-node src/cli/agent-cli.ts",
     "test": "ts-node tests/run-all-tests.ts",
@@ -15,6 +17,7 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
+    "devspace-ultra": "file:..",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "ws": "^8.18.0"

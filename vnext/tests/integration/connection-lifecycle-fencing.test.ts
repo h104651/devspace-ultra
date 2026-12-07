@@ -151,7 +151,16 @@ function createDOContext(sql: SqlStorage, kv: Map<string, any>, webSockets: Mock
     storage: {
       sql,
       get: async (key: string) => kv.get(key),
-      put: async (key: string, value: any) => { kv.set(key, structuredClone(value)); },
+      put: async (keyOrEntries: string | Record<string, any>, value?: any) => {
+        if (typeof keyOrEntries === 'string') {
+          kv.set(keyOrEntries, structuredClone(value));
+        } else if (keyOrEntries && typeof keyOrEntries === 'object') {
+          const cloned = Object.entries(keyOrEntries).map(([k, v]) => [k, structuredClone(v)] as const);
+          for (const [k, v] of cloned) kv.set(k, v);
+        } else {
+          throw new TypeError('Invalid DurableObjectStorage.put arguments');
+        }
+      },
       setAlarm: async (when: number) => { kv.set('alarm', when); },
       deleteAlarm: async () => { kv.delete('alarm'); }
     },
