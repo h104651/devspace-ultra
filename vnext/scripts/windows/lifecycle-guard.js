@@ -66,17 +66,30 @@ function computeGuardScope(controlDir, deviceHash) {
 
 function buildWindowsDotNetFallbackScript() {
   // Uses the exact same Local\ Named Mutex and FileShare.None contract as shutdown-watcher.cs
-  // so fallback processes and native-helper processes strictly serialize against each other.
+  // without loading PowerShell utility modules (ConvertFrom-Json/ConvertTo-Json) so cold start is fast.
   return [
     '$ErrorActionPreference = "Stop"',
     '$line = [Console]::In.ReadLine()',
     'if (-not $line) { exit 2 }',
-    '$cfg = $line | ConvertFrom-Json',
-    '$parentPid = [int]$cfg.parentPid',
-    '$expectedFt = [string]$cfg.parentCreationFileTime',
-    '$mutexName = [string]$cfg.mutexName',
-    '$guardFile = [string]$cfg.guardFilePath',
-    '$nonce = [string]$cfg.nonce',
+    'function Get-JsonStr([string]$j, [string]$k) {',
+    '  $q = [char]34',
+    '  $pat = $q + [regex]::Escape($k) + $q + "\\s*:\\s*" + $q + "((?:\\\\.|[^" + $q + "\\\\])*)" + $q',
+    '  $m = [regex]::Match($j, $pat)',
+    '  if (-not $m.Success) { return $null }',
+    '  return [regex]::Unescape($m.Groups[1].Value)',
+    '}',
+    'function Get-JsonInt([string]$j, [string]$k) {',
+    '  $q = [char]34',
+    '  $pat = $q + [regex]::Escape($k) + $q + "\\s*:\\s*(\\d+)"',
+    '  $m = [regex]::Match($j, $pat)',
+    '  if (-not $m.Success) { return -1 }',
+    '  return [int]$m.Groups[1].Value',
+    '}',
+    '$parentPid = Get-JsonInt $line "parentPid"',
+    '$expectedFt = Get-JsonStr $line "parentCreationFileTime"',
+    '$mutexName = Get-JsonStr $line "mutexName"',
+    '$guardFile = Get-JsonStr $line "guardFilePath"',
+    '$nonce = Get-JsonStr $line "nonce"',
     'if ($parentPid -le 0 -or -not $expectedFt -or ($mutexName -notmatch "^Local\\\\DevSpaceUltra-Lifecycle-[a-f0-9]{32}$") -or ($nonce -notmatch "^[a-f0-9]{32,64}$")) { exit 3 }',
     'try {',
     '  $parentProc = [System.Diagnostics.Process]::GetProcessById($parentPid)',
@@ -91,23 +104,26 @@ function buildWindowsDotNetFallbackScript() {
     'try {',
     '  try { $owned = $mutex.WaitOne(0, $false) } catch [System.Threading.AbandonedMutexException] { $owned = $true; $abandoned = $true }',
     '  if (-not $owned) {',
-    '    [Console]::Out.WriteLine((@{ type = "GUARD_BUSY"; nonce = $nonce } | ConvertTo-Json -Compress))',
+    '    [Console]::Out.WriteLine("{""type"":""GUARD_BUSY"",""nonce"":""" + $nonce + """}")',
     '    [Console]::Out.Flush()',
     '    exit 10',
     '  }',
     '  try {',
     '    $fs = New-Object System.IO.FileStream($guardFile, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)',
     '  } catch {',
-    '    [Console]::Out.WriteLine((@{ type = "GUARD_BUSY"; nonce = $nonce } | ConvertTo-Json -Compress))',
+    '    [Console]::Out.WriteLine("{""type"":""GUARD_BUSY"",""nonce"":""" + $nonce + """}")',
     '    [Console]::Out.Flush()',
     '    exit 10',
     '  }',
-    '  [Console]::Out.WriteLine((@{ type = "GUARD_ACQUIRED"; pid = $PID; abandoned = $abandoned; nonce = $nonce } | ConvertTo-Json -Compress))',
+    '  $abStr = if ($abandoned) { "true" } else { "false" }',
+    '  [Console]::Out.WriteLine("{""type"":""GUARD_ACQUIRED"",""pid"":" + $PID + ",""abandoned"":" + $abStr + ",""nonce"":""" + $nonce + """}")',
     '  [Console]::Out.Flush()',
     '  while ($true) {',
     '    $cmd = [Console]::In.ReadLine()',
     '    if ($null -eq $cmd) { break }',
-    '    try { $m = $cmd | ConvertFrom-Json; if ($m.type -eq "RELEASE" -and $m.nonce -ceq $nonce) { break } } catch {}',
+    '    $t = Get-JsonStr $cmd "type"',
+    '    $n = Get-JsonStr $cmd "nonce"',
+    '    if ($t -ceq "RELEASE" -and $n -ceq $nonce) { break }',
     '  }',
     '  exit 0',
     '} finally {',
@@ -180,6 +196,11 @@ function spawnGuardProcess(command, args, initPayload, nonce, backend, meta, tim
       resolve({ ok: false, errorCode: err && err.code ? err.code : 'SPAWN_FAILED', reason: 'LIFECYCLE_GUARD_SPAWN_FAILED' });
       return;
     }
+
+    // Prevent unhandled EPIPE error events when a busy lock guard (e.g. flock -n) exits before stdin write finishes.
+    if (child.stdin) child.stdin.on('error', () => {});
+    if (child.stdout) child.stdout.on('error', () => {});
+    if (child.stderr) child.stderr.on('error', () => {});
 
     let settled = false;
     let acquired = false;
@@ -416,14 +437,15 @@ async function acquireOsLifecycleGuard({
       guardFilePath: scope.guardFilePath,
       nonce
     };
+    const encodedScript = Buffer.from(buildWindowsDotNetFallbackScript(), 'utf16le').toString('base64');
     const res = await spawnGuardProcess(
       powershell,
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', buildWindowsDotNetFallbackScript()],
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodedScript],
       initPayload,
       nonce,
       'windows-dotnet-mutex',
       scope,
-      Math.max(timeoutMs, 25_000)
+      Math.max(timeoutMs, 35_000)
     );
     return res;
   }

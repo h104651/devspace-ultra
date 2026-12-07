@@ -122,6 +122,11 @@ jobs:
       - name: Provision and verify Windows native helper (arm64)
         shell: pwsh
         run: ./scripts/windows/provision-native-helper.ps1 -Arch arm64
+      - name: Warm up Windows PowerShell 5.1 CLR (arm64)
+        shell: pwsh
+        run: |
+          $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $ps51 -NoProfile -NonInteractive -InputFormat None -Command '$PSVersionTable.PSVersion.ToString()'
       - name: Isolated Issue 29 service, fencing, and monitor tests (ARM64)
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
       - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests (ARM64)

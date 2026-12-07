@@ -14,7 +14,7 @@ function validateWindowsAcl(target, kind, create = false, options = {}) {
   // Normalize the key case too: Windows environment variable names are case-insensitive.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'));
   env.PSModulePath = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'Modules');
-  const result = spawnSync(powershell, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, encoding: 'utf8', timeout: 30000 });
+  const result = spawnSync(powershell, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, encoding: 'utf8', timeout: 60000 });
   if (result.error || result.status !== 0) throw new Error('IPC_ACL_INVALID: protected local control path not verified');
 }
 
