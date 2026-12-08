@@ -5,6 +5,8 @@ import { FileArtifactChunkStore, SqliteArtifactChunkStore } from '../../src/stor
 import { ArtifactStore } from '../../src/storage/artifact-store';
 import { TaskStore } from '../../src/storage/task-store';
 import { ArtifactTransferCoordinator } from '../../src/gateway/artifact-transfer-coordinator';
+import { LargeArtifactTransferCoordinator } from '../../src/gateway/large-artifact-coordinator';
+import { LARGE_ARTIFACT_PART_BYTES as LARGE_PART, bindLargeArtifactOffer } from '../../src/storage/large-artifact-manifest';
 import { handleArtifactTransferMessage } from '../../src/gateway/artifact-transfer-protocol';
 import { exchangeArtifactRequest, uploadStagedArtifactBatch } from '../../src/local-agent/artifact-uploader';
 import { GatewayServer } from '../../src/gateway/server';
@@ -188,6 +190,60 @@ export async function runArtifactsUnitTests(): Promise<{ passed: number; failed:
     assert.throws(()=>coordinator.begin(identity,manifest.batchId,files),/ATTEMPT_FENCED/);
     console.log('STAGED_ARTIFACT_COORDINATOR PASS');
     passed++;
+
+    // Real TaskStore and filesystem receiver integration. Not a wire or R2 test.
+    {
+      const largeRoot=testDir+'/large-coordinator', receiveRoot=largeRoot+'/incoming';
+      fs.mkdirSync(receiveRoot,{recursive:true});
+      const {LargeArtifactReceiver}=require('../../scripts/large-artifact-receiver.cjs');
+      let largeTasks=new TaskStore(largeRoot);
+      const t=largeTasks.createTask({backend:'local',capability:'local:build_project',targetDeviceId:deviceId,
+        payload:{projectId:'fixture'},metadata:{executionAdmission:{sessionId,policyRevision},artifactTransfer:{mode:'large-v1',approved:['injected.apk']}}});
+      assert.equal(t.metadata?.artifactTransfer,undefined);
+      assert.throws(()=>largeTasks.configureLargeArtifactTransfer(t.taskId,'../bad.apk',20*LARGE_PART),/ADMISSION_DENIED/);
+      largeTasks.configureLargeArtifactTransfer(t.taskId,'fixture.apk',20*LARGE_PART);
+      assert.equal(largeTasks.claimTaskById(t.taskId,deviceId,60000,sessionId,policyRevision,true),undefined);
+      assert.equal(largeTasks.claimTask(deviceId,['local:build_project'],60000,sessionId,true,policyRevision,true),undefined);
+      assert.ok(largeTasks.claimTaskById(t.taskId,deviceId,60000,sessionId,policyRevision,true,true));
+      assert.ok(largeTasks.acknowledgeTask(t.taskId,deviceId,sessionId));
+      assert.ok(largeTasks.startTask(t.taskId,deviceId,sessionId));
+      const owner={taskId:t.taskId,deviceId,sessionId,policyRevision,attemptId:t.activeAttemptId!};
+      const part=(i:number)=>i===17?Buffer.from('tail'):Buffer.alloc(LARGE_PART,i);
+      const hash=crypto.createHash('sha256'),partsSha=[];
+      for(let i=0;i<=17;i++){const b=part(i);hash.update(b);partsSha.push(crypto.createHash('sha256').update(b).digest('hex'));}
+      const offer={batchId:'large-'+'e'.repeat(32),name:'fixture.apk',sizeBytes:17*LARGE_PART+4,sha256:hash.digest('hex'),partsSha};
+      let live=true;
+      let lc=new LargeArtifactTransferCoordinator(largeTasks,new LargeArtifactReceiver(fs.realpathSync(receiveRoot)),()=>live);
+      const socket=()=>true;
+      await assert.rejects(lc.begin({...owner,policyRevision:'b'.repeat(32)},offer,socket),/ATTEMPT_FENCED/);
+      await assert.rejects(lc.begin(owner,{...offer,name:'other.apk'},socket),/ADMISSION_DENIED/);
+      await assert.rejects(lc.begin(owner,{...offer,sizeBytes:21*LARGE_PART,partsSha:Array(21).fill(offer.sha256)},socket),/ADMISSION_DENIED/);
+      await assert.rejects(lc.begin(owner,{...offer,deviceId:'spoof'} as any,socket),/MANIFEST_DENIED/);
+      const smallManifest={taskId:t.taskId,deviceId,sessionId,attemptId:owner.attemptId,batchId:'batch-'+'f'.repeat(32),createdAt:t.createdAt,
+        files:[{name:'fixture.apk',sizeBytes:4,sha256:offer.sha256}]};
+      assert.throws(()=>largeTasks.bindArtifactTransfer(owner,smallManifest),/ADMISSION_DENIED/);
+      const begun=await lc.begin(owner,offer,socket);
+      assert.equal(begun.missing.length,18);
+      assert.equal(largeTasks.getTask(t.taskId)?.metadata?.artifactTransfer.key,begun.key);
+      await assert.rejects(lc.begin(owner,{...offer,batchId:'large-'+'f'.repeat(32)},socket),/TRANSFER_CONFLICT/);
+      await lc.put(owner,begun.key,0,part(0),socket);
+      largeTasks=new TaskStore(largeRoot);
+      lc=new LargeArtifactTransferCoordinator(largeTasks,new LargeArtifactReceiver(fs.realpathSync(receiveRoot)),()=>live);
+      assert.deepStrictEqual(largeTasks.getBoundLargeArtifactManifest(owner,begun.key),bindLargeArtifactOffer(owner,offer));
+      assert.equal((await lc.begin(owner,offer,socket)).missing.length,17);
+      live=false;
+      await assert.rejects(lc.put(owner,begun.key,1,part(1),socket),/ATTEMPT_FENCED/);
+      live=true;
+      await assert.rejects(lc.verifyLocal(owner,begun.key,socket),/INCOMPLETE/);
+      for(let i=1;i<=17;i++)await lc.put(owner,begun.key,i,part(i),socket);
+      const receipt=await lc.verifyLocal(owner,begun.key,socket);
+      assert.equal(receipt.status,'verified-local-only');assert.equal(receipt.sha256,offer.sha256);
+      assert.equal(largeTasks.completeTask(t.taskId,{exitCode:0},deviceId,sessionId),false);
+      assert.equal(largeTasks.getVerifiedArtifactReceipt(owner,begun.key),undefined);
+      assert.equal(new TaskStore(largeRoot).getTask(t.taskId)?.status,'running');
+      console.log('LARGE_ARTIFACT_REAL_TASKSTORE_RESERVATION PASS');
+      passed++;
+    }
 
     // Real Node WebSocket route, durable coordinator, protected spool and uploader.
     const wireRoot=testDir+'/wire';

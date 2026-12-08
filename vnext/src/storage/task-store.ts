@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { ArtifactTransferManifest, normalizeArtifactTransferManifest, artifactTransferKey } from './artifact-chunks';
 import { ArtifactMetadata } from '../types/artifacts';
+import { LargeArtifactManifest, validLargeArtifactName, validLargeArtifactLimit, normalizeLargeArtifactManifest, largeArtifactTransferKey } from './large-artifact-manifest';
 import {
   CreateTaskOptions,
   DurableTask,
@@ -562,7 +563,8 @@ export class TaskStore {
     sessionId?: string,
     supportsAttemptFencing = true,
     executionPolicyRevision?: string,
-    supportsArtifactTransfer = false
+    supportsArtifactTransfer = false,
+    supportsLargeArtifactTransfer = false
   ): DurableTask | undefined {
     if (this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
     if (this.getDeviceAdmission(deviceId).closed) return undefined;
@@ -579,6 +581,7 @@ export class TaskStore {
         if (t.status !== 'queued') return false;
         if (!supportedCapabilities.includes(t.capability)) return false;
         if (t.metadata?.artifactTransfer && (!supportsArtifactTransfer || !supportsAttemptFencing)) return false;
+        if (t.metadata?.artifactTransfer?.mode !== undefined && (t.metadata.artifactTransfer.mode !== 'large-v1' || !supportsLargeArtifactTransfer)) return false;
         if (!this.stagedDispatchAllowed(t)) return false;
         if (t.backend === 'local') {
           if (!t.targetDeviceId || t.targetDeviceId !== deviceId) return false;
@@ -590,7 +593,7 @@ export class TaskStore {
       .sort((a, b) => (b.priority - a.priority) || (a.createdAt - b.createdAt));
 
     if (eligibleTasks.length === 0) return undefined;
-    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId, executionPolicyRevision, supportsArtifactTransfer && supportsAttemptFencing);
+    return this.claimTaskById(eligibleTasks[0].taskId, deviceId, leaseDurationMs, sessionId, executionPolicyRevision, supportsArtifactTransfer && supportsAttemptFencing, supportsLargeArtifactTransfer);
   }
 
   public claimTaskById(
@@ -599,11 +602,13 @@ export class TaskStore {
     leaseDurationMs?: number,
     sessionId?: string,
     executionPolicyRevision?: string,
-    supportsArtifactTransfer = false
+    supportsArtifactTransfer = false,
+    supportsLargeArtifactTransfer = false
   ): DurableTask | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.status !== 'queued') return undefined;
     if (task.metadata?.artifactTransfer && !supportsArtifactTransfer) return undefined;
+    if (task.metadata?.artifactTransfer?.mode !== undefined && (task.metadata.artifactTransfer.mode !== 'large-v1' || !supportsLargeArtifactTransfer)) return undefined;
     if (!this.stagedDispatchAllowed(task)) return undefined;
     if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) return undefined;
     if (task.backend === 'local' && this.getDeviceAdmission(deviceId).closed) return undefined;
@@ -844,6 +849,55 @@ export class TaskStore {
       task.metadata = { ...task.metadata, artifactTransfer: { approved } };
       this.saveTask(task);
   }
+  // Trusted configuration only. No public Gateway route enables this mode yet.
+  public configureLargeArtifactTransfer(taskId: string, name: string, maxSizeBytes: number): void {
+      const task = this.tasks.get(taskId);
+      const prior = task?.metadata?.artifactTransfer;
+      if (!task || task.backend !== 'local' || task.status !== 'queued' ||
+          !['local:build_project', 'local:run_tests'].includes(task.capability) || !task.metadata?.executionAdmission ||
+          (!this.tasksDir && !this.storageAdapter?.saveTaskSync) || this.localPersistenceFailed ||
+          !validLargeArtifactName(name) || !validLargeArtifactLimit(maxSizeBytes) ||
+          (prior && (prior.mode !== undefined || prior.key !== undefined || prior.manifest !== undefined || prior.receipt !== undefined ||
+              JSON.stringify(prior.approved) !== JSON.stringify([name]))))
+          throw new Error('LARGE_ARTIFACT_ADMISSION_DENIED');
+      task.metadata = { ...task.metadata, artifactTransfer: { mode: 'large-v1', approved: [name], maxSizeBytes } };
+      this.saveTask(task);
+  }
+  private largeArtifactPolicyMatches(identity: ArtifactAttemptIdentity, state: any, manifest: LargeArtifactManifest): boolean {
+      return state?.mode === 'large-v1' && validLargeArtifactLimit(state.maxSizeBytes) &&
+          Array.isArray(state.approved) && state.approved.length === 1 && state.approved[0] === manifest.name &&
+          manifest.sizeBytes <= state.maxSizeBytes && manifest.taskId === identity.taskId && manifest.deviceId === identity.deviceId &&
+          manifest.sessionId === identity.sessionId && manifest.attemptId === identity.attemptId && manifest.policyRevision === identity.policyRevision;
+  }
+  public bindLargeArtifactTransfer(identity: ArtifactAttemptIdentity, input: LargeArtifactManifest): string {
+      if (!this.ownsArtifactAttempt(identity)) throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+      const task = this.tasks.get(identity.taskId);
+      const state = task.metadata.artifactTransfer;
+      const manifest = normalizeLargeArtifactManifest(input);
+      if (!this.largeArtifactPolicyMatches(identity, state, manifest)) throw new Error('LARGE_ARTIFACT_ADMISSION_DENIED');
+      const key = largeArtifactTransferKey(manifest);
+      if (state.key !== undefined || state.manifest !== undefined) {
+          if (state.key !== key || JSON.stringify(state.manifest) !== JSON.stringify(manifest)) throw new Error('LARGE_ARTIFACT_TRANSFER_CONFLICT');
+          return key;
+      }
+      task.metadata = { ...task.metadata, artifactTransfer: { mode: 'large-v1', approved: [...state.approved], maxSizeBytes: state.maxSizeBytes, key, manifest } };
+      this.saveTask(task);
+      return key;
+  }
+  public ownsBoundLargeArtifactTransfer(identity: ArtifactAttemptIdentity, key: string, input: LargeArtifactManifest): boolean {
+      if (!this.ownsArtifactAttempt(identity)) return false;
+      try {
+          const state = this.tasks.get(identity.taskId)?.metadata?.artifactTransfer;
+          const manifest = normalizeLargeArtifactManifest(input);
+          return this.largeArtifactPolicyMatches(identity, state, manifest) && state.key === key &&
+              largeArtifactTransferKey(manifest) === key && JSON.stringify(state.manifest) === JSON.stringify(manifest);
+      } catch { return false; }
+  }
+  public getBoundLargeArtifactManifest(identity: ArtifactAttemptIdentity, key: string): LargeArtifactManifest {
+      const manifest = this.tasks.get(identity.taskId)?.metadata?.artifactTransfer?.manifest;
+      if (!this.ownsBoundLargeArtifactTransfer(identity, key, manifest)) throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+      return normalizeLargeArtifactManifest(manifest);
+  }
   public ownsArtifactAttempt(identity: ArtifactAttemptIdentity): boolean {
       const task = this.tasks.get(identity.taskId);
       const policy = task?.metadata?.artifactTransfer;
@@ -863,6 +917,7 @@ export class TaskStore {
       }
       const task = this.tasks.get(identity.taskId);
       const state = task.metadata.artifactTransfer;
+      if (state.mode !== undefined) throw new Error('ARTIFACT_ADMISSION_DENIED');
       const manifest = normalizeArtifactTransferManifest(input);
       if (manifest.taskId !== identity.taskId || manifest.deviceId !== identity.deviceId ||
           manifest.sessionId !== identity.sessionId || manifest.attemptId !== identity.attemptId ||
@@ -883,7 +938,7 @@ export class TaskStore {
   }
   public ownsBoundArtifactTransfer(identity: ArtifactAttemptIdentity, key: string, manifest: ArtifactTransferManifest): boolean {
       const state = this.tasks.get(identity.taskId)?.metadata?.artifactTransfer;
-      return this.ownsArtifactAttempt(identity) && state?.key === key &&
+      return this.ownsArtifactAttempt(identity) && state?.mode === undefined && state?.key === key &&
           JSON.stringify(state.manifest) === JSON.stringify(manifest);
   }
   // Called only by the trusted coordinator after durable payload verification.
@@ -934,7 +989,7 @@ export class TaskStore {
   public getVerifiedArtifactReceipt(identity: ArtifactAttemptIdentity, key: string) {
       const task = this.getTask(identity.taskId);
       const receipt = task?.metadata?.artifactTransfer?.receipt;
-      if (this.localPersistenceFailed || task?.status !== 'succeeded' ||
+      if (this.localPersistenceFailed || task?.status !== 'succeeded' || task?.metadata?.artifactTransfer?.mode !== undefined ||
           !receipt || receipt.key !== key || receipt.deviceId !== identity.deviceId ||
           receipt.sessionId !== identity.sessionId || receipt.attemptId !== identity.attemptId ||
           receipt.policyRevision !== identity.policyRevision ||
