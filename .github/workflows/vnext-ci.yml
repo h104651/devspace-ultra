@@ -153,7 +153,7 @@ jobs:
           - os: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: vnext
@@ -231,9 +231,20 @@ jobs:
           "DSU_FIXTURE_PYTHON_PACKAGES=$packages" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "DSU_FIXTURE_PYTHON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_NATIVE_PYTHON_PROVISIONED $env:EXPECTED_ARCH $version"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21.0.11'
+          architecture: ${{ matrix.arch }}
+          overwrite-settings: false
+      - name: Record pinned native JDK fixture root
+        shell: pwsh
+        run: |
+          if (-not $env:JAVA_HOME -or -not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf)) { throw 'Pinned JDK unavailable' }
+          "DSU_FIXTURE_JAVA_HOME=$env:JAVA_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Zero-capability AppContainer offline boundary and real Git fixture
         id: native-git-fixture
-        timeout-minutes: 8
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'

@@ -473,11 +473,12 @@ async function main() {
     "const fs=require('node:fs');const assert=require('node:assert/strict');const {calculate}=require('./logic.cjs');assert.deepEqual(calculate(17,25),{sum:42,product:425});assert.deepEqual(calculate(-2,3),{sum:1,product:-6});fs.writeFileSync('test-result.json',JSON.stringify({schemaVersion:1,tests:2,passed:2,failed:0}),{flag:'wx'});\n",{flag:'wx'});
   const py=require('./windows-staged-python-fixture.cjs').stagePythonFixture(offline,workspace,port);
   const dependency=require('./windows-staged-npm-ci-fixture.cjs').stageNpmCiFixture(workspace,npmSource,offline);
-  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest'],allowDependencyMutation:true};
+  const jdk=require('./windows-staged-java-fixture.cjs').stageJavaFixture(offline);
+  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python,java:jdk.java},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest','java_version'],allowDependencyMutation:true};
   const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json'],
-    npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json']};
+    npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json'],java_version:['java-version.txt']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
-    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory],planner,approvedArtifacts});
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory,jdk.toolDirectory],planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
     kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files.map(file=>path.posix.basename(file))}))});
   let agent;
@@ -488,7 +489,7 @@ async function main() {
   let activeProfile;
   TaskExecutor.prototype.executeProcessWithoutShell=async function(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext) {
     if(!activeProfile||!stagedContext||path.resolve(stagedContext.root).toLowerCase()!==offline.toLowerCase()||
-       ![tool,canon(stagedWrapper),py.python].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
+       ![tool,canon(stagedWrapper),py.python,jdk.java].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
       return originalAgentProcess.call(this,exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext);
     const profile=activeProfile, diagnostics=[];
     let captured=0;
@@ -554,6 +555,7 @@ async function main() {
     if(profileId==='node_version') assert.equal(generated.toString().trim(),process.version);
     else if(profileId==='python_version') assert.equal(generated.toString().trim(),py.version);
     else if(profileId==='npm_ci_offline') dependency.verify(generated);
+    else if(profileId==='java_version') assert.equal(generated.toString(),jdk.expected);
     else assert.deepEqual(JSON.parse(generated.toString()),profileId==='python_pytest'?py.expected:profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.attempts.length,1);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
@@ -576,6 +578,14 @@ async function main() {
     await submitProfile('python_pytest');
     assert.equal(fs.existsSync(path.join(py.toolDirectory,'python-write-denied.txt')),false);
     console.log('PHASE4_REAL_PYTHON_PYTEST_MCP PASS',process.arch,py.version);
+    await submitProfile('java_version');
+    // Independently verify that the same package cannot modify the staged JDK.
+    const writeProbe=await toolchainExecutor.runStagedToolchainCandidate(tool,['-e',
+      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'denied',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('JDK_WRITE_DENIED')}",
+      path.join(jdk.destination,'java-write-denied.txt')],workspace,10000,context);
+    assert.match(writeProbe.stdout,/JDK_WRITE_DENIED/);
+    assert.equal(fs.existsSync(path.join(jdk.destination,'java-write-denied.txt')),false);
+    console.log('PHASE4_REAL_JAVA_VERSION_MCP PASS',process.arch);
   } finally {
     activeProfile=undefined;
     TaskExecutor.prototype.executeProcessWithoutShell=originalAgentProcess;
