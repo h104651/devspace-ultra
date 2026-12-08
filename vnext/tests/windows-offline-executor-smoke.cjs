@@ -366,6 +366,18 @@ async function main() {
     assert.equal(fs.readFileSync(file,'utf8'),'temp-fixture');
   }
   console.log('STAGED_PRIVATE_TEMP_REDIRECTION PASS',process.arch);
+  // Trusted host checks actual lock contents and preservation after job drain.
+  const lockRoot=path.join(offline,'sdk','flutter-lock-probe','bin','cache');
+  for(const name of ['flutter.bat.lock','lockfile']) {
+    const file=path.join(lockRoot,name),stat=fs.lstatSync(file);
+    assert.ok(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1);
+    assert.equal(fs.readFileSync(file,'utf8'),'lock-probe-'+name);
+    assert.equal(fs.existsSync(file+'.moved'),false);
+  }
+  assert.equal(fs.readFileSync(path.join(lockRoot,'flutter_tools.snapshot'),'utf8'),'protected-snapshot-fixture');
+  assert.equal(fs.readFileSync(path.join(lockRoot,'engine.stamp'),'utf8'),'protected-engine-stamp-fixture');
+  assert.equal(fs.existsSync(path.join(lockRoot,'unapproved.txt')),false);
+  console.log('STAGED_FLUTTER_EXACT_LOCK_ACL PASS',process.arch);
   await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(tool,['--version'],workspace,10000,
     {...context,toolDirectories:[root]}),/LOCAL_RUNNER_REJECTED/);
   // A fixed batch wrapper outside the protected layout is still rejected.

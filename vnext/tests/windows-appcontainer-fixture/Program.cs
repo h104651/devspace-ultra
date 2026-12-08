@@ -63,6 +63,51 @@ internal static class Program {
         }
         Require(proc.ExitCode == 0, "Low integrity fixture label failed");
     }
+    // Hosted fixture only: Flutter 3.44.0's Windows batch bootstrap and tool
+    // open two non-executable lock files for writing. Test exact-file ACLs,
+    // not a writable SDK/cache directory. Never deploy these fixture grants.
+    static void ProvisionFlutterLockProbe(string sdk, SecurityIdentifier owner, SecurityIdentifier package) {
+        string cache=Path.Combine(sdk,"flutter-lock-probe","bin","cache");
+        Directory.CreateDirectory(cache);
+        NoReparse(cache);
+        File.WriteAllText(Path.Combine(cache,"flutter_tools.snapshot"),"protected-snapshot-fixture");
+        File.WriteAllText(Path.Combine(cache,"engine.stamp"),"protected-engine-stamp-fixture");
+        foreach(string name in new[]{"flutter.bat.lock","lockfile"}) {
+            string file=Path.Combine(cache,name);
+            using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {}
+            Require((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Flutter lock fixture reparse point");
+            var acl=new FileSecurity();
+            acl.SetAccessRuleProtection(true,false);
+            acl.SetOwner(owner);
+            foreach(var sid in new[]{owner,new SecurityIdentifier("S-1-5-18"),new SecurityIdentifier("S-1-5-32-544")})
+                acl.AddAccessRule(new FileSystemAccessRule(sid,FileSystemRights.FullControl,AccessControlType.Allow));
+            var rights=FileSystemRights.Read|FileSystemRights.Write|FileSystemRights.Synchronize;
+            acl.AddAccessRule(new FileSystemAccessRule(package,rights,AccessControlType.Allow));
+            new FileInfo(file).SetAccessControl(acl);
+            // Only this exact regular lock file gets a low-integrity label.
+            // No inheritance, no parent/cache directory label change.
+            var psi=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"icacls.exe")) {
+                UseShellExecute=false, CreateNoWindow=true
+            };
+            psi.ArgumentList.Add(file);
+            psi.ArgumentList.Add("/setintegritylevel");
+            psi.ArgumentList.Add("L");
+            using(var proc=Process.Start(psi)??throw new InvalidOperationException("Lock label start")) {
+                if(!proc.WaitForExit(15000)) {
+                    proc.Kill();
+                    Require(proc.WaitForExit(5000),"Lock label process exit unverified");
+                    throw new TimeoutException("Lock label timeout");
+                }
+                Require(proc.ExitCode==0,"Exact lock file integrity label failed");
+            }
+            var current=new FileInfo(file).GetAccessControl();
+            Require(current.AreAccessRulesProtected&&owner.Equals(current.GetOwner(typeof(SecurityIdentifier))),"Unexpected lock ACL");
+            var rules=current.GetAccessRules(true,true,typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>()
+                .Where(rule=>package.Equals(rule.IdentityReference)).ToArray();
+            Require(rules.Length==1&&!rules[0].IsInherited&&rules[0].AccessControlType==AccessControlType.Allow
+                &&rules[0].FileSystemRights==rights,"Lock rights exceeded exact-file policy");
+        }
+    }
     static uint Active(IntPtr job) {
         Win(QueryInformationJobObject(job,1,out var info,(uint)Marshal.SizeOf<BasicAccounting>(),out _),"Query job");
         return info.ActiveProcesses;
@@ -235,6 +280,7 @@ internal static class Program {
             NoReparse(redirectedTemp);
             foreach(var item in new[]{"java","android","flutter"}) Directory.CreateDirectory(Path.Combine(offline,"sdk",item));
             File.WriteAllText(Path.Combine(offline,"sdk","android","sentinel.txt"),"sdk-fixture");
+            ProvisionFlutterLockProbe(Path.Combine(offline,"sdk"),owner,package);
             File.Copy(args[0],Path.Combine(offline,"tools","node.exe"));
             File.Copy(Path.Combine(AppContext.BaseDirectory,"StagedToolchainProbe.cjs"),Path.Combine(offline,"tools","StagedToolchainProbe.cjs"));
             File.Copy(args[0],node);

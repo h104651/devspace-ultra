@@ -36,6 +36,24 @@ function denied(label,fn) {
   assert.equal(fs.readFileSync(path.join(process.env.ANDROID_HOME,'sentinel.txt'),'utf8'),'sdk-fixture');
   denied('sdk-write',()=>fs.writeFileSync(path.join(process.env.ANDROID_HOME,'sentinel.txt'),'bad'));
   denied('tool-write',()=>fs.writeFileSync(path.join(root,'tools','denied.txt'),'bad'));
+  // Flutter needs writable startup/cache locks, but the snapshot, stamp,
+  // containing directory and all tool files must remain non-writable.
+  // This synthetic layout is separate from FLUTTER_ROOT and is not an SDK.
+  const lockRoot=path.join(root,'sdk','flutter-lock-probe','bin','cache');
+  for(const name of ['flutter.bat.lock','lockfile']) {
+    const file=path.join(lockRoot,name);
+    assert.ok(fs.lstatSync(file).isFile()&&!fs.lstatSync(file).isSymbolicLink());
+    fs.writeFileSync(file,'lock-probe-'+name,{flag:'w'});
+    assert.equal(fs.readFileSync(file,'utf8'),'lock-probe-'+name);
+    denied('lock-delete-'+name,()=>fs.unlinkSync(file));
+    denied('lock-rename-'+name,()=>fs.renameSync(file,path.join(lockRoot,name+'.moved')));
+  }
+  assert.equal(fs.readFileSync(path.join(lockRoot,'flutter_tools.snapshot'),'utf8'),'protected-snapshot-fixture');
+  assert.equal(fs.readFileSync(path.join(lockRoot,'engine.stamp'),'utf8'),'protected-engine-stamp-fixture');
+  denied('flutter-snapshot-write',()=>fs.writeFileSync(path.join(lockRoot,'flutter_tools.snapshot'),'bad'));
+  denied('flutter-stamp-write',()=>fs.writeFileSync(path.join(lockRoot,'engine.stamp'),'bad'));
+  denied('flutter-cache-create',()=>fs.writeFileSync(path.join(lockRoot,'unapproved.txt'),'bad',{flag:'wx'}));
+  checks.push('flutter-exact-lock-files');
   fs.writeFileSync(path.join(process.env.PUB_CACHE,'cache.txt'),'cache-fixture');
   for(const {key,path:dir} of effective) {
     const file=path.join(dir,'temp-'+key+'.txt');
