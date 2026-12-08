@@ -284,8 +284,7 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $sdk 'bin\dart.exe') -PathType Leaf)) { throw 'Native Dart SDK unavailable' }
           "DSU_FIXTURE_DART_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_DART_ARCHIVE_VERIFIED $arch $expected"
-      - name: Flutter pinned official x64 archive (trusted host only)
-        if: matrix.arch == 'x64'
+      - name: Flutter pinned official base archive (trusted host only)
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -293,11 +292,28 @@ jobs:
           Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.44.9-stable.zip' -OutFile $archive
           if ((Get-Item -LiteralPath $archive).Length -gt 3GB -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac') { throw 'Flutter archive checksum or size mismatch' }
           "DSU_FIXTURE_FLUTTER_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Record Flutter ARM64 availability blocker
+      - name: Fetch engine-matched native ARM64 Dart archive (trusted host only)
         if: matrix.arch == 'arm64'
+        timeout-minutes: 8
         shell: pwsh
         run: |
-          Write-Host 'PHASE4_FLUTTER_ARM64 BLOCKED_OFFICIAL_ARCHIVE_UNAVAILABLE (not PASS)'
+          $uri = 'https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/dart-sdk-windows-arm64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP ('dsu-flutter-arm64-dart-' + [Guid]::NewGuid().ToString('N') + '.zip')
+          # Upstream engine-addressed binary, not a standalone Dart release.
+          # Validate publisher object metadata over TLS, and record observed
+          # SHA-256 for this run. This is not an independently pinned digest.
+          $head = Invoke-WebRequest -Uri $uri -Method Head -MaximumRedirection 0 -ErrorAction Stop
+          $hash = (@($head.Headers['x-goog-hash']) -join ',')
+          if ($hash -notmatch '(?:^|[,\s])md5=([A-Za-z0-9+/]{22}==)(?:$|[,\s])') { throw 'Native ARM64 Dart object MD5 unavailable' }
+          $md5 = [Convert]::ToHexString([Convert]::FromBase64String($Matches[1])).ToLowerInvariant()
+          $length = [long](@($head.Headers['Content-Length'])[0])
+          if ($length -le 0 -or $length -gt 512MB) { throw 'Native ARM64 Dart object size invalid' }
+          Invoke-WebRequest -Uri $uri -OutFile $archive -MaximumRedirection 0 -ErrorAction Stop
+          if ((Get-Item -LiteralPath $archive).Length -ne $length -or (Get-FileHash -LiteralPath $archive -Algorithm MD5).Hash.ToLowerInvariant() -ne $md5) { throw 'Native ARM64 Dart object mismatch' }
+          $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256=$sha" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_FLUTTER_ARM64_ENGINE_DART_OBJECT_VERIFIED $length $sha"
       - name: Pure Flutter snapshot contract checks
         run: node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
       - name: Zero-capability AppContainer offline boundary and real Git fixture

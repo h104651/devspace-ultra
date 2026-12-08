@@ -3,7 +3,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 
-// Hosted x64 only; all paths originate from the disposable fixture owner.
+// Hosted x64/ARM64 only; all paths originate from the disposable fixture owner.
 // No production installation, caller-provided URL, credentials or cache.
 internal static class FlutterHostedPreparation {
     const string ArchiveHash="8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac";
@@ -14,50 +14,101 @@ internal static class FlutterHostedPreparation {
         for(DirectoryInfo? p=new DirectoryInfo(dir);p!=null;p=p.Parent)
             Require(p.Exists&&(p.Attributes&FileAttributes.ReparsePoint)==0,"Flutter staging reparse point");
     }
-    public static void Prepare(string sdk,string gitBin,string protectedRoot) {
-        Require(OperatingSystem.IsWindows()&&RuntimeInformation.ProcessArchitecture==Architecture.X64&&
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted","Hosted x64 fixture required");
-        Direct(sdk);Direct(gitBin);Direct(protectedRoot);
-        Require(!Directory.EnumerateFileSystemEntries(sdk).Any(),"Flutter SDK destination must be empty");
-        string archive=Environment.GetEnvironmentVariable("DSU_FIXTURE_FLUTTER_ARCHIVE")??throw new InvalidDataException("Pinned Flutter archive required");
-        string temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")??throw new InvalidDataException("Hosted temp required"));
-        Require(Path.IsPathFullyQualified(archive)&&Path.GetDirectoryName(archive)!.Equals(temp,StringComparison.OrdinalIgnoreCase),"Archive outside hosted temp");
-        Direct(temp);
+    const string Engine="5a2a6a42cce67f965cf540fcecf616faca624aa1";
+    const string DartVersion="3.12.2";
+    static void NativePe(string file, Architecture arch) {
+        var info=new FileInfo(file);
+        Require(info.Exists&&(info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length>=64&&info.Length<=128L*1024*1024,"Native PE file bounds");
+        using var stream=File.OpenRead(file);
+        using var reader=new BinaryReader(stream);
+        Require(reader.ReadUInt16()==0x5a4d,"Native PE DOS signature");
+        stream.Position=0x3c;
+        uint offset=reader.ReadUInt32();
+        Require(offset<=stream.Length-6,"Native PE header bounds");
+        stream.Position=offset;
+        Require(reader.ReadUInt32()==0x4550,"Native PE signature");
+        Require(reader.ReadUInt16()==(arch==Architecture.Arm64?0xaa64:0x8664),"Native PE architecture mismatch; emulation prohibited");
+    }
+    static void Unpack(string archive,string destination,string prefix,string expectedHash,long maxArchive,long maxTotal,int maxEntries) {
         var info=new FileInfo(archive);
-        Require(info.Exists&&(info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length>0&&info.Length<=3L*1024*1024*1024,"Archive bounds");
+        Require(info.Exists&&(info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length>0&&info.Length<=maxArchive,"Archive bounds");
+        Direct(destination);
+        Require(!Directory.EnumerateFileSystemEntries(destination).Any(),"Extraction destination must be empty");
         using(var input=File.OpenRead(archive)) {
-            Require(Convert.ToHexString(SHA256.HashData(input)).Equals(ArchiveHash,StringComparison.OrdinalIgnoreCase),"Flutter archive hash mismatch");
+            Require(Convert.ToHexString(SHA256.HashData(input)).Equals(expectedHash,StringComparison.OrdinalIgnoreCase),"Archive hash mismatch");
             input.Position=0;
             using var zip=new ZipArchive(input,ZipArchiveMode.Read);
-            Require(zip.Entries.Count<=250000,"Flutter archive entry limit");
+            Require(zip.Entries.Count<=maxEntries,"Archive entry limit");
             long total=0;
             var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var entry in zip.Entries) {
                 string name=entry.FullName;
-                Require(name.StartsWith("flutter/",StringComparison.Ordinal)&&!name.Contains('\\')&&!name.Contains(':')&&name.Length<=512,"Flutter archive path denied");
-                string rel=name.Substring(8).TrimEnd('/');
+                Require(name.StartsWith(prefix,StringComparison.Ordinal)&&!name.Contains('\\')&&!name.Contains(':')&&name.Length<=512,"Archive path denied");
+                string rel=name.Substring(prefix.Length).TrimEnd('/');
                 if(rel.Length==0) continue;
-                Require(rel.Split('/').All(s=>s.Length>0&&s!="."&&s!=".."&&!s.EndsWith('.')&&!s.EndsWith(' ')),"Flutter archive traversal denied");
+                Require(rel.Split('/').All(s=>s.Length>0&&s!="."&&s!=".."&&!s.EndsWith('.')&&!s.EndsWith(' ')&&
+                    !System.Text.RegularExpressions.Regex.IsMatch(s,@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)",System.Text.RegularExpressions.RegexOptions.IgnoreCase)),"Archive traversal/device path denied");
                 int unixType=(entry.ExternalAttributes>>16)&0xf000;
-                Require(unixType==0||unixType==0x8000||unixType==0x4000,"Flutter archive special file denied");
-                Require((entry.ExternalAttributes&0x400)==0,"Flutter archive reparse denied");
-                string dest=Path.GetFullPath(Path.Combine(sdk,rel.Replace('/',Path.DirectorySeparatorChar)));
-                Require(dest.StartsWith(sdk+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"Flutter archive escape");
+                Require(unixType==0||unixType==0x8000||unixType==0x4000,"Archive special file denied");
+                Require((entry.ExternalAttributes&0x400)==0,"Archive reparse denied");
+                string dest=Path.GetFullPath(Path.Combine(destination,rel.Replace('/',Path.DirectorySeparatorChar)));
+                Require(dest.StartsWith(destination+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase),"Archive escape");
                 if(name.EndsWith('/')) {Directory.CreateDirectory(dest);Direct(dest);continue;}
-                Require(files.Add(dest)&&entry.Length>=0&&entry.Length<=1024L*1024*1024,"Flutter archive duplicate or entry size");
-                total=checked(total+entry.Length);Require(total<=8L*1024*1024*1024,"Flutter unpacked size limit");
+                Require(files.Add(dest)&&entry.Length>=0&&entry.Length<=1024L*1024*1024,"Archive duplicate or entry size");
+                total=checked(total+entry.Length);Require(total<=maxTotal,"Archive unpacked size limit");
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);Direct(Path.GetDirectoryName(dest)!);
                 using var source=entry.Open();using var output=new FileStream(dest,FileMode.CreateNew,FileAccess.Write,FileShare.None);
                 byte[] buffer=new byte[65536];long copied=0;int read;
                 while((read=source.Read(buffer,0,buffer.Length))>0) {
-                    copied=checked(copied+read);Require(copied<=entry.Length,"Flutter archive length mismatch");
+                    copied=checked(copied+read);Require(copied<=entry.Length,"Archive length mismatch");
                     output.Write(buffer,0,read);
                 }
-                Require(copied==entry.Length,"Flutter archive truncated");
+                Require(copied==entry.Length,"Archive truncated");
             }
-            Console.WriteLine("PHASE4_FLUTTER_ARCHIVE_VERIFIED x64 "+zip.Entries.Count+" "+total);
+            Console.WriteLine("PHASE4_FLUTTER_ARCHIVE_VERIFIED "+prefix+" "+zip.Entries.Count+" "+total);
         }
+    }
+    static string HostedArchive(string variable,string temp) {
+        string archive=Environment.GetEnvironmentVariable(variable)??throw new InvalidDataException("Hosted archive required");
+        Require(Path.IsPathFullyQualified(archive)&&Path.GetDirectoryName(archive)!.Equals(temp,StringComparison.OrdinalIgnoreCase),"Archive outside hosted temp");
+        return archive;
+    }
+    public static void Prepare(string sdk,string gitBin,string protectedRoot) {
+        var arch=RuntimeInformation.ProcessArchitecture;
+        Require(OperatingSystem.IsWindows()&&(arch==Architecture.X64||arch==Architecture.Arm64)&&
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted","Hosted native fixture required");
+        Direct(sdk);Direct(gitBin);Direct(protectedRoot);
+        Require(!Directory.EnumerateFileSystemEntries(sdk).Any(),"Flutter SDK destination must be empty");
+        string temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")??throw new InvalidDataException("Hosted temp required"));
+        Direct(temp);
+        Unpack(HostedArchive("DSU_FIXTURE_FLUTTER_ARCHIVE",temp),sdk,"flutter/",ArchiveHash,3L*1024*1024*1024,8L*1024*1024*1024,250000);
+        string cache=Path.Combine(sdk,"bin","cache");
+        string engineVersion=Path.Combine(sdk,"bin","internal","engine.version");
+        Require(File.ReadAllText(engineVersion).Trim()==Engine,"Flutter pinned engine mismatch");
+        if(arch==Architecture.Arm64) {
+            // The official base is x64. Do not run its VM or reuse its JIT
+            // snapshot, engine artifacts or cache stamps. Everything below
+            // is owned by this new disposable fixture; no live SDK mutation.
+            Direct(cache);
+            Directory.Delete(cache,true);
+            Directory.CreateDirectory(cache);
+            string dartRoot=Path.Combine(cache,"dart-sdk");
+            Directory.CreateDirectory(dartRoot);
+            string armHash=Environment.GetEnvironmentVariable("DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256")??"";
+            Require(System.Text.RegularExpressions.Regex.IsMatch(armHash,"^[a-f0-9]{64}$"),"Observed ARM64 Dart digest required");
+            Unpack(HostedArchive("DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE",temp),dartRoot,"dart-sdk/",armHash,512L*1024*1024,2L*1024*1024*1024,50000);
+            NativePe(Path.Combine(dartRoot,"bin","dart.exe"),arch);
+            Require(File.ReadAllText(Path.Combine(dartRoot,"version")).Trim()==DartVersion,"Native ARM64 Dart version mismatch");
+            File.WriteAllText(Path.Combine(cache,"engine-dart-sdk.stamp"),Engine+Environment.NewLine,System.Text.Encoding.ASCII);
+            // Force a fresh tool package configuration and snapshot.
+            string oldConfig=Path.Combine(sdk,"packages","flutter_tools",".dart_tool");
+            if(Directory.Exists(oldConfig)) {Direct(oldConfig);Directory.Delete(oldConfig,true);}
+        }
+        string dart=Path.Combine(cache,"dart-sdk","bin","dart.exe");
+        NativePe(dart,arch);
+        Require(File.ReadAllText(Path.Combine(cache,"dart-sdk","version")).Trim()==DartVersion,"Native Dart version mismatch");
+        NativePe(Path.Combine(gitBin,"git.exe"),arch);
         string bin=Path.Combine(sdk,"bin"),flutter=Path.Combine(bin,"flutter.bat");
         Require(File.Exists(flutter)&&File.Exists(Path.Combine(sdk,"bin","cache","dart-sdk","bin","dart.exe")),"Flutter distribution layout missing");
         string pub=Path.Combine(sdk,"tool-pub-cache"),home=Path.Combine(protectedRoot,"flutter-bootstrap-home");
@@ -76,6 +127,7 @@ internal static class FlutterHostedPreparation {
         foreach(var pair in new Dictionary<string,string>{
             ["SystemRoot"]=windows,["WINDIR"]=windows,["COMSPEC"]=Path.Combine(Environment.SystemDirectory,"cmd.exe"),
             ["PATH"]=gitBin+";"+Environment.SystemDirectory+";"+Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0"),
+            ["PROCESSOR_ARCHITECTURE"]=arch==Architecture.Arm64?"ARM64":"AMD64",
             ["PATHEXT"]=".COM;.EXE;.BAT;.CMD",["USERPROFILE"]=home,["HOME"]=home,["APPDATA"]=home,["LOCALAPPDATA"]=home,
             ["TEMP"]=scratch,["TMP"]=scratch,["PUB_CACHE"]=pub,["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",
             ["DART_SUPPRESS_ANALYTICS"]="true",["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_TERMINAL_PROMPT"]="0"
@@ -88,6 +140,10 @@ internal static class FlutterHostedPreparation {
             }
             Require(proc.ExitCode==0,"Flutter host bootstrap failed");
         }
-        Console.WriteLine("PHASE4_FLUTTER_TRUSTED_HOST_PREPARED x64");
+        NativePe(dart,arch);
+        Require(File.ReadAllText(Path.Combine(cache,"dart-sdk","version")).Trim()==DartVersion,"Dart version changed after bootstrap");
+        Require(File.ReadAllText(Path.Combine(cache,"engine-dart-sdk.stamp")).Trim()==Engine,"Dart engine stamp changed");
+        Require(File.Exists(Path.Combine(cache,"flutter_tools.snapshot")),"Fresh tool snapshot missing");
+        Console.WriteLine("PHASE4_FLUTTER_TRUSTED_HOST_PREPARED "+arch.ToString().ToLowerInvariant());
     }
 }

@@ -306,8 +306,8 @@ internal static class Program {
                 File.Copy(source,Path.Combine(gitBin,Path.GetFileName(source)));
             }
             // Trusted host-only preparation, before any package child starts.
-            // On ARM64 the pinned official archive does not exist; do not emulate.
-            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) {
+            // ARM64 uses the engine-matched native Dart archive, never x64 emulation.
+            if(RuntimeInformation.ProcessArchitecture==Architecture.X64||RuntimeInformation.ProcessArchitecture==Architecture.Arm64) {
                 string sdk=Path.Combine(offline,"sdk","flutter");
                 string preparedGit=Path.Combine(offline,"tools","git-dist",prefix,"bin");
                 Directory.CreateDirectory(preparedGit);

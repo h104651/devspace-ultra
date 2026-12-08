@@ -643,11 +643,12 @@ async function main() {
     assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
     console.log('PHASE4_REAL_DART_OFFLINE_PUB_ANALYZE_FORMAT PASS',process.arch);
   });
-  if(process.arch==='x64') await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
+  await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
+    assert.ok(['x64','arm64'].includes(process.arch));
     const offline=canon(path.join(root,'offline-context'));
     const {inspectPreparedFlutterSnapshot,FLUTTER_SNAPSHOT_PIN:P}=require('../scripts/flutter-snapshot-contract');
     const {executePreparedFlutterDiagnostic}=require('../scripts/execute-flutter-snapshot-diagnostic');
-    const plan=inspectPreparedFlutterSnapshot(offline,'x64');
+    const plan=inspectPreparedFlutterSnapshot(offline,process.arch);
     const fence=path.join(root,'protected','flutter-fence');fs.mkdirSync(fence);
     const prefix=path.basename(path.dirname(path.dirname(hostGit))).toLowerCase();
     assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
@@ -666,13 +667,9 @@ async function main() {
     assert.equal(version.flutter,P.flutter);assert.equal(version.dart,P.dart);
     assert.equal(version.frameworkRevision,P.framework);assert.equal(version.channel,'stable');
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
-    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,'x64',plan.seal).seal,plan.seal);
-    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION PASS x64');
-  }); else {
-    assert.equal(process.arch,'arm64');
-    assert.equal(fs.existsSync(path.join(root,'offline-context','sdk','flutter','bin','cache','dart-sdk','bin','dart.exe')),false);
-    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION BLOCKED_ARM64 (not PASS)');
-  }
+    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION PASS',process.arch);
+  });
   assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);
 }
