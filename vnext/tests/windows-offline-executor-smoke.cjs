@@ -643,6 +643,36 @@ async function main() {
     assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
     console.log('PHASE4_REAL_DART_OFFLINE_PUB_ANALYZE_FORMAT PASS',process.arch);
   });
+  if(process.arch==='x64') await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
+    const offline=canon(path.join(root,'offline-context'));
+    const {inspectPreparedFlutterSnapshot,FLUTTER_SNAPSHOT_PIN:P}=require('../scripts/flutter-snapshot-contract');
+    const {executePreparedFlutterDiagnostic}=require('../scripts/execute-flutter-snapshot-diagnostic');
+    const plan=inspectPreparedFlutterSnapshot(offline,'x64');
+    const fence=path.join(root,'protected','flutter-fence');fs.mkdirSync(fence);
+    const prefix=path.basename(path.dirname(path.dirname(hostGit))).toLowerCase();
+    assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
+    const gitDirectory=canon(path.join(offline,'tools','git-dist',prefix,'bin'));
+    const flutterExecutor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    const result=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+      toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor);
+    const node=canon(path.join(offline,'tools','node.exe'));
+    const denied=await flutterExecutor.runStagedToolchainCandidate(node,['-e',
+      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('FLUTTER_SDK_WRITE_DENIED')}",
+      path.join(plan.sdk,'bin','cache','unauthorized.txt')],canon(path.join(offline,'work')),10000,{root:offline,toolDirectories:[gitDirectory]});
+    assert.match(denied.stdout,/FLUTTER_SDK_WRITE_DENIED/);
+    assert.equal(fs.existsSync(path.join(plan.sdk,'bin','cache','unauthorized.txt')),false);
+    assert.equal(result.exitCode,0);
+    const version=JSON.parse(result.diagnostic);
+    assert.equal(version.flutter,P.flutter);assert.equal(version.dart,P.dart);
+    assert.equal(version.frameworkRevision,P.framework);assert.equal(version.channel,'stable');
+    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,'x64',plan.seal).seal,plan.seal);
+    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION PASS x64');
+  }); else {
+    assert.equal(process.arch,'arm64');
+    assert.equal(fs.existsSync(path.join(root,'offline-context','sdk','flutter','bin','cache','dart-sdk','bin','dart.exe')),false);
+    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION BLOCKED_ARM64 (not PASS)');
+  }
   assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);
 }

@@ -65,7 +65,7 @@ function verifyPackageConfig(bytes:Buffer,config:string,sdk:string,pub:string) {
     const uri=new URL(item.rootUri,pathToFileURL(config));
     if(uri.protocol!=='file:'||uri.host||uri.search||uri.hash)deny();
     const packageRoot=directFlutterDirectory(path.resolve(fileURLToPath(uri)));
-    if(!within(sdk,packageRoot)&&!within(pub,packageRoot))deny();
+    if(!within(sdk,packageRoot))deny();
     // The package URI must resolve within its declared local root.
     if(!/^(?:[a-zA-Z0-9_.-]+\/)*$/.test(item.packageUri)||
        item.packageUri.split('/').some((part:string)=>part==='..'||part==='.'))deny();

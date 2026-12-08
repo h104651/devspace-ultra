@@ -72,9 +72,13 @@ internal static class Program {
         NoReparse(cache);
         File.WriteAllText(Path.Combine(cache,"flutter_tools.snapshot"),"protected-snapshot-fixture");
         File.WriteAllText(Path.Combine(cache,"engine.stamp"),"protected-engine-stamp-fixture");
+        GrantFlutterLocks(cache,owner,package);
+    }
+    static void GrantFlutterLocks(string cache, SecurityIdentifier owner, SecurityIdentifier package) {
+        NoReparse(cache);
         foreach(string name in new[]{"flutter.bat.lock","lockfile"}) {
             string file=Path.Combine(cache,name);
-            using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {}
+            if(!File.Exists(file)) { using var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None); }
             Require((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Flutter lock fixture reparse point");
             var acl=new FileSecurity();
             acl.SetAccessRuleProtection(true,false);
@@ -301,6 +305,17 @@ internal static class Program {
                 Require((File.GetAttributes(source)&FileAttributes.ReparsePoint)==0,"Git distribution reparse point denied");
                 File.Copy(source,Path.Combine(gitBin,Path.GetFileName(source)));
             }
+            // Trusted host-only preparation, before any package child starts.
+            // On ARM64 the pinned official archive does not exist; do not emulate.
+            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) {
+                string sdk=Path.Combine(offline,"sdk","flutter");
+                string preparedGit=Path.Combine(offline,"tools","git-dist",prefix,"bin");
+                Directory.CreateDirectory(preparedGit);
+                foreach(string source in Directory.EnumerateFiles(gitBin))
+                    File.Copy(source,Path.Combine(preparedGit,Path.GetFileName(source)));
+                FlutterHostedPreparation.Prepare(sdk,preparedGit,Path.Combine(root,"protected"));
+                GrantFlutterLocks(Path.Combine(sdk,"bin","cache"),owner,package);
+            } else Require(RuntimeInformation.ProcessArchitecture==Architecture.Arm64,"Unexpected hosted architecture");
             Environment.SetEnvironmentVariable("DSU_SYNTHETIC_PRIVATE_ENV","synthetic-only");
             server.Start();
             Run(root,node,script,sid,((IPEndPoint)server.LocalEndpoint).Port,ref safeToRemove);
@@ -321,7 +336,7 @@ internal static class Program {
             using(var integration=Process.Start(psi) ?? throw new InvalidOperationException("Integration start")) {
                 var output=integration.StandardOutput.ReadToEndAsync();
                 var error=integration.StandardError.ReadToEndAsync();
-                if(!integration.WaitForExit(600000)) {
+                if(!integration.WaitForExit(900000)) {
                     integration.Kill();
                     Require(integration.WaitForExit(5000),"Integration host exit unknown");
                     throw new TimeoutException("Integration host timeout; retain fixture");

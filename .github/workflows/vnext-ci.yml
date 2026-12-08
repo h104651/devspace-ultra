@@ -153,7 +153,7 @@ jobs:
           - os: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 65
     defaults:
       run:
         working-directory: vnext
@@ -284,9 +284,25 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $sdk 'bin\dart.exe') -PathType Leaf)) { throw 'Native Dart SDK unavailable' }
           "DSU_FIXTURE_DART_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_DART_ARCHIVE_VERIFIED $arch $expected"
+      - name: Flutter pinned official x64 archive (trusted host only)
+        if: matrix.arch == 'x64'
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP ('dsu-flutter-' + [Guid]::NewGuid().ToString('N') + '.zip')
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.44.9-stable.zip' -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -gt 3GB -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac') { throw 'Flutter archive checksum or size mismatch' }
+          "DSU_FIXTURE_FLUTTER_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Record Flutter ARM64 availability blocker
+        if: matrix.arch == 'arm64'
+        shell: pwsh
+        run: |
+          Write-Host 'PHASE4_FLUTTER_ARM64 BLOCKED_OFFICIAL_ARCHIVE_UNAVAILABLE (not PASS)'
+      - name: Pure Flutter snapshot contract checks
+        run: node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
       - name: Zero-capability AppContainer offline boundary and real Git fixture
         id: native-git-fixture
-        timeout-minutes: 18
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
