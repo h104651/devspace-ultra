@@ -6,6 +6,7 @@ import { publicBrokerIPv4,createPinnedGitHttpsTransport } from '../../scripts/gi
 import { publishStagedArtifacts, readPublishedStagedArtifact } from '../../scripts/staged-artifact-spool';
 import { createStagedGitWriteBinding } from '../../scripts/staged-git-write-binding';
 import { selectStagedToolchainProfile, executeStagedToolchainProfile } from '../../scripts/execute-staged-toolchain';
+import { stagedVersionArtifactName, formatStagedVersionArtifact } from '../../scripts/staged-version-artifact';
 import { collectStagedArtifactManifest, assertStagedArtifactOutputsAbsent } from '../../scripts/staged-artifact-manifest';
 import { executeGitNetworkIntent, GitNetworkBroker } from '../../scripts/execute-git-network';
 import { authorizeGitNetworkIntent, parseGitNetworkIntent, validateGitNetworkEndpoint } from '../../scripts/plan-git-network';
@@ -536,6 +537,25 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     for(const denied of [['stdout.txt'],['../python-version.txt'],['python-version.txt','extra.txt']])
       assert.throws(()=>selectStagedToolchainProfile(pythonReq,{...pythonPolicy,approvedArtifacts:{python_version:denied}}),/VERSION_ARTIFACT_POLICY_DENIED/);
     assert.deepStrictEqual(selectStagedToolchainProfile({...pythonReq,profileId:'python_pytest'},pythonPolicy).command.args,['-I','-m','pytest']);
+    const androidPolicy={...policy,planner:{tools:{java:'C:\\Stage\\sdk\\java\\bin\\java.exe',adb:'C:\\Stage\\sdk\\android\\platform-tools\\adb.exe'},profiles:['java_version','adb_version']},
+      approvedArtifacts:{java_version:['java-version.txt'],adb_version:['adb-version.txt']}};
+    assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:'java_version'},androidPolicy).command.args,['--version']);
+    assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:'adb_version'},androidPolicy).command.args,['version']);
+    for(const id of ['java_version','adb_version']) {
+      assert.deepStrictEqual(selectStagedToolchainProfile({...req,profileId:id},androidPolicy).artifacts,[stagedVersionArtifactName(id)]);
+      for(const denied of [['stdout.txt'],['../version.txt'],[stagedVersionArtifactName(id),'extra.txt']])
+        assert.throws(()=>selectStagedToolchainProfile({...req,profileId:id},{...androidPolicy,approvedArtifacts:{[id]:denied}}),/VERSION_ARTIFACT_POLICY_DENIED/);
+    }
+    const java='openjdk 21.0.12.1 2026-08-18\r\nOpenJDK Runtime Environment (build 21.0.12.1+1)\r\nOpenJDK 64-Bit Server VM (build 21.0.12.1+1, mixed mode)\r\n';
+    const adb='Android Debug Bridge version 1.0.41\r\nVersion 35.0.2-12147458\r\nInstalled as C:\\private\\adb.exe\r\nRunning on Windows 10.0.26100\r\n';
+    assert.strictEqual(formatStagedVersionArtifact('java_version',java),'Java 21.0.12.1\n');
+    assert.strictEqual(formatStagedVersionArtifact('adb_version',adb),'Android Debug Bridge 1.0.41\nVersion 35.0.2-12147458\n');
+    assert.strictEqual(formatStagedVersionArtifact('node_version','v22.16.0\r\n'),'v22.16.0\r\n');
+    assert.strictEqual(formatStagedVersionArtifact('python_version','Python 3.13.17\r\n'),'Python 3.13.17\r\n');
+    assert.strictEqual(stagedVersionArtifactName('constructor'),undefined);
+    for(const [id,output] of [['java_version',java+'unexpected'],['adb_version',adb+'secret'],['adb_version',adb.replace('35.0.2','private/path')],['java_version','x'.repeat(4097)],['node_version','v22.16.0\0'],['unknown',java]])
+      assert.throws(()=>formatStagedVersionArtifact(id,output),/VERSION_OUTPUT_DENIED/);
+
     for(const extra of [{args:['-e','bad']},{env:{}},{root:'C:\\Other'},{artifacts:['secret.txt']}])
       assert.throws(()=>selectStagedToolchainProfile({...req,...extra},policy),/INTENT_DENIED/);
     for(const profileId of ['git_log','npm_ci_offline','constructor','unknown'])

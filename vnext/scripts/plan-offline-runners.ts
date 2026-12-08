@@ -24,7 +24,7 @@ const PROFILES = {
   node_version: { tool: 'node', group: 'test', args: ['--version'], timeoutMs: 10000 },
   python_pytest: { tool: 'python', group: 'test', args: ['-I', '-m', 'pytest'], timeoutMs: 1800000 },
   python_version: { tool: 'python', group: 'test', args: ['--version'], timeoutMs: 10000 },
-  java_version: { tool: 'java', group: 'test', args: ['-version'], timeoutMs: 10000 },
+  java_version: { tool: 'java', group: 'test', args: ['--version'], timeoutMs: 10000 },
   adb_version: { tool: 'adb', group: 'test', args: ['version'], timeoutMs: 10000 },
   git_log: { tool: 'git', group: 'test', args: [], timeoutMs: 30000 },
   git_diff_commits: { tool: 'git', group: 'test', args: [], timeoutMs: 30000 }
