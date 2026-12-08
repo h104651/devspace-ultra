@@ -610,6 +610,28 @@ async function main() {
   }
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
   });
+  await verify('STAGED_IPC_BOUNDARY',async()=>{
+    const offline=canon(path.join(root,'offline-context')),workspace=canon(path.join(offline,'work'));
+    const toolsDir=canon(path.join(offline,'tools')),node=canon(path.join(toolsDir,'node.exe'));
+    const probe=path.join(toolsDir,'StagedIpcProbe.cjs');
+    fs.copyFileSync(path.join(__dirname,'windows-staged-ipc-probe.cjs'),probe,fs.constants.COPYFILE_EXCL);
+    const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    const result=await executor.runStagedToolchainCandidate(node,['--preserve-symlinks-main',canon(probe),'probe',port],workspace,30000,
+      {root:offline,toolDirectories:[toolsDir]});
+    assert.equal(result.exitCode,0);assert.equal(result.outputTruncated,false);
+    const matches=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('IPC_BOUNDARY_OBSERVATION '));
+    assert.equal(matches.length,1);
+    const observation=JSON.parse(matches[0].slice('IPC_BOUNDARY_OBSERVATION '.length));
+    assert.equal(observation.arch,process.arch);assert.equal(observation.stdio,'ok');
+    assert.equal(observation.schemaVersion,1);
+    for(const field of ['pipe','tcp']){
+      assert.ok(['listen','connect'].includes(observation[field].stage));
+      assert.match(observation[field].status,/^[a-zA-Z0-9_-]{1,64}$/);
+    }
+    assert.match(observation.host,/^[a-zA-Z0-9_-]{1,64}$/);
+    // A same-package transport observation is not Flutter/Gradle acceptance.
+    console.log('PHASE4_NATIVE_IPC_OBSERVATION',JSON.stringify(observation));
+  });
   await verify('STAGED_DART_FIXTURE',async()=>{
     const fs=require('node:fs'),canon=p=>fs.realpathSync(p);
     const offline=canon(path.join(root,'offline-context')),workspace=canon(path.join(offline,'work'));
