@@ -624,6 +624,10 @@ async function main() {
   }
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
   });
+  await verify('STAGED_ANDROID_DIRECT_APK',async()=>{
+    const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    await require('./windows-staged-android-apk-fixture.cjs').runAndroidApkFixture(root,executor);
+  });
   await verify('STAGED_IPC_BOUNDARY',async()=>{
     const offline=canon(path.join(root,'offline-context')),workspace=canon(path.join(offline,'work'));
     const toolsDir=canon(path.join(offline,'tools')),node=canon(path.join(toolsDir,'node.exe'));

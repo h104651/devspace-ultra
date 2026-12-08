@@ -153,7 +153,7 @@ jobs:
           - os: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 65
+    timeout-minutes: 80
     defaults:
       run:
         working-directory: vnext
@@ -350,8 +350,26 @@ jobs:
           } finally { $archive.Dispose() }
           "DSU_FIXTURE_ANDROID_PLATFORM_TOOLS=$dest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_ANDROID_PLATFORM_TOOLS_ARCHIVE_VERIFIED $length $sha"
-      - name: Android Platform-Tools contract checks
-        run: node tests/android-platform-tools-contract.test.cjs
+      - name: Prepare pinned Android platform and build-tools on hosted owner
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { throw 'Hosted Android SDK unavailable' }
+          $manager = Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'
+          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'build-tools\36.0.0\aapt2.exe')) -or -not (Test-Path -LiteralPath (Join-Path $sdk 'platforms\android-36\android.jar'))) {
+            if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw 'Hosted SDK manager unavailable' }
+            # Disposable hosted runner, existing accepted SDK licenses only.
+            & $manager "--sdk_root=$sdk" 'build-tools;36.0.0' 'platforms;android-36'
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned SDK packages unavailable' }
+          }
+          "DSU_FIXTURE_ANDROID_BUILD_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Android Platform-Tools and APK contract checks
+        run: |
+          node tests/android-platform-tools-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Android platform-tools contract failed' }
+          node tests/android-apk-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Android APK contract failed' }
       - name: Pure Flutter snapshot contract checks
         run: |
           node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
