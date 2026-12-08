@@ -1,6 +1,7 @@
 // Local-only protocol simulation. Never registers a Gateway message or commits a task.
 const crypto=require('node:crypto'),path=require('node:path');
-const {readLargePart,PART}=require('./large-artifact-spool.cjs');
+const {PART}=require('./large-artifact-spool.cjs');
+const {readLargePartAsync}=require('./large-artifact-io.cjs');
 const check=(v,e)=>{if(!v)throw Error(e)};
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -9,10 +10,10 @@ const exact=(v,keys)=>!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v
 function identity(v){check(v&&[v.taskId,v.deviceId,v.sessionId,v.attemptId].every(id)&&typeof v.policyRevision==='string'&&/^[a-f0-9]{32}$/.test(v.policyRevision),'LARGE_IDENTITY_DENIED');return Object.freeze({taskId:v.taskId,deviceId:v.deviceId,sessionId:v.sessionId,attemptId:v.attemptId,policyRevision:v.policyRevision});}
 function approvedManifest(ctx,receipt,approvedPath){
   check(receipt&&receipt.path===approvedPath&&typeof approvedPath==='string'&&receipt.schemaVersion===1&&receipt.partBytes===PART&&typeof receipt.batchId==='string'&&/^large-[a-f0-9]{32}$/.test(receipt.batchId)&&Number.isSafeInteger(receipt.sizeBytes)&&receipt.sizeBytes>16*PART&&receipt.sizeBytes<=512*PART&&sha(receipt.sha256)&&Array.isArray(receipt.partsSha)&&receipt.partsSha.length===Math.ceil(receipt.sizeBytes/PART)&&receipt.partsSha.every(sha),'LARGE_APPROVAL_DENIED');
-  const {taskId,deviceId,sessionId,attemptId}=ctx;
-  return {taskId,deviceId,sessionId,attemptId,batchId:receipt.batchId,name:path.posix.basename(approvedPath),sizeBytes:receipt.sizeBytes,sha256:receipt.sha256,partsSha:[...receipt.partsSha]};
+  const {taskId,deviceId,sessionId,attemptId,policyRevision}=ctx;
+  return {taskId,deviceId,sessionId,attemptId,policyRevision,batchId:receipt.batchId,name:path.posix.basename(approvedPath),sizeBytes:receipt.sizeBytes,sha256:receipt.sha256,partsSha:[...receipt.partsSha]};
 }
-const transferKey=m=>hash(JSON.stringify([m.taskId,m.deviceId,m.sessionId,m.attemptId,m.batchId]));
+const transferKey=m=>hash(JSON.stringify([m.taskId,m.deviceId,m.sessionId,m.attemptId,m.policyRevision,m.batchId]));
 // The trusted adapter is configured with one exact manifest and current authority.
 // The simulated wire never supplies device, session, policy revision, or source path.
 function makeLocalEndpoint(receiver,context,expectedReceipt,approvedPath,isLive){
@@ -38,7 +39,7 @@ async function uploadLocal(spool,receipt,context,approvedPath,exchange,isLive){
   // before sending BEGIN, including on a fully resumed transfer.
   const snapshot=JSON.parse(JSON.stringify(receipt));
   const alive=()=>isLive(ctx)===true;
-  readLargePart(spool,snapshot,0,alive);
+  await readLargePartAsync(spool,snapshot,0,alive);
   const send=async(type,extra={},replyKeys=[])=>{
     const req={type,messageId:crypto.randomUUID(),taskId:ctx.taskId,attemptId:ctx.attemptId,key,...extra};
     check(alive(),'LARGE_ATTEMPT_FENCED');const ack=await exchange(req);check(alive(),'LARGE_ATTEMPT_FENCED');
@@ -47,7 +48,7 @@ async function uploadLocal(spool,receipt,context,approvedPath,exchange,isLive){
   const begin=await send('LARGE_LOCAL_BEGIN',{},['missing']);
   check(Array.isArray(begin.missing)&&begin.missing.length<=m.partsSha.length&&begin.missing.every((i,n,a)=>Number.isInteger(i)&&i>=0&&i<m.partsSha.length&&(n===0||i>a[n-1])),'LARGE_MISSING_DENIED');
   for(const index of begin.missing){
-    const bytes=readLargePart(spool,snapshot,index,alive);const ack=await send('LARGE_LOCAL_PART',{index,bytes},['index']);check(ack.index===index,'LARGE_ACK_DENIED');
+    const bytes=await readLargePartAsync(spool,snapshot,index,alive);const ack=await send('LARGE_LOCAL_PART',{index,bytes},['index']);check(ack.index===index,'LARGE_ACK_DENIED');
   }
   const {receipt:done}=await send('LARGE_LOCAL_FINISH',{},['receipt']);
   check(exact(done,['key','sizeBytes','sha256','status'])&&done.key===key&&done.sizeBytes===m.sizeBytes&&done.sha256===m.sha256&&done.status==='verified-local-only','LARGE_TERMINAL_RECEIPT_DENIED');

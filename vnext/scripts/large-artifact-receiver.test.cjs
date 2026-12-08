@@ -2,7 +2,7 @@ const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:pa
 const {LargeArtifactReceiver,PART}=require('./large-artifact-receiver.cjs');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 (async()=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'dsu-receiver-'));let n=0;const test=async fn=>{await fn();n++};try{
-const bytes=i=>i===20?Buffer.from('tail'):Buffer.alloc(PART,i);const h=crypto.createHash('sha256'),partsSha=[];for(let i=0;i<=20;i++){const b=bytes(i);h.update(b);partsSha.push(sha(b));}const m={taskId:'t',deviceId:'d',sessionId:'s',attemptId:'a',batchId:'large-'+'1'.repeat(32),name:'fixture.apk',sizeBytes:20*PART+4,sha256:h.digest('hex'),partsSha};const yes=x=>x.attemptId==='a',no=()=>false;let r=new LargeArtifactReceiver(root),key;
+const bytes=i=>i===20?Buffer.from('tail'):Buffer.alloc(PART,i);const h=crypto.createHash('sha256'),partsSha=[];for(let i=0;i<=20;i++){const b=bytes(i);h.update(b);partsSha.push(sha(b));}const m={taskId:'t',deviceId:'d',sessionId:'s',attemptId:'a',policyRevision:'a'.repeat(32),batchId:'large-'+'1'.repeat(32),name:'fixture.apk',sizeBytes:20*PART+4,sha256:h.digest('hex'),partsSha};const yes=x=>x.attemptId==='a',no=()=>false;let r=new LargeArtifactReceiver(root),key;
 await test(async()=>{key=await r.begin(m,yes);assert.match(key,/^[a-f0-9]{64}$/)});
 await test(async()=>assert.equal(await r.begin(m,yes),key));
 await test(async()=>assert.rejects(r.begin({...m,name:'changed.apk'},yes),/CONFLICT/));
