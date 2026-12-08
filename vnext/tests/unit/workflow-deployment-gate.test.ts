@@ -47,6 +47,13 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
   ok(content.includes('os: windows-11-arm') && content.includes('arch: arm64'), 'Native ARM64 matrix retained');
   ok(content.includes('Native Windows Job Object process-tree fixture'), 'Native tree fixture retained');
   ok(content.includes('Verify native .NET architecture'), 'Native .NET architecture gate retained');
+  // Native fixture provisioning must not duplicate or truncate workflow jobs.
+  const nativeJobs = content.split('\n').filter(line => /^  [a-z][a-z0-9-]+:$/.test(line) && !['  push:', '  pull_request:', '  workflow_dispatch:'].includes(line));
+  ok(new Set(nativeJobs).size === nativeJobs.length, 'No duplicated workflow job definitions');
+  ok(content.split('      - uses: actions/setup-python@v6').length === 2, 'Exactly one native Python setup');
+  ok(content.split('      - name: Zero-capability AppContainer offline boundary and real Git fixture').length === 2, 'Exactly one native AppContainer fixture step');
+  ok(content.split('PHASE4_NATIVE_PYTHON_PROVISIONED').length === 2, 'Exactly one native Python provisioning receipt');
+  ok(content.includes("throw 'Unexpected Python version' }"), 'Python version check remains complete');
 
   // Test 1: workflow_dispatch inputs definition
   ok(content.includes('workflow_dispatch:'), 'Workflow declares workflow_dispatch trigger');
