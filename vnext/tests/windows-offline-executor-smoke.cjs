@@ -474,9 +474,10 @@ async function main() {
   const py=require('./windows-staged-python-fixture.cjs').stagePythonFixture(offline,workspace,port);
   const dependency=require('./windows-staged-npm-ci-fixture.cjs').stageNpmCiFixture(workspace,npmSource,offline);
   const jdk=require('./windows-staged-java-fixture.cjs').stageJavaFixture(offline);
-  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python,java:jdk.java},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest','java_version'],allowDependencyMutation:true};
+  const gradle=require('./windows-staged-gradle-fixture.cjs').stageGradleFixture(offline,workspace,jdk,port);
+  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python,java:jdk.java,gradle:gradle.wrapper},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest','java_version','gradle_test'],allowDependencyMutation:true};
   const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json'],
-    npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json'],java_version:['java-version.txt']};
+    npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json'],java_version:['java-version.txt'],gradle_test:['gradle-test-result.json']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
     protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory,jdk.toolDirectory],planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
@@ -489,7 +490,7 @@ async function main() {
   let activeProfile;
   TaskExecutor.prototype.executeProcessWithoutShell=async function(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext) {
     if(!activeProfile||!stagedContext||path.resolve(stagedContext.root).toLowerCase()!==offline.toLowerCase()||
-       ![tool,canon(stagedWrapper),py.python,jdk.java].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
+       ![tool,canon(stagedWrapper),py.python,jdk.java,gradle.wrapper].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
       return originalAgentProcess.call(this,exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext);
     const profile=activeProfile, diagnostics=[];
     let captured=0;
@@ -541,7 +542,7 @@ async function main() {
     const task=JSON.parse(submitted.result.content[0].text);
     assert.equal(task.isReplay,false);
     assert.equal(task.task.metadata.stagedAdmission.actorId,'native-artifact-client');
-    const completed=await gateway.taskStore.waitForTask(task.taskId,{timeoutMs:30000});
+    const completed=await gateway.taskStore.waitForTask(task.taskId,{timeoutMs:profileId==='gradle_test'?180000:30000});
     assert.equal(completed.timedOut,false);
     assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
     assert.equal(completed.task.artifacts.length,1);
@@ -556,6 +557,7 @@ async function main() {
     else if(profileId==='python_version') assert.equal(generated.toString().trim(),py.version);
     else if(profileId==='npm_ci_offline') dependency.verify(generated);
     else if(profileId==='java_version') assert.equal(generated.toString(),jdk.expected);
+    else if(profileId==='gradle_test') gradle.verify(generated);
     else assert.deepEqual(JSON.parse(generated.toString()),profileId==='python_pytest'?py.expected:profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.attempts.length,1);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
@@ -586,6 +588,8 @@ async function main() {
     assert.match(writeProbe.stdout,/JDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(jdk.destination,'java-write-denied.txt')),false);
     console.log('PHASE4_REAL_JAVA_VERSION_MCP PASS',process.arch);
+    await submitProfile('gradle_test');
+    console.log('PHASE4_REAL_GRADLE_JAVA_TEST_MCP PASS',process.arch);
   } finally {
     activeProfile=undefined;
     TaskExecutor.prototype.executeProcessWithoutShell=originalAgentProcess;

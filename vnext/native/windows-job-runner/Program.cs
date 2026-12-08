@@ -104,6 +104,7 @@ internal static class Program
             ["TEMP"]=temp,["TMP"]=temp,["TMPDIR"]=temp,["PATH"]=string.Join(";",directories),
             ["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_NO_LAZY_FETCH"]="1",["GIT_OPTIONAL_LOCKS"]="0",["GIT_TERMINAL_PROMPT"]="0",
             ["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),["WINDIR"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            ["COMSPEC"]=Path.Combine(Environment.SystemDirectory,"cmd.exe"),
             ["PUB_CACHE"]=DirectDirectory(Path.Combine(cache,"pub")),["GRADLE_USER_HOME"]=DirectDirectory(Path.Combine(cache,"gradle")),
             ["NPM_CONFIG_CACHE"]=DirectDirectory(Path.Combine(cache,"npm")),
             ["PIP_CACHE_DIR"]=DirectDirectory(Path.Combine(cache,"pip")),

@@ -49,7 +49,7 @@ function stageJavaFixture(offline) {
   for(const relative of ['bin/java.exe','bin/java.dll','bin/server/jvm.dll'])
     verifyPe(path.join(destination,...relative.split('/')));
   const release=fs.readFileSync(path.join(destination,'release'),'utf8');
-  assert.match(release,/^JAVA_VERSION="21\.0\.11"$/m);
+  assert.match(release,/^JAVA_VERSION="21\.0\.11"\r?$/m);
   const temp=path.join(offline,'temp'),profile=path.join(offline,'cache','home');
   // Trusted host relocation proof only. Actual execution and artifact transfer
   // are performed separately by the zero-capability AppContainer Agent.

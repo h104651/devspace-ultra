@@ -242,9 +242,25 @@ jobs:
         run: |
           if (-not $env:JAVA_HOME -or -not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf)) { throw 'Pinned JDK unavailable' }
           "DSU_FIXTURE_JAVA_HOME=$env:JAVA_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare pinned Gradle Wrapper distribution on trusted host
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-gradle-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $zip = Join-Path $root 'gradle-9.9.3-bin.zip'
+          $jar = Join-Path $root 'gradle-wrapper.jar'
+          $bat = Join-Path $root 'gradlew.bat'
+          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.9.3-bin.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b') { throw 'Gradle ZIP checksum mismatch' }
+          $upstream = 'https://raw.githubusercontent.com/gradle/gradle/0dd6ee0b627383856db81ba6635c3fc6718160ce'
+          Invoke-WebRequest -Uri "$upstream/gradle/wrapper/gradle-wrapper.jar" -OutFile $jar
+          if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8') { throw 'Gradle wrapper checksum mismatch' }
+          Invoke-WebRequest -Uri "$upstream/gradlew.bat" -OutFile $bat
+          "DSU_FIXTURE_GRADLE_SOURCE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Zero-capability AppContainer offline boundary and real Git fixture
         id: native-git-fixture
-        timeout-minutes: 12
+        timeout-minutes: 18
         shell: pwsh
         run: |
           $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
