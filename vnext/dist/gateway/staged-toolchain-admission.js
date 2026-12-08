@@ -11,7 +11,7 @@ const crypto = require('crypto');
 const profiles = Object.freeze({
     flutter_analyze: 'local:run_tests', flutter_test: 'local:run_tests',
     flutter_build_apk_debug: 'local:build_project', flutter_pub_get_offline: 'local:build_project',
-    dart_analyze: 'local:run_tests', dart_test: 'local:run_tests', dart_format_check: 'local:run_tests',
+    dart_pub_get_offline: 'local:build_project', dart_analyze: 'local:run_tests', dart_test: 'local:run_tests', dart_format_check: 'local:run_tests',
     gradle_test: 'local:run_tests', gradle_assemble_debug: 'local:build_project',
     npm_test: 'local:run_tests', npm_build: 'local:build_project', npm_ci_offline: 'local:build_project',
     node_version: 'local:run_tests', python_pytest: 'local:run_tests', python_version: 'local:run_tests',

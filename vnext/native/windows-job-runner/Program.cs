@@ -108,7 +108,7 @@ internal static class Program
             ["PUB_CACHE"]=DirectDirectory(Path.Combine(cache,"pub")),["GRADLE_USER_HOME"]=DirectDirectory(Path.Combine(cache,"gradle")),
             ["NPM_CONFIG_CACHE"]=DirectDirectory(Path.Combine(cache,"npm")),
             ["PIP_CACHE_DIR"]=DirectDirectory(Path.Combine(cache,"pip")),
-            ["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",["NPM_CONFIG_OFFLINE"]="true",["PIP_NO_INDEX"]="1"
+            ["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",["DART_SUPPRESS_ANALYTICS"]="true",["NPM_CONFIG_OFFLINE"]="true",["PIP_NO_INDEX"]="1"
         };
         // The official npm.cmd launches Node for npm-prefix.js and npm-cli.js.
         // Avoid Node loader ancestor realpath probes under the restricted identity.

@@ -153,7 +153,7 @@ jobs:
           - os: windows-11-arm
             arch: arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: vnext
@@ -258,6 +258,32 @@ jobs:
           if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8') { throw 'Gradle wrapper checksum mismatch' }
           Invoke-WebRequest -Uri "$upstream/gradlew.bat" -OutFile $bat
           "DSU_FIXTURE_GRADLE_SOURCE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare fixed native Dart SDK on trusted host
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-dart-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $arch = $env:EXPECTED_ARCH
+          if ($arch -notin @('x64','arm64')) { throw 'Unsupported Dart architecture' }
+          $name = "dartsdk-windows-$arch-release.zip"
+          $uri = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.11.5/sdk/$name"
+          $zip = Join-Path $root $name
+          # Official checksum sidecar: fail closed if absent/invalid. The
+          # checksum is independently pinned in a future release manifest,
+          # not asserted to have been reviewed before this hosted run.
+          $sidecar = (Invoke-WebRequest -Uri "$uri.sha256").Content
+          if ($sidecar -notmatch '^\s*([a-fA-F0-9]{64})(?:\s+\*?[^\r\n]+)?\s*$') { throw 'Dart checksum sidecar invalid' }
+          $expected = $Matches[1].ToLowerInvariant()
+          Invoke-WebRequest -Uri $uri -OutFile $zip
+          if ((Get-Item -LiteralPath $zip).Length -gt 512MB -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Dart SDK checksum or size mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          $sdk = Join-Path $root 'dart-sdk'
+          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'bin\dart.exe') -PathType Leaf)) { throw 'Native Dart SDK unavailable' }
+          "DSU_FIXTURE_DART_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_DART_ARCHIVE_VERIFIED $arch $expected"
       - name: Zero-capability AppContainer offline boundary and real Git fixture
         id: native-git-fixture
         timeout-minutes: 18

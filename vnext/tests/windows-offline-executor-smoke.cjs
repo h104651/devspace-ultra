@@ -598,6 +598,39 @@ async function main() {
   }
   console.log('STAGED_TOOLCHAIN_ARTIFACT PASS',process.arch);
   });
+  await verify('STAGED_DART_FIXTURE',async()=>{
+    const fs=require('node:fs'),canon=p=>fs.realpathSync(p);
+    const offline=canon(path.join(root,'offline-context')),workspace=canon(path.join(offline,'work'));
+    const dart=require('./windows-staged-dart-fixture.cjs').stageDartFixture(offline,workspace);
+    const fence=path.join(root,'protected','dart-fence'),spool=path.join(root,'protected','dart-spool');
+    fs.mkdirSync(fence);fs.mkdirSync(spool);
+    const {executeStagedToolchainProfile}=require('../scripts/execute-staged-toolchain');
+    const {readPublishedStagedArtifact}=require('../scripts/staged-artifact-spool');
+    const policy={projectId:'dart-fixture',root:offline,protectedFenceDirectory:canon(fence),protectedArtifactDirectory:canon(spool),
+      toolDirectories:[dart.toolDirectory],planner:{tools:{dart:dart.dart},profiles:['dart_pub_get_offline','dart_analyze','dart_format_check'],
+        workingRelativePath:'dart-fixture',allowDependencyMutation:true},approvedArtifacts:{dart_pub_get_offline:['dart-fixture/pubspec.lock']}};
+    const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    const run=profileId=>executeStagedToolchainProfile({projectId:'dart-fixture',profileId},policy,executor);
+    const pub=await run('dart_pub_get_offline');
+    assert.equal(pub.exitCode,0);assert.equal(pub.artifacts.length,1);
+    const exported=readPublishedStagedArtifact(canon(spool),pub.artifactReceipt,0);
+    const lock=dart.verifyPub(exported);
+    const analyze=await run('dart_analyze');
+    assert.equal(analyze.exitCode,0);assert.match(analyze.stdout,/No issues found!/);
+    const format=await run('dart_format_check');
+    assert.equal(format.exitCode,0);assert.match(format.stdout,/0 changed/);
+    dart.verifyUnchanged(lock);
+    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+    // Negative write test: use the already staged native Node probe, not
+    // user-controlled Dart code or a host-side permission simulation.
+    const node=canon(path.join(offline,'tools','node.exe'));
+    const denied=await executor.runStagedToolchainCandidate(node,['-e',
+      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DART_SDK_WRITE_DENIED')}",
+      path.join(dart.destination,'write-denied.txt')],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
+    assert.match(denied.stdout,/DART_SDK_WRITE_DENIED/);
+    assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
+    console.log('PHASE4_REAL_DART_OFFLINE_PUB_ANALYZE_FORMAT PASS',process.arch);
+  });
   assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);
 }

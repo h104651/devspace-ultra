@@ -13,6 +13,7 @@ const PROFILES = {
   flutter_test: { tool: 'flutter', group: 'test', args: ['test', '--no-pub'], timeoutMs: 1800000 },
   flutter_build_apk_debug: { tool: 'flutter', group: 'build', args: ['build', 'apk', '--debug', '--no-pub'], timeoutMs: 3600000 },
   flutter_pub_get_offline: { tool: 'flutter', group: 'build', args: ['pub', 'get', '--offline'], timeoutMs: 600000, dependencyMutation: true },
+  dart_pub_get_offline: { tool: 'dart', group: 'build', args: ['pub', 'get', '--offline'], timeoutMs: 600000, dependencyMutation: true },
   dart_analyze: { tool: 'dart', group: 'test', args: ['analyze'], timeoutMs: 600000 },
   dart_test: { tool: 'dart', group: 'test', args: ['test'], timeoutMs: 1800000 },
   dart_format_check: { tool: 'dart', group: 'test', args: ['format', '--output=none', '--set-exit-if-changed', '.'], timeoutMs: 600000 },

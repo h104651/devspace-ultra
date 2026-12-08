@@ -85,6 +85,14 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       const p=planOfflineRunners({tools,profiles:['npm_ci_offline','flutter_pub_get_offline'],allowDependencyMutation:true});
       assert.deepStrictEqual(p.commands.build.npm_ci_offline.args,['ci','--offline','--ignore-scripts','--no-audit','--no-fund']);
       assert.ok(p.selections.every(s=>s.dependencyMutation));
+      assert.throws(()=>planOfflineRunners({tools,profiles:['dart_pub_get_offline']}),/Dependency mutation/);
+      const dart=planOfflineRunners({tools,profiles:['dart_pub_get_offline','dart_analyze','dart_format_check'],allowDependencyMutation:true,workingRelativePath:'dart-fixture'});
+      assert.deepStrictEqual(dart.commands.build.dart_pub_get_offline.args,['pub','get','--offline']);
+      assert.strictEqual(dart.commands.build.dart_pub_get_offline.workingRelativePath,'dart-fixture');
+      assert.deepStrictEqual(dart.commands.test.dart_analyze.args,['analyze']);
+      assert.deepStrictEqual(dart.commands.test.dart_format_check.args,['format','--output=none','--set-exit-if-changed','.']);
+      assert.strictEqual(dart.selections[0].dependencyMutation,true);
+      assert.strictEqual(dart.activationAuthorized,false);
     },
     () => {
       for(const id of ['__proto__','constructor','git_push','flutter_build_aab','flutter_build_apk_release','adb_shell','pip_install','npm_arbitrary'])
