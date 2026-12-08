@@ -101,9 +101,17 @@ internal static class FlutterHostedPreparation {
             NativePe(Path.Combine(dartRoot,"bin","dart.exe"),arch);
             Require(File.ReadAllText(Path.Combine(dartRoot,"version")).Trim()==DartVersion,"Native ARM64 Dart version mismatch");
             File.WriteAllText(Path.Combine(cache,"engine-dart-sdk.stamp"),Engine+Environment.NewLine,System.Text.Encoding.ASCII);
-            // Force a fresh tool package configuration and snapshot.
-            string oldConfig=Path.Combine(sdk,"packages","flutter_tools",".dart_tool");
-            if(Directory.Exists(oldConfig)) {Direct(oldConfig);Directory.Delete(oldConfig,true);}
+        }
+        // On both architectures, the archive may embed paths from the
+        // publisher's build machine. Rebuild in the final protected layout.
+        string oldConfig=Path.Combine(sdk,"packages","flutter_tools",".dart_tool");
+        if(Directory.Exists(oldConfig)) {Direct(oldConfig);Directory.Delete(oldConfig,true);}
+        foreach(string name in new[]{"flutter_tools.snapshot","flutter_tools.stamp"}) {
+            string file=Path.Combine(cache,name);
+            if(File.Exists(file)) {
+                Require((File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Unexpected snapshot reparse point");
+                File.Delete(file);
+            }
         }
         string dart=Path.Combine(cache,"dart-sdk","bin","dart.exe");
         NativePe(dart,arch);
@@ -132,18 +140,41 @@ internal static class FlutterHostedPreparation {
             ["TEMP"]=scratch,["TMP"]=scratch,["PUB_CACHE"]=pub,["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",
             ["DART_SUPPRESS_ANALYTICS"]="true",["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_TERMINAL_PROMPT"]="0"
         }) psi.Environment[pair.Key]=pair.Value;
-        using(var proc=Process.Start(psi)??throw new InvalidOperationException("Flutter host bootstrap launch")) {
-            if(!proc.WaitForExit(300000)) {
-                proc.Kill(true);
-                Require(proc.WaitForExit(10000),"Flutter bootstrap termination unverified");
-                throw new TimeoutException("Flutter host bootstrap timed out");
-            }
-            Require(proc.ExitCode==0,"Flutter host bootstrap failed");
-        }
+        RunTrusted(psi,"Flutter host bootstrap");
+        // Warm only universal engine artifacts and a fixed, benign fixture.
+        // Never run project tests or user-supplied project code on the host.
+        psi.Arguments="/d /s /v:off /c \"\""+flutter+"\" --no-version-check --suppress-analytics precache --universal\"";
+        RunTrusted(psi,"Flutter universal precache");
+        string offline=Path.GetDirectoryName(Path.GetDirectoryName(sdk)!)!;
+        string work=Path.Combine(offline,"work","flutter-fixture"),projectPub=Path.Combine(offline,"cache","pub");
+        Directory.CreateDirectory(work);Direct(work);Direct(projectPub);
+        Directory.CreateDirectory(Path.Combine(work,"lib"));
+        File.WriteAllText(Path.Combine(work,"pubspec.yaml"),"name: dsu_flutter_fixture\nversion: 1.0.0\npublish_to: none\nenvironment:\n  sdk: '>=3.12.0 <4.0.0'\ndependencies:\n  flutter:\n    sdk: flutter\n");
+        File.WriteAllText(Path.Combine(work,"lib","fixture.dart"),"import 'package:flutter/widgets.dart';\n\nWidget fixture() => const SizedBox(width: 42);\n");
+        psi.WorkingDirectory=work;
+        psi.Environment["PUB_CACHE"]=projectPub;
+        psi.Arguments="/d /s /v:off /c \"\""+flutter+"\" --no-version-check --suppress-analytics pub get\"";
+        RunTrusted(psi,"Flutter fixture dependency prewarm");
+        string lockFile=Path.Combine(work,"pubspec.lock"),configDir=Path.Combine(work,".dart_tool");
+        Require(File.Exists(lockFile)&&File.Exists(Path.Combine(configDir,"package_config.json")),"Host fixture dependency output missing");
+        File.Copy(lockFile,Path.Combine(protectedRoot,"flutter-fixture-expected.lock"));
+        File.Delete(lockFile);Direct(configDir);Directory.Delete(configDir,true);
         NativePe(dart,arch);
+        string tester=Path.Combine(cache,"artifacts","engine",arch==Architecture.Arm64?"windows-arm64":"windows-x64","flutter_tester.exe");
+        NativePe(tester,arch);
         Require(File.ReadAllText(Path.Combine(cache,"dart-sdk","version")).Trim()==DartVersion,"Dart version changed after bootstrap");
         Require(File.ReadAllText(Path.Combine(cache,"engine-dart-sdk.stamp")).Trim()==Engine,"Dart engine stamp changed");
         Require(File.Exists(Path.Combine(cache,"flutter_tools.snapshot")),"Fresh tool snapshot missing");
         Console.WriteLine("PHASE4_FLUTTER_TRUSTED_HOST_PREPARED "+arch.ToString().ToLowerInvariant());
+    }
+    static void RunTrusted(ProcessStartInfo psi,string label) {
+        using(var proc=Process.Start(psi)??throw new InvalidOperationException(label+" launch")) {
+            if(!proc.WaitForExit(300000)) {
+                proc.Kill(true);
+                Require(proc.WaitForExit(10000),"Flutter bootstrap termination unverified");
+                throw new TimeoutException(label+" timed out");
+            }
+            Require(proc.ExitCode==0,label+" failed");
+        }
     }
 }

@@ -315,7 +315,11 @@ jobs:
           "DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256=$sha" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_FLUTTER_ARM64_ENGINE_DART_OBJECT_VERIFIED $length $sha"
       - name: Pure Flutter snapshot contract checks
-        run: node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
+        run: |
+          node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter snapshot contract failed' }
+          node -r ts-node/register tests/unit/flutter-project-profile.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter project profile contract failed' }
       - name: Zero-capability AppContainer offline boundary and real Git fixture
         id: native-git-fixture
         timeout-minutes: 30
