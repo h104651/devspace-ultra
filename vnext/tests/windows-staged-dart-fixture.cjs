@@ -3,11 +3,10 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 const VERSION='3.11.5';
 function stageDartFixture(offline,workspace) {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  assert.equal(process.platform,'win32');
+  assertAuthorizedAcceptanceEnv();
   assert.ok(['x64','arm64'].includes(process.arch));
   const canon=p=>fs.realpathSync(p),home=process.env.DSU_FIXTURE_DART_ROOT;
   assert.ok(home&&path.isAbsolute(home));

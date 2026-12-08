@@ -6,10 +6,9 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 function stageNpmCiFixture(workspace,npmSource,offline) {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  assert.equal(process.platform,'win32');
+  assertAuthorizedAcceptanceEnv();
   const source=path.join(workspace,'fixture-dep-source');
   const archives=path.join(workspace,'fixture-deps');
   fs.mkdirSync(source);fs.mkdirSync(archives);
@@ -20,13 +19,15 @@ function stageNpmCiFixture(workspace,npmSource,offline) {
   fs.writeFileSync(path.join(source,'forbidden.cjs'),"require('node:fs').writeFileSync('lifecycle-ran.txt','forbidden',{flag:'wx'});\n",{flag:'wx'});
   const cache=path.join(offline,'cache','npm');
   const home=path.join(offline,'cache','home');
-  const config=path.join(home,'fixture-empty-npmrc');
-  fs.writeFileSync(config,'',{flag:'wx'});
+  const userConfig=path.join(home,'fixture-user-npmrc');
+  const globalConfig=path.join(home,'fixture-global-npmrc');
+  fs.writeFileSync(userConfig,'',{flag:'wx'});
+  fs.writeFileSync(globalConfig,'',{flag:'wx'});
   const env={SystemRoot:process.env.SystemRoot,WINDIR:process.env.WINDIR,
     PATH:path.dirname(process.execPath)+';'+path.join(process.env.SystemRoot,'System32'),
     HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,
     TEMP:path.join(offline,'temp'),TMP:path.join(offline,'temp'),NPM_CONFIG_CACHE:cache,
-    NPM_CONFIG_USERCONFIG:config,NPM_CONFIG_GLOBALCONFIG:config,NPM_CONFIG_OFFLINE:'true'};
+    NPM_CONFIG_USERCONFIG:userConfig,NPM_CONFIG_GLOBALCONFIG:globalConfig,NPM_CONFIG_OFFLINE:'true'};
   execFileSync(process.execPath,[path.join(npmSource,'bin','npm-cli.js'),'pack','--offline','--ignore-scripts','--pack-destination',archives],
     {cwd:source,env,timeout:15000,windowsHide:true,stdio:'pipe'});
   const archive=path.join(archives,name+'-'+version+'.tgz');

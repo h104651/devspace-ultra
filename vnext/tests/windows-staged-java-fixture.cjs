@@ -5,11 +5,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 const PINNED_VERSION='21.0.11';
 function stageJavaFixture(offline) {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  assert.equal(process.platform,'win32');
+  assertAuthorizedAcceptanceEnv();
   assert.ok(['x64','arm64'].includes(process.arch));
   const canon=p=>fs.realpathSync(p);
   const home=process.env.DSU_FIXTURE_JAVA_HOME;

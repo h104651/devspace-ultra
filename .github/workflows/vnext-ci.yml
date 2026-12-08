@@ -274,7 +274,7 @@ jobs:
           # Official checksum sidecar: fail closed if absent/invalid. The
           # checksum is independently pinned in a future release manifest,
           # not asserted to have been reviewed before this hosted run.
-          $sidecar = (Invoke-WebRequest -Uri "$uri.sha256").Content
+          $sidecar = (Invoke-WebRequest -Uri "$uri.sha256sum").Content
           if ($sidecar -notmatch '^\s*([a-fA-F0-9]{64})(?:\s+\*?[^\r\n]+)?\s*$') { throw 'Dart checksum sidecar invalid' }
           $expected = $Matches[1].ToLowerInvariant()
           Invoke-WebRequest -Uri $uri -OutFile $zip
@@ -325,15 +325,15 @@ jobs:
           $pkgs = @($xml.SelectNodes("//*[local-name()='remotePackage' and @path='platform-tools']"))
           $pinned = @($pkgs | Where-Object { $_.revision.major -eq '37' -and $_.revision.minor -eq '0' -and $_.revision.micro -eq '3' })
           if ($pinned.Count -ne 1) { throw 'Pinned Android Platform-Tools metadata unavailable' }
-          $windows = @($pinned[0].archives.archive | Where-Object { $_.'host-os' -eq 'windows' -and $_.complete.url -eq 'platform-tools_r37.0.3-windows.zip' })
+          $windows = @($pinned[0].archives.archive | Where-Object { $_.'host-os' -eq 'windows' -and $_.complete.url -eq 'platform-tools_r37.0.3-win.zip' })
           if ($windows.Count -ne 1) { throw 'Pinned Windows Platform-Tools archive ambiguous or unavailable' }
           $expected = [string]$windows[0].complete.checksum
           $length = [long]$windows[0].complete.size
           if ($expected -notmatch '^[a-fA-F0-9]{40}$' -or $length -le 0 -or $length -gt 128MB) { throw 'Android publisher archive metadata invalid' }
           $root = Join-Path $env:RUNNER_TEMP ('dsu-android-' + [Guid]::NewGuid().ToString('N'))
           New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
-          $zip = Join-Path $root 'platform-tools_r37.0.3-windows.zip'
-          Invoke-WebRequest -Uri ($base + 'platform-tools_r37.0.3-windows.zip') -OutFile $zip -ErrorAction Stop
+          $zip = Join-Path $root 'platform-tools_r37.0.3-win.zip'
+          Invoke-WebRequest -Uri ($base + 'platform-tools_r37.0.3-win.zip') -OutFile $zip -ErrorAction Stop
           if ((Get-Item -LiteralPath $zip).Length -ne $length -or (Get-FileHash -LiteralPath $zip -Algorithm SHA1).Hash.ToLowerInvariant() -ne $expected.ToLowerInvariant()) { throw 'Android archive publisher checksum mismatch' }
           $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           # Extract only four exact entries, not arbitrary paths in the archive.

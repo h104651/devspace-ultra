@@ -5,6 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {pathToFileURL}=require('node:url');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 const VERSION='9.9.3';
 const ZIP_SHA='4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b';
 const JAR_SHA='621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8';
@@ -17,9 +18,7 @@ function verifiedCopy(source,dest,sha,maxBytes) {
   fs.writeFileSync(dest,bytes,{flag:'wx'});
 }
 function stageGradleFixture(offline,workspace,jdk,port) {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  assert.equal(process.platform,'win32');
+  assertAuthorizedAcceptanceEnv();
   const src=process.env.DSU_FIXTURE_GRADLE_SOURCE;
   assert.ok(src&&path.isAbsolute(src));
   assert.ok(Number.isInteger(Number(port))&&Number(port)>0&&Number(port)<=65535);
@@ -64,7 +63,7 @@ function stageGradleFixture(offline,workspace,jdk,port) {
     '    boolean denied=false;',
     '    try (Socket socket=new Socket()) { socket.connect(new InetSocketAddress("127.0.0.1",Integer.parseInt(args[2])),1000); } catch (IOException e) { denied=true; }',
     '    if (!denied) throw new AssertionError("loopback allowed");',
-    '    Files.writeString(Path.of("gradle-test-result.json"),"{\"schemaVersion\":1,\"tests\":4,\"passed\":4,\"failed\":0}",StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);',
+    '    Files.writeString(Path.of("gradle-test-result.json"),"{\\"schemaVersion\\":1,\\"tests\\":4,\\"passed\\":4,\\"failed\\":0}",StandardOpenOption.CREATE_NEW,StandardOpenOption.WRITE);',
     '  }','}'
   ].join('\n'),{flag:'wx'});
   // The built-in Java plugin compiles real code. A JavaExec assertion task

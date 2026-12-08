@@ -4,10 +4,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const crypto=require('node:crypto');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 function stagePythonFixture(offline,workspace,port) {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
-  assert.equal(process.platform,'win32');
+  assertAuthorizedAcceptanceEnv();
   const sourceExe=process.env.DSU_FIXTURE_PYTHON_EXE;
   const packages=process.env.DSU_FIXTURE_PYTHON_PACKAGES;
   const version=process.env.DSU_FIXTURE_PYTHON_VERSION;

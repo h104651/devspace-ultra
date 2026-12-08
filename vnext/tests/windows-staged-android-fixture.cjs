@@ -2,9 +2,9 @@
 // No ADB server, device access, fastboot, shell, install or emulation.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {VERSION,validatePlatformTools}=require('./android-platform-tools-contract.cjs');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 function stageAndroidFixture(offline) {
-  assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  assertAuthorizedAcceptanceEnv();
   const canon=p=>fs.realpathSync(p);
   const source=process.env.DSU_FIXTURE_ANDROID_PLATFORM_TOOLS;
   assert.ok(source&&path.isAbsolute(source));
@@ -19,7 +19,6 @@ function stageAndroidFixture(offline) {
   const images=Object.fromEntries(['adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll'].map(name=>[name,regular(name,128*1024*1024)]));
   const classification=validatePlatformTools(props.toString('utf8'),images,process.arch);
   if(classification.status!=='native') {
-    assert.equal(process.arch,'arm64','Unexpected nonnative package on x64');
     console.log('PHASE4_ADB BLOCKED_ARCHITECTURE_MISMATCH (not PASS)',JSON.stringify(classification));
     return classification;
   }

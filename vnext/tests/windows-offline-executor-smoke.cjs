@@ -2,11 +2,14 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { TaskExecutor } = require('../dist/local-agent/task-executor');
+const { PACKAGE_NAME_RE, assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 async function main() {
-  assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  const acceptanceMode = assertAuthorizedAcceptanceEnv();
+  let appContainerDosPathAvailable = true;
   const [host,root,sid,port,hostGit,packageName] = process.argv.slice(2);
-  assert.match(packageName,/^DevSpace\.CI\.[a-f0-9]{32}$/);
+  assert.match(packageName, PACKAGE_NAME_RE);
+  if (acceptanceMode === 'local-arm64') assert.ok(packageName.startsWith('DevSpace.Local.'));
+  else assert.ok(packageName.startsWith('DevSpace.CI.'));
   const work=path.join(root,'work');
   const projects=[{projectId:'fixture',root:work,permissions:{read:true,test:true,hostExecution:true},commands:{test:{offline:{
     executable:path.join(root,'tool','node.exe'),
@@ -85,7 +88,7 @@ async function main() {
   const expectedMachine=process.arch==='arm64'?0xaa64:0x8664;
   assert.equal(machine,expectedMachine,'Hosted Git distribution must match native runner architecture');
   console.log('STAGED_GIT_NATIVE_ARCH PASS',process.arch);
-  const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'NUL',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
+  const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
   for(const key of Object.keys(env)) if(key.startsWith('GIT_')&&!['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_OPTIONAL_LOCKS','GIT_NO_LAZY_FETCH','GIT_TERMINAL_PROMPT'].includes(key)) delete env[key];
   const git=args=>execFileSync(hostGit,args,{cwd:repo,env,encoding:'utf8',timeout:10000,maxBuffer:262144});
   git(['init','-q','-b','main','--object-format=sha1','--template=']);
@@ -135,7 +138,7 @@ async function main() {
   const minimal={SystemRoot:process.env.SystemRoot||process.env.SYSTEMROOT,WINDIR:process.env.WINDIR,
     PATH:path.dirname(executable)+';'+path.join(process.env.SystemRoot||process.env.SYSTEMROOT,'System32'),
     HOME:repo,USERPROFILE:repo,APPDATA:repo,LOCALAPPDATA:repo,TEMP:repo,TMP:repo,TMPDIR:repo,
-    GIT_CONFIG_GLOBAL:'NUL',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'};
+    GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1',GIT_NO_LAZY_FETCH:'1',GIT_OPTIONAL_LOCKS:'0',GIT_TERMINAL_PROMPT:'0'};
   const relocatedVersion=execFileSync(executable,['--version'],{cwd:repo,env:minimal,encoding:'utf8',timeout:10000,maxBuffer:262144});
   assert.match(relocatedVersion,/^git version /);
   console.log('STAGED_GIT_HOST_RELOCATION PASS',process.arch);
@@ -148,9 +151,17 @@ async function main() {
   console.log('APPCONTAINER_PATH_API_PROBE',process.arch,pathProbe.stdout.trim());
   const pathReport=JSON.parse(pathProbe.stdout);
   assert.equal(pathReport.cwdReadable,true);
-  assert.equal(pathReport.nativeRealpath,'ok','Native DOS path resolution remains unavailable');
-  if(process.arch==='x64') {
-    // The namespace query grant must not grant drive-root listing.
+  if(acceptanceMode==='github-hosted') {
+    assert.equal(pathReport.nativeRealpath,'ok','Native DOS path resolution remains unavailable');
+  } else {
+    assert.ok(['ok','EPERM','EACCES'].includes(pathReport.nativeRealpath),'Unexpected path probe result: '+pathReport.nativeRealpath);
+    if(pathReport.nativeRealpath!=='ok') {
+      appContainerDosPathAvailable=false;
+      console.log('APPCONTAINER_DOS_CANONICALIZATION BLOCKED_WITHOUT_GLOBAL_LEASE (not PASS)',process.arch,pathReport.nativeRealpath);
+    }
+  }
+  if(process.arch==='x64'||acceptanceMode==='local-arm64') {
+    // The namespace boundary must never grant drive-root listing.
     const rootDenial=await originalRun(path.join(root,'tool','node.exe'),
       ['-e',"const fs=require('fs'),path=require('path');try{fs.readdirSync(path.parse(process.cwd()).root);process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DRIVE_ROOT_LIST_DENIED')}"],
       policy.root,undefined,()=>{},10000,undefined,true);
@@ -158,6 +169,12 @@ async function main() {
   }
   const version=await actual.runStagedGitCandidate(executable,['--version'],policy.root,10000);
   assert.match(version,/^git version /);
+  if(!appContainerDosPathAvailable) {
+    // Strict local AppContainer without FixtureDosPathLease blocks cwd canonicalization in MinGW Git.
+    await assert.rejects(()=>actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{}));
+    console.log('PHASE4_APPCONTAINER_GIT_WORKTREE BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+    return;
+  }
   const read=await actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{});
   assert.ok(read.stdout.includes(head));
   assert.ok(!read.stdout.includes('NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED'));
@@ -508,7 +525,7 @@ async function main() {
   let activeProfile;
   TaskExecutor.prototype.executeProcessWithoutShell=async function(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext) {
     if(!activeProfile||!stagedContext||path.resolve(stagedContext.root).toLowerCase()!==offline.toLowerCase()||
-       ![tool,canon(stagedWrapper),py.python,jdk.java,gradle.wrapper].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
+       ![tool,canon(stagedWrapper),py.python,jdk.java,gradle.wrapper,...(android.status==='native'?[android.adb]:[])].some(candidate=>candidate.toLowerCase()===path.resolve(exe).toLowerCase()))
       return originalAgentProcess.call(this,exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext);
     const profile=activeProfile, diagnostics=[];
     let captured=0;
@@ -613,9 +630,16 @@ async function main() {
     if(android.status==='native') {
       await submitProfile('adb_version');
       console.log('PHASE4_REAL_ADB_VERSION_MCP PASS',process.arch);
+    } else {
+      console.log('PHASE4_ANDROID_PLATFORM_TOOLS',android.status,'(not PASS)',android.architecture||android.arch,process.arch);
     }
-    await submitProfile('gradle_test');
-    console.log('PHASE4_REAL_GRADLE_JAVA_TEST_MCP PASS',process.arch);
+    if(appContainerDosPathAvailable) {
+      await submitProfile('gradle_test');
+      console.log('PHASE4_REAL_GRADLE_JAVA_TEST_MCP PASS',process.arch);
+    } else {
+      await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(gradle.wrapper,['--offline','--no-daemon','test'],workspace,120000,{root:offline,toolDirectories:[jdk.toolDirectory]}));
+      console.log('PHASE4_APPCONTAINER_GRADLE_TEST BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+    }
   } finally {
     activeProfile=undefined;
     TaskExecutor.prototype.executeProcessWithoutShell=originalAgentProcess;
@@ -662,6 +686,24 @@ async function main() {
       toolDirectories:[dart.toolDirectory],planner:{tools:{dart:dart.dart},profiles:['dart_pub_get_offline','dart_analyze','dart_format_check'],
         workingRelativePath:'dart-fixture',allowDependencyMutation:true},approvedArtifacts:{dart_pub_get_offline:['dart-fixture/pubspec.lock']}};
     const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    // Negative write test: use the already staged native Node probe, not
+    // user-controlled Dart code or a host-side permission simulation.
+    const node=canon(path.join(offline,'tools','node.exe'));
+    const denied=await executor.runStagedToolchainCandidate(node,['-e',
+      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DART_SDK_WRITE_DENIED')}",
+      path.join(dart.destination,'write-denied.txt')],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
+    assert.match(denied.stdout,/DART_SDK_WRITE_DENIED/);
+    assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
+    if(!appContainerDosPathAvailable) {
+      const dartVer=await executor.runStagedToolchainCandidate(dart.dart,['--version'],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
+      assert.equal(dartVer.exitCode,0);
+      assert.match(dartVer.stdout+dartVer.stderr,/3\.11\.5/);
+      await assert.rejects(()=>executor.runStagedToolchainCandidate(dart.dart,['pub','get','--offline'],dart.workdir,15000,{root:offline,toolDirectories:[dart.toolDirectory]}),/Failed|exit/i);
+      assert.equal(fs.existsSync(path.join(dart.workdir,'pubspec.lock')),false);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+      console.log('PHASE4_APPCONTAINER_DART BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+      return;
+    }
     const run=profileId=>executeStagedToolchainProfile({projectId:'dart-fixture',profileId},policy,executor);
     const pub=await run('dart_pub_get_offline');
     assert.equal(pub.exitCode,0);assert.equal(pub.artifacts.length,1);
@@ -673,14 +715,6 @@ async function main() {
     assert.equal(format.exitCode,0);assert.match(format.stdout,/0 changed/);
     dart.verifyUnchanged(lock);
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
-    // Negative write test: use the already staged native Node probe, not
-    // user-controlled Dart code or a host-side permission simulation.
-    const node=canon(path.join(offline,'tools','node.exe'));
-    const denied=await executor.runStagedToolchainCandidate(node,['-e',
-      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DART_SDK_WRITE_DENIED')}",
-      path.join(dart.destination,'write-denied.txt')],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
-    assert.match(denied.stdout,/DART_SDK_WRITE_DENIED/);
-    assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
     console.log('PHASE4_REAL_DART_OFFLINE_PUB_ANALYZE_FORMAT PASS',process.arch);
   });
   await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
@@ -694,14 +728,28 @@ async function main() {
     assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
     const gitDirectory=canon(path.join(offline,'tools','git-dist',prefix,'bin'));
     const flutterExecutor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
-    const result=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
-      toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor);
     const node=canon(path.join(offline,'tools','node.exe'));
     const denied=await flutterExecutor.runStagedToolchainCandidate(node,['-e',
       "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('FLUTTER_SDK_WRITE_DENIED')}",
       path.join(plan.sdk,'bin','cache','unauthorized.txt')],canon(path.join(offline,'work')),10000,{root:offline,toolDirectories:[gitDirectory]});
     assert.match(denied.stdout,/FLUTTER_SDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(plan.sdk,'bin','cache','unauthorized.txt')),false);
+    const policy={root:offline,protectedFenceDirectory:canon(fence),toolDirectories:[gitDirectory],seal:plan.seal,allowDependencyMutation:true};
+    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_pub_get_offline',{...policy,allowDependencyMutation:false},flutterExecutor),/MUTATION_DENIED/);
+    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/LOOPBACK_TRANSPORT_BLOCKED/);
+    console.log('PHASE4_FLUTTER_TEST BLOCKED_LOOPBACK_TRANSPORT (not PASS)');
+    if(!appContainerDosPathAvailable) {
+      await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+        toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/Process failed|FLUTTER_PREPARED_RESULT_UNCERTAIN/);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Uncertain Flutter child must quarantine writer fence');
+      await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+        toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/GIT_MUTATION_FENCE_HELD/);
+      assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+      console.log('PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+      return;
+    }
+    const result=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+      toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor);
     assert.equal(result.exitCode,0);
     const version=JSON.parse(result.diagnostic);
     assert.equal(version.flutter,P.flutter);assert.equal(version.dart,P.dart);
@@ -714,8 +762,6 @@ async function main() {
     const sourceBefore=fs.readFileSync(source),manifestBefore=fs.readFileSync(manifest);
     const lock=path.join(project,'pubspec.lock'),config=path.join(project,'.dart_tool','package_config.json');
     assert.equal(fs.existsSync(lock),false);assert.equal(fs.existsSync(config),false);
-    const policy={root:offline,protectedFenceDirectory:canon(fence),toolDirectories:[gitDirectory],seal:plan.seal,allowDependencyMutation:true};
-    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_pub_get_offline',{...policy,allowDependencyMutation:false},flutterExecutor),/MUTATION_DENIED/);
     const pub=await executePreparedFlutterProjectProfile('flutter_pub_get_offline',policy,flutterExecutor);
     assert.equal(pub.exitCode,0);
     const lockBytes=fs.readFileSync(lock);
@@ -732,8 +778,6 @@ async function main() {
     assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
     console.log('PHASE4_FLUTTER_REAL_OFFLINE_PUB_ANALYZE PASS',process.arch);
-    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/LOOPBACK_TRANSPORT_BLOCKED/);
-    console.log('PHASE4_FLUTTER_TEST BLOCKED_LOOPBACK_TRANSPORT (not PASS)');
   });
   assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);

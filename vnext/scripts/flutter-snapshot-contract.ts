@@ -69,8 +69,20 @@ function verifyPackageConfig(bytes:Buffer,config:string,sdk:string,pub:string) {
     // The package URI must resolve within its declared local root.
     if(!/^(?:[a-zA-Z0-9_.-]+\/)*$/.test(item.packageUri)||
        item.packageUri.split('/').some((part:string)=>part==='..'||part==='.'))deny();
-    const packageDir=directFlutterDirectory(path.resolve(packageRoot,item.packageUri));
-    if(!within(packageRoot,packageDir))deny();
+    const resolvedPackageDir=path.resolve(packageRoot,item.packageUri);
+    if(!within(packageRoot,resolvedPackageDir))deny();
+    // Asset-only pub dependencies (such as flutter_template_images) may omit lib/ on disk.
+    for(let p=resolvedPackageDir;p!==packageRoot&&within(packageRoot,p);p=path.dirname(p)) {
+      try {
+        fs.lstatSync(p);
+        const packageDir=directFlutterDirectory(p);
+        if(!within(packageRoot,packageDir))deny();
+        break;
+      } catch (err:unknown) {
+        if((err as NodeJS.ErrnoException)?.code==='ENOENT')continue;
+        throw err;
+      }
+    }
   }
   if(!names.has('flutter_tools'))deny();
 }

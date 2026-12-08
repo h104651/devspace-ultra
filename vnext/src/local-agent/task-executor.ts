@@ -982,9 +982,15 @@ export class TaskExecutor {
       verbatim = false;
     }
     return new Promise((resolve, reject) => {
+      // WindowsJobRunner.exe is a .NET host binary that may resolve its runtime via DOTNET_ROOT.
+      // When AppContainer is active, Program.cs constructs a clean child environment block so
+      // host DOTNET_ROOT never leaks into contained tasks.
+      const spawnEnv = useJobRunner && process.env.DOTNET_ROOT && !Object.keys(env).some(k => k.toUpperCase() === 'DOTNET_ROOT')
+        ? { ...env, DOTNET_ROOT: process.env.DOTNET_ROOT }
+        : env;
       const child = spawn(launchExecutable, launchArgs, {
         cwd: launchCwd,
-        env,
+        env: spawnEnv,
         shell: false,
         windowsHide: true,
         windowsVerbatimArguments: verbatim

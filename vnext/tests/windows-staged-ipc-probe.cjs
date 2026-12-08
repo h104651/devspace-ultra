@@ -1,6 +1,7 @@
 // Fixed synthetic IPC probe. No network exemptions, external endpoints,
 // production project code, credentials or caller-selected command.
 const net=require('node:net'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const crypto=require('node:crypto');
 const marker='dsu-ipc-fixture-v1';
@@ -18,19 +19,40 @@ function exchange(address) {
 }
 function child(args,input) {
   return new Promise((resolve,reject)=>{
-    const proc=spawn(process.execPath,['--preserve-symlinks-main',__filename,...args],
-      {shell:false,windowsHide:true,stdio:['pipe','pipe','pipe']});
-    let out='',err='',overflow=false;
-    const capture=(key,b)=>{
-      if(out.length+err.length+b.length>8192){overflow=true;proc.kill();return;}
-      if(key==='out')out+=b.toString();else err+=b.toString();
+    // Avoid libuv stdio:'pipe' (\\?\pipe\uv\*), which deadlocks inside strict Windows AppContainer.
+    // Use explicit OS-inherited file handles inside the writable workspace cwd instead.
+    const prefix=path.join(process.cwd(),'.dsu-ipc-'+crypto.randomBytes(8).toString('hex'));
+    const inPath=prefix+'.in',outPath=prefix+'.out',errPath=prefix+'.err';
+    let inFd=null,outFd=null,errFd=null;
+    const cleanup=()=>{
+      for(const fd of [inFd,outFd,errFd]){if(fd!==null){try{fs.closeSync(fd);}catch{}}}
+      inFd=outFd=errFd=null;
+      for(const p of [inPath,outPath,errPath]){try{fs.rmSync(p,{force:true});}catch{}}
     };
-    proc.stdout.on('data',b=>capture('out',b));proc.stderr.on('data',b=>capture('err',b));
-    proc.stdin.on('error',()=>{});
-    proc.stdin.end(input||'');
-    const timer=setTimeout(()=>proc.kill(),5000);
-    proc.once('error',e=>{clearTimeout(timer);reject(e)});
-    proc.once('close',(code,signal)=>{clearTimeout(timer);if(code!==0||signal||overflow)reject(new Error('IPC_CHILD_FAILED '+code));else resolve(out.trim())});
+    try {
+      if(input!==undefined){fs.writeFileSync(inPath,input);inFd=fs.openSync(inPath,'r');}
+      outFd=fs.openSync(outPath,'w');errFd=fs.openSync(errPath,'w');
+    } catch(e){cleanup();reject(e);return;}
+    const proc=spawn(process.execPath,['--preserve-symlinks-main',__filename,...args],
+      {shell:false,windowsHide:true,stdio:[inFd!==null?inFd:'ignore',outFd,errFd]});
+    for(const [k,fd] of [['inFd',inFd],['outFd',outFd],['errFd',errFd]]){
+      if(fd!==null){try{fs.closeSync(fd);}catch{}}
+    }
+    inFd=outFd=errFd=null;
+    const timer=setTimeout(()=>{try{proc.kill();}catch{}},5000);
+    proc.once('error',e=>{clearTimeout(timer);cleanup();reject(e)});
+    proc.once('close',(code,signal)=>{
+      clearTimeout(timer);
+      let out='',errSize=0;
+      try {
+        const outStat=fs.statSync(outPath),errStat=fs.statSync(errPath);
+        errSize=errStat.size;
+        if(outStat.size+errSize>8192){cleanup();reject(new Error('IPC_CHILD_OVERFLOW'));return;}
+        out=fs.readFileSync(outPath,'utf8');
+      } catch(e){cleanup();reject(e);return;}
+      cleanup();
+      if(code!==0||signal)reject(new Error('IPC_CHILD_FAILED '+code));else resolve(out.trim());
+    });
   });
 }
 async function localServer(address,mode) {

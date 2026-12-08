@@ -1,0 +1,25 @@
+
+> devspace-ultra@0.3.0 test
+> npm run verify:ultra
+
+
+> devspace-ultra@0.3.0 verify:ultra
+> node --check dist/chat-swarm.js && node --check dist/chat-swarm-classic-runtime.js && node --check dist/browser-control.js && node --check dist/capability-runtime.js && node --check dist/server.js && node --check dist/cli.js && node --check dist/config.js && node --check dist/skills.js && node --check dist/user-config.js && node --check scripts/chat-swarm-classic-cdp-bootstrap.mjs && node --check scripts/browser-control-live-gate.mjs && node --check scripts/capability-git-live-gate.mjs && node --check scripts/codex-plugin-compat-live-gate.mjs && node --check scripts/blender-mcp-dual-live-gate.mjs && node --check browser-control-bridge/background.js && node --check browser-control-bridge/popup.js && node dist/chat-swarm.test.js && node dist/browser-control.test.js && node dist/capability-runtime.test.js
+
+node:internal/modules/package_json_reader:314
+  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);
+        ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@modelcontextprotocol/ext-apps' imported from C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_native_acceptance\dist\chat-swarm.js
+    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:314:9)
+    at packageResolve (node:internal/modules/esm/resolve:768:81)
+    at moduleResolve (node:internal/modules/esm/resolve:855:18)
+    at defaultResolve (node:internal/modules/esm/resolve:985:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:747:20)
+    at ModuleLoader.resolve (node:internal/modules/esm/loader:724:38)
+    at ModuleLoader.getModuleJobForImport (node:internal/modules/esm/loader:320:38)
+    at ModuleJob._link (node:internal/modules/esm/module_job:182:49) {
+  code: 'ERR_MODULE_NOT_FOUND'
+}
+
+Node.js v22.23.2

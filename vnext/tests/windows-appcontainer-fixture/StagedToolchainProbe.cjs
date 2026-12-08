@@ -1,7 +1,7 @@
 // Fixed, synthetic SDK/cache boundary probe, never remote-supplied code.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),net=require('node:net');
 const [root,portText,packageName]=process.argv.slice(2);
-assert.match(packageName,/^DevSpace\.CI\.[a-f0-9]{32}$/);
+assert.match(packageName,/^DevSpace\.(?:CI|Local)\.[a-f0-9]{32}$/);
 const checks=[];
 function equalEnv(key,expected) {
   // Windows path names are case-insensitive. Compare normalized paths without

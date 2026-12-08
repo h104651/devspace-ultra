@@ -29,7 +29,7 @@ internal static class FlutterHostedPreparation {
         Require(reader.ReadUInt32()==0x4550,"Native PE signature");
         Require(reader.ReadUInt16()==(arch==Architecture.Arm64?0xaa64:0x8664),"Native PE architecture mismatch; emulation prohibited");
     }
-    static void Unpack(string archive,string destination,string prefix,string expectedHash,long maxArchive,long maxTotal,int maxEntries) {
+    static void Unpack(string archive,string destination,string prefix,string expectedHash,long maxArchive,long maxTotal,int maxEntries,string[]? skipExactEntries=null) {
         var info=new FileInfo(archive);
         Require(info.Exists&&(info.Attributes&FileAttributes.ReparsePoint)==0&&info.Length>0&&info.Length<=maxArchive,"Archive bounds");
         Direct(destination);
@@ -43,6 +43,10 @@ internal static class FlutterHostedPreparation {
             var files=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var entry in zip.Entries) {
                 string name=entry.FullName;
+                if(skipExactEntries!=null&&skipExactEntries.Contains(name,StringComparer.Ordinal)) {
+                    Require(entry.Length>=0&&entry.Length<=1024*1024&&!name.Contains('/')&&!name.Contains('\\')&&!name.Contains(':')&&(entry.ExternalAttributes&0x400)==0,"Skipped entry denied");
+                    continue;
+                }
                 Require(name.StartsWith(prefix,StringComparison.Ordinal)&&!name.Contains('\\')&&!name.Contains(':')&&name.Length<=512,"Archive path denied");
                 string rel=name.Substring(prefix.Length).TrimEnd('/');
                 if(rel.Length==0) continue;
@@ -75,12 +79,10 @@ internal static class FlutterHostedPreparation {
     }
     public static void Prepare(string sdk,string gitBin,string protectedRoot) {
         var arch=RuntimeInformation.ProcessArchitecture;
-        Require(OperatingSystem.IsWindows()&&(arch==Architecture.X64||arch==Architecture.Arm64)&&
-            Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true"&&
-            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")=="github-hosted","Hosted native fixture required");
+        string mode=AcceptanceEnvironment.RequireAuthorizedMode(out string temp);
+        Require(arch==Architecture.X64||arch==Architecture.Arm64,"Hosted or local ARM64 architecture required");
         Direct(sdk);Direct(gitBin);Direct(protectedRoot);
         Require(!Directory.EnumerateFileSystemEntries(sdk).Any(),"Flutter SDK destination must be empty");
-        string temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")??throw new InvalidDataException("Hosted temp required"));
         Direct(temp);
         Unpack(HostedArchive("DSU_FIXTURE_FLUTTER_ARCHIVE",temp),sdk,"flutter/",ArchiveHash,3L*1024*1024*1024,8L*1024*1024*1024,250000);
         string cache=Path.Combine(sdk,"bin","cache");
@@ -97,7 +99,7 @@ internal static class FlutterHostedPreparation {
             Directory.CreateDirectory(dartRoot);
             string armHash=Environment.GetEnvironmentVariable("DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256")??"";
             Require(System.Text.RegularExpressions.Regex.IsMatch(armHash,"^[a-f0-9]{64}$"),"Observed ARM64 Dart digest required");
-            Unpack(HostedArchive("DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE",temp),dartRoot,"dart-sdk/",armHash,512L*1024*1024,2L*1024*1024*1024,50000);
+            Unpack(HostedArchive("DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE",temp),dartRoot,"dart-sdk/",armHash,512L*1024*1024,2L*1024*1024*1024,50000,new[]{"LICENSE.dart_sdk_archive.md"});
             NativePe(Path.Combine(dartRoot,"bin","dart.exe"),arch);
             Require(File.ReadAllText(Path.Combine(dartRoot,"version")).Trim()==DartVersion,"Native ARM64 Dart version mismatch");
             File.WriteAllText(Path.Combine(cache,"engine-dart-sdk.stamp"),Engine+Environment.NewLine,System.Text.Encoding.ASCII);
@@ -138,7 +140,7 @@ internal static class FlutterHostedPreparation {
             ["PROCESSOR_ARCHITECTURE"]=arch==Architecture.Arm64?"ARM64":"AMD64",
             ["PATHEXT"]=".COM;.EXE;.BAT;.CMD",["USERPROFILE"]=home,["HOME"]=home,["APPDATA"]=home,["LOCALAPPDATA"]=home,
             ["TEMP"]=scratch,["TMP"]=scratch,["PUB_CACHE"]=pub,["CI"]="true",["FLUTTER_SUPPRESS_ANALYTICS"]="true",
-            ["DART_SUPPRESS_ANALYTICS"]="true",["GIT_CONFIG_GLOBAL"]="NUL",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_TERMINAL_PROMPT"]="0"
+            ["DART_SUPPRESS_ANALYTICS"]="true",["GIT_CONFIG_GLOBAL"]="/dev/null",["GIT_CONFIG_NOSYSTEM"]="1",["GIT_TERMINAL_PROMPT"]="0"
         }) psi.Environment[pair.Key]=pair.Value;
         RunTrusted(psi,"Flutter host bootstrap");
         // Warm only universal engine artifacts and a fixed, benign fixture.

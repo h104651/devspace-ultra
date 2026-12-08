@@ -37,7 +37,7 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
   // A malformed or accidentally duplicated workflow can prevent Actions from
   // registering at all. Keep exactly one definition of each critical job.
   for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity', 'deploy-production']) {
-    ok(content.split('\n').filter(line => line === '  ' + job + ':').length === 1, 'Exactly one job: ' + job);
+    ok(content.split(/\r?\n/).filter(line => line === '  ' + job + ':').length === 1, 'Exactly one job: ' + job);
   }
   const deploymentNeeds = content.match(/^    needs: \[([^\]\r\n]+)\]$/m)?.[1].split(',').map(job => job.trim()) || [];
   for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity']) {
@@ -48,7 +48,7 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
   ok(content.includes('Native Windows Job Object process-tree fixture'), 'Native tree fixture retained');
   ok(content.includes('Verify native .NET architecture'), 'Native .NET architecture gate retained');
   // Native fixture provisioning must not duplicate or truncate workflow jobs.
-  const nativeJobs = content.split('\n').filter(line => /^  [a-z][a-z0-9-]+:$/.test(line) && !['  push:', '  pull_request:', '  workflow_dispatch:'].includes(line));
+  const nativeJobs = content.split(/\r?\n/).filter(line => /^  [a-z][a-z0-9-]+:$/.test(line) && !['  push:', '  pull_request:', '  workflow_dispatch:'].includes(line));
   ok(new Set(nativeJobs).size === nativeJobs.length, 'No duplicated workflow job definitions');
   ok(content.split('      - uses: actions/setup-python@v6').length === 2, 'Exactly one native Python setup');
   ok(content.split('      - name: Zero-capability AppContainer offline boundary and real Git fixture').length === 2, 'Exactly one native AppContainer fixture step');

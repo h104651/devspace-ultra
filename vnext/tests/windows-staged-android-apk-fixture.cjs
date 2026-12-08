@@ -3,9 +3,9 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {peArchitecture}=require('./android-platform-tools-contract.cjs');
 const {inspectFixtureApk}=require('./android-apk-contract.cjs');
+const { assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
 async function runAndroidApkFixture(root,executor) {
-  assert.equal(process.platform,'win32');assert.equal(process.env.GITHUB_ACTIONS,'true');
-  assert.equal(process.env.RUNNER_ENVIRONMENT,'github-hosted');
+  assertAuthorizedAcceptanceEnv();
   const canon=p=>fs.realpathSync(p),offline=canon(path.join(root,'offline-context'));
   const source=process.env.DSU_FIXTURE_ANDROID_BUILD_SDK;
   assert.ok(source&&path.isAbsolute(source)&&canon(source).toLowerCase()===path.resolve(source).toLowerCase());

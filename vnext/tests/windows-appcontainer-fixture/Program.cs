@@ -236,9 +236,7 @@ internal static class Program {
         Console.WriteLine("APPCONTAINER_FIXTURE_CLEANUP PASS (readonly files="+readOnly+")");
     }
     static int Main(string[] args) {
-        if(!OperatingSystem.IsWindows()||Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||
-           Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted")
-            throw new InvalidOperationException("Disposable GitHub-hosted Windows runner required.");
+        string acceptanceMode = AcceptanceEnvironment.RequireAuthorizedMode(out _);
         Require(args.Length==4 && Path.IsPathFullyQualified(args[0]) &&
             Path.GetFileName(args[0]).Equals("node.exe",StringComparison.OrdinalIgnoreCase) && File.Exists(args[0]),"CI Node executable required");
         Require(Path.IsPathFullyQualified(args[1]) && File.Exists(args[1]) && Path.GetFileName(args[1]).Equals("WindowsJobRunner.exe",StringComparison.OrdinalIgnoreCase),"Native runner required");
@@ -246,7 +244,7 @@ internal static class Program {
         Require(Path.IsPathFullyQualified(args[3]) && File.Exists(args[3]) && Path.GetFileName(args[3]).Equals("git.exe",StringComparison.OrdinalIgnoreCase),"Hosted Git executable required");
         var owner=WindowsIdentity.GetCurrent().User ?? throw new InvalidOperationException("Missing owner SID");
         string root=Directory.CreateTempSubdirectory("dsu-ac-").FullName;
-        string name="DevSpace.CI."+Guid.NewGuid().ToString("N");
+        string name=(acceptanceMode=="local-arm64"?"DevSpace.Local.":"DevSpace.CI.")+Guid.NewGuid().ToString("N");
         IntPtr sid=IntPtr.Zero;
         bool profileCreated=false,safeToRemove=true;
         var server=new TcpListener(IPAddress.Loopback,0);
@@ -260,7 +258,7 @@ internal static class Program {
             var package=new SecurityIdentifier(sid);
             // x64 hosted images have demonstrated NUL open denial. Use only
             // this short-lived fixture SID; never alter the production runner.
-            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) nulLease=FixtureNulLease.Acquire(package);
+            if(acceptanceMode=="github-hosted" && RuntimeInformation.ProcessArchitecture==Architecture.X64) nulLease=FixtureNulLease.Acquire(package);
             Protect(root,owner,package,FileSystemRights.ReadAndExecute,false);
             foreach(var item in new[]{"protected","sibling","tool","work"}) {
                 string dir=Path.Combine(root,item);
@@ -323,7 +321,7 @@ internal static class Program {
             // The previous x64 run proved native DOS canonicalization denied.
             // Scope the known query-only compatibility grant to the fresh
             // fixture SID, then repeat the entire boundary test below.
-            if(RuntimeInformation.ProcessArchitecture==Architecture.X64) dosPathLease=FixtureDosPathLease.Acquire(package,root);
+            if(acceptanceMode=="github-hosted" && RuntimeInformation.ProcessArchitecture==Architecture.X64) dosPathLease=FixtureDosPathLease.Acquire(package,root);
             // Repeat the proven boundary through the actual compiled TaskExecutor
             // and native Job Runner, without duplicating launch code in the test.
             File.Delete(Path.Combine(work,"report.json"));

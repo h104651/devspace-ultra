@@ -150,7 +150,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
       // must work without invoking a configured external diff or textconv.
       const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-git-read-'));
       try {
-        const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,
+        const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',
           GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
         // Avoid inherited caller GIT_DIR/worktree/index/config injection.
         for(const key of Object.keys(env)) {
@@ -212,7 +212,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsu-git-branch-'));
     const hooks = fs.mkdtempSync(path.join(os.tmpdir(), 'dsu-empty-hooks-'));
     try {
-      const env = { ...process.env, GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:os.devNull,
+      const env = { ...process.env, GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:'/dev/null',
         GIT_OPTIONAL_LOCKS:'0', GIT_NO_LAZY_FETCH:'1', GIT_TERMINAL_PROMPT:'0' };
       for (const key of Object.keys(env)) {
         if (key.startsWith('GIT_') && !['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_OPTIONAL_LOCKS','GIT_NO_LAZY_FETCH','GIT_TERMINAL_PROMPT'].includes(key)) delete env[key];
@@ -353,7 +353,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     const hooks=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-index-hooks-'));
     const locks=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-index-lock-'));
     try {
-      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
+      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
       for(const key of Object.keys(env)) if(key.startsWith('GIT_')&&!['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_OPTIONAL_LOCKS','GIT_NO_LAZY_FETCH','GIT_TERMINAL_PROMPT'].includes(key)) delete env[key];
       const git=(args:readonly string[])=>execFileSync('git',[...args],{cwd:dir,env,encoding:'utf8',timeout:10000,maxBuffer:262144});
       git(['init','-q','-b','feat/index','--object-format=sha1']);
@@ -426,7 +426,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     try {
       const local=path.join(dir,'local'), remote=path.join(dir,'remote.git'), source=path.join(dir,'source');
       fs.mkdirSync(local);fs.mkdirSync(remote);fs.mkdirSync(source);
-      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
+      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_OPTIONAL_LOCKS:'0',GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'};
       for(const key of Object.keys(env)) if(key.startsWith('GIT_')&&!['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_OPTIONAL_LOCKS','GIT_NO_LAZY_FETCH','GIT_TERMINAL_PROMPT'].includes(key)) delete env[key];
       const git=(cwd:string,args:readonly string[])=>execFileSync('git',[...args],{cwd,env,encoding:'utf8',timeout:10000,maxBuffer:262144});
       const branch='feat/network', ref='refs/heads/'+branch;
@@ -634,7 +634,7 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     try {
       const work=path.join(root,'work'),remote=path.join(root,'remote.git');
       fs.mkdirSync(work);
-      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:os.devNull,GIT_TERMINAL_PROMPT:'0'};
+      const env={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'};
       for(const key of Object.keys(env))if(key.startsWith('GIT_')&&!['GIT_CONFIG_NOSYSTEM','GIT_CONFIG_GLOBAL','GIT_TERMINAL_PROMPT'].includes(key))delete env[key];
       const git=(args:string[],cwd=work,input?:Buffer)=>execFileSync('git',args,{cwd,env,input,timeout:15000,maxBuffer:32*1024*1024});
       git(['init','-q','-b','feat/fixture','--object-format=sha1','--template=']);

@@ -34,6 +34,16 @@ try {
   run('mismatched engine stamp denied',()=>{fs.writeFileSync(stamp,'bad');assert.throws(()=>inspect(root,'arm64'));fs.writeFileSync(stamp,P.engine+'\n')});
   run('external package root denied',()=>{fs.writeFileSync(cfg,JSON.stringify({configVersion:2,packages:[{name:'flutter_tools',rootUri:require('node:url').pathToFileURL(root).href,packageUri:''}]}));assert.throws(()=>inspect(root,'arm64'));fs.writeFileSync(cfg,JSON.stringify(config))});
   run('package traversal denied',()=>{fs.writeFileSync(cfg,JSON.stringify({configVersion:2,packages:[{name:'flutter_tools',rootUri:'../',packageUri:'../'}]}));assert.throws(()=>inspect(root,'arm64'));fs.writeFileSync(cfg,JSON.stringify(config))});
+  run('asset-only package without lib dir accepted',()=>{
+    fs.mkdirSync(path.join(sdk,'tool-pub-cache','flutter_template_images-5.0.0'),{recursive:true});
+    const withAsset={configVersion:2,packages:[
+      {name:'flutter_tools',rootUri:'../',packageUri:'lib/'},
+      {name:'flutter_template_images',rootUri:'../../../tool-pub-cache/flutter_template_images-5.0.0',packageUri:'lib/'}
+    ]};
+    fs.writeFileSync(cfg,JSON.stringify(withAsset));
+    assert.equal(inspect(root,'arm64').executable,dart);
+    fs.writeFileSync(cfg,JSON.stringify(config));
+  });
   run('wrong or extra seal denied',()=>{assert.throws(()=>inspect(root,'arm64',{}));assert.throws(()=>inspect(root,'arm64',{...plan.seal,extra:'x'}))});
   run('version output allowlist and path removal',()=>{const result=normalize(JSON.stringify(version),sdk);assert.deepEqual(JSON.parse(result),{flutter:P.flutter,dart:P.dart,frameworkRevision:P.framework,engineRevision:P.engine,channel:'stable'});assert.ok(!result.includes(sdk)&&!result.includes('private'))});
   run('wrong version, root, or oversized output denied',()=>{for(const bad of [{...version,dartSdkVersion:'0.0.0'},{...version,flutterRoot:root},{...version,engineRevision:'secret'},{...version,channel:'master'}])assert.throws(()=>normalize(JSON.stringify(bad),sdk));assert.throws(()=>normalize('x'.repeat(16385),sdk))});

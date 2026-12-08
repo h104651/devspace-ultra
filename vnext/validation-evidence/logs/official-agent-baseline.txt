@@ -1,0 +1,33 @@
+=== Official Agent Process Verification (2026-12-08T12:35:40.4579911+08:00) ===
+
+ProcessId       : 4656
+ParentProcessId : 13780
+Name            : shutdown-watcher-arm64.exe
+CreationDate    : 2026/12/7 下午 04:09:27
+CommandLine     : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe --lifecycle-guard
+
+ProcessId       : 11036
+ParentProcessId : 13780
+Name            : shutdown-watcher-arm64.exe
+CreationDate    : 2026/12/7 下午 04:10:09
+CommandLine     : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe
+
+ProcessId       : 12652
+ParentProcessId : 2768
+Name            : wscript.exe
+CreationDate    : 2026/12/7 下午 04:08:31
+CommandLine     : "C:\Windows\System32\wscript.exe" "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\launch-daemon.vbs"
+
+ProcessId       : 13780
+ParentProcessId : 12652
+Name            : node.exe
+CreationDate    : 2026/12/7 下午 04:08:38
+CommandLine     : "C:\Program Files\nodejs\node.exe"  "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\agent-daemon.js"
+
+ProcessId       : 17732
+ParentProcessId : 13780
+Name            : node.exe
+CreationDate    : 2026/12/7 下午 04:10:11
+CommandLine     : "C:\Program Files\nodejs\node.exe" C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\cli\agent-cli.js --supervised-recovery-delay-ms 0
+
+
