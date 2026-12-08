@@ -3,6 +3,7 @@ param(
     [string]$StagingRoot,
     [string]$DotnetExe = '',
     [string]$AndroidBuildSdk = '',
+    [string]$ReportDir = '',
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -90,11 +91,20 @@ if ($LASTEXITCODE -ne 0 -or $pyVersion -notmatch '^Python 3\.13\.[0-9]+$') {
     throw "Unexpected staged Python version: $pyVersion"
 }
 
+$tempReportDir = $false
+if (-not $ReportDir) {
+    $ReportDir = Join-Path $env:TEMP ('dsu-phase4-report-' + [guid]::NewGuid().ToString('N'))
+    $tempReportDir = $true
+}
+New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
+$ReportDir = (Resolve-Path -LiteralPath $ReportDir).Path
+
 $savedEnv = @{}
 $localVars = @{
     DOTNET_ROOT = $dotnetRoot
     DSU_LOCAL_ACCEPTANCE = '1'
     DSU_LOCAL_ACCEPTANCE_TEMP = $dl
+    DSU_PHASE4_REPORT_DIR = $ReportDir
     DSU_FIXTURE_PYTHON_EXE = $pyExe
     DSU_FIXTURE_PYTHON_PACKAGES = (Join-Path $stage 'pytest-pkgs')
     DSU_FIXTURE_PYTHON_VERSION = $pyVersion
@@ -124,26 +134,40 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'WindowsAppContainerFixture build failed' }
         & $DotnetExe build tests/windows-job-fixture/WindowsJobFixture.csproj --configuration Release
         if ($LASTEXITCODE -ne 0) { throw 'WindowsJobFixture build failed' }
+        & $DotnetExe build tests/windows-arm64-rca-probe/WindowsArm64RcaProbe.csproj --configuration Release
+        if ($LASTEXITCODE -ne 0) { throw 'WindowsArm64RcaProbe build failed' }
     }
+
+    $suiteItems = [System.Collections.Generic.List[object]]::new()
 
     & node tests/windows-runner-smoke.cjs
     if ($LASTEXITCODE -ne 0) { throw 'windows-runner-smoke failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'windows_runner_smoke'; scope = 'native-arm64'; arch = 'arm64'; status = 'PASS' })
 
     & $DotnetExe run --project tests/windows-job-fixture/WindowsJobFixture.csproj --configuration Release --no-build
     if ($LASTEXITCODE -ne 0) { throw 'WindowsJobFixture failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'windows_job_fixture'; scope = 'native-arm64'; arch = 'arm64'; status = 'PASS' })
 
     $runnerExe = (Resolve-Path 'native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe').Path
     & node tests/windows-job-runner-smoke.cjs $runnerExe
     if ($LASTEXITCODE -ne 0) { throw 'windows-job-runner-smoke failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'windows_job_runner_smoke'; scope = 'native-arm64'; arch = 'arm64'; status = 'PASS' })
 
     & node tests/android-platform-tools-contract.test.cjs
     if ($LASTEXITCODE -ne 0) { throw 'android-platform-tools-contract failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'android_platform_tools_contract'; scope = 'contract'; arch = 'arm64'; status = 'PASS' })
+
     & node tests/android-apk-contract.test.cjs
     if ($LASTEXITCODE -ne 0) { throw 'android-apk-contract failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'android_apk_contract'; scope = 'contract'; arch = 'arm64'; status = 'PASS' })
+
     & node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
     if ($LASTEXITCODE -ne 0) { throw 'flutter-snapshot-contract failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'flutter_snapshot_contract'; scope = 'contract'; arch = 'arm64'; status = 'PASS' })
+
     & node -r ts-node/register tests/unit/flutter-project-profile.test.cjs
     if ($LASTEXITCODE -ne 0) { throw 'flutter-project-profile failed' }
+    $suiteItems.Add([pscustomobject]@{ id = 'flutter_project_profile_contract'; scope = 'contract'; arch = 'arm64'; status = 'PASS' })
 
     $smoke = (Resolve-Path 'tests/windows-offline-executor-smoke.cjs').Path
     & $DotnetExe run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release --no-build -- "$node" "$runnerExe" "$smoke" "$git"
@@ -152,10 +176,48 @@ try {
     & node tests/windows-local-arm64-job-acceptance.cjs "$runnerExe" "$git"
     if ($LASTEXITCODE -ne 0) { throw 'windows-local-arm64-job-acceptance failed' }
 
-    Write-Host 'PHASE4_LOCAL_ARM64_ACCEPTANCE PASS'
+    & $DotnetExe run --project tests/windows-arm64-rca-probe/WindowsArm64RcaProbe.csproj --configuration Release --no-build -- "$node" "$runnerExe" "$git"
+    if ($LASTEXITCODE -ne 0) { throw 'WindowsArm64RcaProbe failed' }
+
+    $allItems = [System.Collections.Generic.List[object]]::new()
+    foreach ($s in $suiteItems) { $allItems.Add($s) }
+    foreach ($subReport in @('appcontainer-acceptance-report.json', 'job-object-acceptance-report.json', 'p0-p1-p2-probes-report.json')) {
+        $p = Join-Path $ReportDir $subReport
+        if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing machine-readable sub-report: $subReport" }
+        $parsed = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+        foreach ($item in $parsed.items) { $allItems.Add($item) }
+    }
+
+    $passCount = @($allItems | Where-Object { $_.status -eq 'PASS' }).Count
+    $failCount = @($allItems | Where-Object { $_.status -eq 'FAIL' }).Count
+    $blockedCount = @($allItems | Where-Object { $_.status -eq 'BLOCKED' }).Count
+    $overallStatus = if ($failCount -gt 0) { 'FAIL' } elseif ($blockedCount -gt 0) { 'BLOCKED' } else { 'PASS' }
+
+    $summaryObj = [pscustomobject]@{
+        schemaVersion = 1
+        mode = 'local-arm64'
+        arch = 'arm64'
+        osBuild = [System.Environment]::OSVersion.Version.ToString()
+        generatedAt = (Get-Date).ToString('o')
+        overallStatus = $overallStatus
+        counts = [pscustomobject]@{
+            PASS = $passCount
+            FAIL = $failCount
+            BLOCKED = $blockedCount
+        }
+        items = $allItems
+    }
+    $summaryFile = Join-Path $ReportDir 'phase4-local-arm64-acceptance-summary.json'
+    ($summaryObj | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $summaryFile -Encoding utf8
+    Write-Host ('PHASE4_LOCAL_ARM64_ACCEPTANCE_SUMMARY ' + ($summaryObj | ConvertTo-Json -Depth 10 -Compress))
+    Write-Host "PHASE4_LOCAL_ARM64_ACCEPTANCE $overallStatus (PASS=$passCount FAIL=$failCount BLOCKED=$blockedCount)"
+    if ($failCount -gt 0) { throw "Phase 4 local acceptance failed with $failCount failing items." }
 } finally {
     Pop-Location
     foreach ($k in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($k, $savedEnv[$k], 'Process')
+    }
+    if ($tempReportDir -and (Test-Path -LiteralPath $ReportDir)) {
+        Remove-Item -Recurse -Force -Path $ReportDir -ErrorAction SilentlyContinue
     }
 }

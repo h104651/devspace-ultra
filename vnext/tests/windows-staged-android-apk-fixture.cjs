@@ -25,7 +25,7 @@ async function runAndroidApkFixture(root,executor) {
   if(arch!==process.arch) {
     assert.equal(process.arch,'arm64');
     console.log('PHASE4_ANDROID_APK BLOCKED_AAPT2_ARCHITECTURE (not PASS)',arch,process.arch);
-    return;
+    return { status: 'BLOCKED', reason: 'BLOCKED_AAPT2_ARCHITECTURE', aapt2Arch: arch, hostArch: process.arch };
   }
   const sdk=path.join(offline,'sdk','android');
   const tools=path.join(sdk,'build-tools','36.0.0'),platform=path.join(sdk,'platforms','android-36');
@@ -94,6 +94,7 @@ async function runAndroidApkFixture(root,executor) {
     assert.equal(exported.files[0].sha256,receipt.sha256);
     disposition='release';
     console.log('PHASE4_ANDROID_DIRECT_UNSIGNED_APK PASS',process.arch,JSON.stringify(receipt));
+    return { status: 'PASS', receipt };
   } finally {await fence.finish(disposition);}
 }
 module.exports={runAndroidApkFixture};

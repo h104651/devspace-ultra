@@ -26,6 +26,7 @@ async function loopbackDenied() {
 }
 (async () => {
   assert.equal(process.env.DSU_SYNTHETIC_PRIVATE_ENV, undefined);
+  assert.equal(process.env.DOTNET_ROOT, undefined);
   checks.push('environment-isolated');
   fs.writeFileSync(path.join(own,'positive.txt'),'approved');
   assert.equal(fs.readFileSync(path.join(own,'positive.txt'),'utf8'),'approved');

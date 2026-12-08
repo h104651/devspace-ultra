@@ -1,139 +1,190 @@
-# DevSpace Ultra vNext — Phase 4 Windows ARM64 Native Acceptance & Fix Report
+# Phase 4 Native Acceptance Report — Windows 11 ARM64 (R2 Root Cause & Verification)
 
-## 1. Reference Baseline & Validation Branch
+- **Branch**: `validation/pr28-phase4-arm64`
+- **Baseline Commit**: `363262b789bc2099a5b75ba93ab77363aa748a60`
+- **Acceptance Scope**: Isolated Phase 4 local/native validation worktree (`C:/Users/testuser/.gemini/antigravity/worktrees/devspace-ultra/phase4_native_acceptance`)
+- **Target Host**: Windows 11 Build `28000` (`10.0.28000.0`) ARM64
+- **Acceptance Rule**: Machine-readable tri-state reporting (`PASS` / `FAIL` / `BLOCKED`). Outer summaries never mask `BLOCKED` toolchains as `PASS`, and x86/x64 emulation compatibility runs are strictly segregated from `ARM64 Native`.
 
-- Repository: `h104651/devspace-ultra`
-- Source baseline branch / commit: `batch/pr28-phase4-7` @ `4843f3d7fc99211d96c868f723eefe7b6b6cc1ab`
-- Target validation branch: `validation/pr28-phase4-arm64` (created in isolated worktree `phase4_native_acceptance`)
-- Host environment tested: Windows 11 Build `28000` ARM64 (`PROCESSOR_ARCHITECTURE=ARM64`), native ARM64 Node.js `v22.23.2`
+---
 
-## 2. Consolidated Test Results Summary
+## 1. Executive Summary
 
-| Check / Suite | Command | Result | Scope & Evidence Log |
-| --- | --- | --- | --- |
-| `vnext` TypeScript build | `npm run build` (`tsc`) | **PASS** (exit 0) | Compiled clean in `vnext/`; only real output diff in `dist/local-agent/task-executor.js` (`logs/vnext-build.txt`) |
-| `vnext` Full Unit / Integration / Security Regression | `npm test` (`ts-node tests/run-all-tests.ts`) | **PASS** (`765 passed, 0 failed`) | Covers Auth, Scopes, State, Redactor, PathSanitizer, Artifacts, OfflineRunnerPlan (25), WorkflowGate (57), Issue #29 & #31, Cloudflare DO/R2, Security (`logs/vnext-npm-test.txt`) |
-| Issue #29 Windows Regression | `node -r ts-node/register tests/run-issue29-windows-tests.ts` | **PASS** (`57 passed, 0 failed`) | Windows Service standardization + Connection Lifecycle Fencing + Service Daemon IPC (`logs/vnext-issue29-windows.txt`) |
-| Issue #31 Windows Regression | `node -r ts-node/register tests/run-issue31-windows-tests.ts` | **PASS** (`24 passed, 0 failed`) | Boot/Process identity + Gateway DO recovery + Local recovery & native shutdown watcher (`logs/vnext-issue31-windows.txt`) |
-| Full Phase 4 Local ARM64 Native Acceptance (`run-phase4-local-acceptance.ps1`) | `pwsh -NoProfile -ExecutionPolicy Bypass -File vnext/scripts/windows/run-phase4-local-acceptance.ps1 -StagingRoot <scratch>` | **PASS** (exit 0; `PHASE4_LOCAL_ARM64_ACCEPTANCE PASS`) | .NET 8 builds (`0 warnings, 0 errors`), smoke/job cancellation (`arm64`), 4 pure contracts, `WindowsAppContainerFixture` (`10/10`), MCP→Agent AppContainer runs, and Job-Object native ARM64 runs (`logs/phase4-local-arm64-acceptance.txt`) |
-| Root `verify:ultra` (`npm test` at repo root) | `npm test` (repo root) | **FAIL / Not Provisioned** (exit 1) | `ERR_MODULE_NOT_FOUND: '@modelcontextprotocol/ext-apps'`; Phase 4 CI operates strictly in `vnext/` (`npm ci` was not run at repo root) (`logs/root-npm-test.txt`) |
+R2 resolves all R1 root-cause questions (P0–P3) with repeatable, machine-readable probes, raw logs, and isolated unit/integration tests while preserving workstation security boundaries (no global `\GLOBAL??` DACL changes, no global loopback exemptions, no AppContainer downgrade, and zero modifications to the live official Agent):
 
-## 3. Toolchain Versions & Observed PE Architectures
+| Gate / Scope | R2 Verdict | Counts / Metrics | Evidence Log |
+| :--- | :--- | :--- | :--- |
+| `vnext` TypeScript build (`npm --prefix vnext run build`) + `vnext/dist` consistency | **PASS** | Exit `0`, `git diff -- vnext/dist` empty | [vnext-build.txt](logs/vnext-build.txt) |
+| Root `npm ci` + `npm test` (`verify:ultra`) | **PASS** | `376` packages installed, syntax + `chat-swarm`, `browser-control`, `capability-runtime` passed | [root-npm-test.txt](logs/root-npm-test.txt) |
+| `vnext` `npm test` | **PASS** | `766 passed, 0 failed` | [vnext-npm-test.txt](logs/vnext-npm-test.txt) |
+| Issue #29 isolated suite | **PASS** | `57 passed, 0 failed` (`6` unit, `44` fencing, `7` daemon) | [vnext-issue29-windows.txt](logs/vnext-issue29-windows.txt) |
+| Issue #31 isolated suite | **PASS** | `24 passed, 0 failed` (`8` unit, `7` gateway, `9` local) | [vnext-issue31-windows.txt](logs/vnext-issue31-windows.txt) |
+| Phase 4 Local ARM64 Runner (`run-phase4-local-acceptance.ps1`) | **BLOCKED** (`PARTIAL_WITH_BLOCKED`) | `PASS=22, FAIL=0, BLOCKED=10` (exit `0`, fail-closed non-masking status) | [phase4-local-arm64-acceptance-summary.json](logs/phase4-local-arm64-acceptance-summary.json) |
+| — AppContainer (`local-arm64`) | **BLOCKED** | `PASS=7, FAIL=0, BLOCKED=7` (Node/Python/IPC/version checks `PASS`; Git cwd/Java/Dart/Flutter/ADB/Gradle/APK `BLOCKED`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| — Job-Object Native ARM64 (`job-object-arm64`) | **BLOCKED** | `PASS=6, FAIL=0, BLOCKED=2` (Git, Gradle+JDK21, Dart, Flutter analyze, `flutter test`, javac/D8/jar `PASS`; `adb`/`aapt2` `BLOCKED`) | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| — R2 RCA Probes (`arm64-r2-rca-probes`) | **BLOCKED** | `PASS=2, FAIL=0, BLOCKED=1` (P0 DOS canon `BLOCKED`; P1 AC WS `PASS`; P2 compat emulation `PASS` as non-native) | [p0-p1-p2-probes-report.json](logs/p0-p1-p2-probes-report.json) |
+| Official Agent (`devspace-ultra-139c5b9`) | **UNTOUCHED** | 5 processes verified alive (`PID 4656, 11036, 12652, 13780, 17732`) | [official-agent-baseline.txt](logs/official-agent-baseline.txt) |
 
-Recorded directly in `logs/toolchain-pe-inventory.txt` & `logs/phase4-local-arm64-acceptance.txt`:
+---
 
-| Component | Version | PE Machine Architecture | File SHA-256 / Staging Note |
-| --- | --- | --- | --- |
-| Node.js (`node.exe`) | `v22.23.2` | `arm64 (0xaa64)` | `97cce5301a815d2dce07ac5bfd1e6039eae88185ec1d10ae4f8cb712f1732878` (bundled `npm` `10.9.8`) |
-| .NET 8 SDK (`dotnet.exe`) | `8.0.428` (`win-arm64`) | `arm64 (0xaa64)` | `21c8d98acaa9251eb44fd03491491ef3846d0d255f94a8390e13e981b870fb55` |
-| `WindowsJobRunner.exe` | `.NET 8.0` Release | `arm64 (0xaa64)` | `0570a29579260e941edb0dc5b63fc5d14e9151404ea4cf65dd3c231fc3016b62` |
-| Git for Windows (`clangarm64/bin/git.exe`) | `2.54.0.windows.1` | `arm64 (0xaa64)` | `074647aecd1818ff50535751ee0361a80a6afb0f7311d57d9c9467e95931d94c` |
-| Microsoft OpenJDK 21 (`java.exe` / `javac.exe`) | `21.0.11+10-LTS` | `arm64 (0xaa64)` | `java.exe`: `d8f09a8857080fd47b585abbd59c4241f72d189bf3ec634eaf43532edbd866e9`<br>`javac.exe`: `21cae4d133bbb118c71b2d65d1b7054f714414418c4d1748fc58cc4389c78a26` |
-| Gradle Wrapper / Distribution | `9.9.3` | Pure JVM / Batch | Zip SHA-256: `4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b`; Wrapper JAR: `621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8` |
-| Python (`python.exe`) + `pytest` | `3.13.17` (`win-arm64`), `pytest 8.4.2` | `arm64 (0xaa64)` | `python.exe`: `46851212e3a4fc1846086dc9c7be10aeb156320b1f68dfbd86eafa56a4b0d8b4` |
-| Dart SDK (`dart.exe`) | `3.11.5` (`windows_arm64`) | `arm64 (0xaa64)` | `7d3cb330a97afe6e45618b1ca7f509dd48a0d994f84f99cc5a90d945a6d140ce` |
-| Flutter SDK + Engine ARM64 Dart | Flutter `3.44.9` (`6b182d2...`), Engine `5a2a6a4...`, Dart `3.12.2` | `dart.exe`: `arm64 (0xaa64)`<br>`flutter_tester.exe`: `arm64 (0xaa64)` | Flutter base archive `flutter_windows_3.44.9-stable.zip`: `8ef1107d...`; ARM64 Dart archive: `1f71c2f8...` |
-| Android Platform-Tools (`37.0.3`) | `37.0.3` (ADB `1.0.41-16887417`) | **`x86 (0x014c)`** (`adb.exe`, `AdbWinApi.dll`, `AdbWinUsbApi.dll`) | Zip `platform-tools_r37.0.3-win.zip`: `89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d` (no ARM64 Windows ADB binary released) |
-| Android Build-Tools `36.0.0` / Platform `36` | `36.0.0` / API `36` | **`aapt2.exe`: `x64 (0x8664)`**<br>`libLLVM_android.dll`: `x86 (0x014c)` | `aapt2.exe`: `babf3122...`; `d8.jar` + `android.jar` are architecture-neutral Java bytecode |
+## 2. Tri-State Acceptance Matrix (R2)
 
-## 4. Acceptance Matrix (PASS / FAIL / BLOCKED)
+### 2.1 Strict Zero-Capability AppContainer (`scope: appcontainer`, `arch: arm64`)
 
-| Scope Item | Contract / Static | Strict AppContainer (`local-arm64`, no `\GLOBAL??` lease) | Job-Object Native ARM64 (`WindowsJobRunner.exe`, `appContainerSid=null`) | Status Summary |
-| --- | --- | --- | --- | --- |
-| TypeScript Build + `vnext` Regression (Unit/Integration/Sec/Issue29/31) | **PASS** | N/A | **PASS** (`765/765`, `57/57`, `24/24`) | **PASS** (after fixes) |
-| Node.js `v22.23.2` + `npm ci --offline` + `npm test` + `npm build` (via Gateway→Agent→AppContainer→Spool) | **PASS** | **PASS** (`exitCode=0`, SHA-256 verified) | N/A | **PASS** (after dual npmrc fix) |
-| Python `3.13.17` ARM64 + `pytest 8.4.2` (via Gateway→Agent→AppContainer→Spool) | **PASS** | **PASS** (`exitCode=0`, SHA-256 verified) | N/A | **PASS** |
-| Java OpenJDK `21.0.11` `aarch64` (`java_version` + SDK write denial) | **PASS** | **PASS** (`exitCode=0`, `JDK_WRITE_DENIED`) | **PASS** | **PASS** (after `DOTNET_ROOT` job-runner fix) |
-| Protected Artifact Spool, SHA-256, Writer Fence Quarantine, Process Tree Drain | **PASS** | **PASS** (`KillOnClose`, `TimeoutTreeTermination`, `StaleOutputDenied`, `Quarantine`) | **PASS** | **PASS** |
-| AppContainer IPC (`stdio` via inherited OS FDs, `\\.\pipe\LOCAL\*`, same-sandbox `127.0.0.1`, host loopback refusal) | N/A | **PASS** (`stdio:ok`, `pipe:ok`, `tcp:ok`, `host:ETIMEDOUT`) | N/A | **PASS** (after `libuv` inherited-FD fix) |
-| AppContainer `node_modules` / `libuv` `stdio: 'pipe'` & `fs.realpathSync('.')` | N/A | **BLOCKED** by OS (`\\?\pipe\uv\*` EACCES deadlock; `\GLOBAL??` EPERM) | **PASS** | **BLOCKED in strict AppContainer** (OS restriction) |
-| Git `2.54.0` ARM64 (`clangarm64`) — `git --version` | **PASS** | **PASS** (`git --version`) | **PASS** | **PASS** (after `GIT_CONFIG_GLOBAL=/dev/null` fix) |
-| Git `2.54.0` ARM64 working-tree ops (`git_read`, `git_write`, `git_network`) | **PASS** | **BLOCKED** without `\GLOBAL??` `FixtureDosPathLease` (`Permission denied` reading cwd) | **PASS** (`init`, `add`, `commit`, `branch`, `switch`, `status`, `log`) | **PASS in JobObject / BLOCKED in strict AC** |
-| Gradle `9.9.3` + JDK `21` Offline Build & Test | **PASS** | **BLOCKED** without `\GLOBAL??` lease (`File.createTempFile` / `toRealPath` AccessDenied) | **PASS** (`Phase4Fixture.class` `0xcafebabe`, `gradle-test-result.json` sha256 verified) | **PASS in JobObject / BLOCKED in strict AC** (after Java string-escape fix) |
-| Dart `3.11.5` ARM64 (`pub get --offline`, `analyze`, `format`) | **PASS** | `dart --version` **PASS**; `pub`/`analyze` **BLOCKED** (`_Platform.resolvedExecutable` crash without `\GLOBAL??`) | **PASS** (`pub get --offline`, `analyze --fatal-infos`, `format`) | **PASS in JobObject / BLOCKED in strict AC** |
-| Flutter `3.44.9` + Engine ARM64 Dart `3.12.2` (`snapshot`, `pub get --offline`, `analyze`) | **PASS** (`11/11` incl. asset-only pub pkg) | **BLOCKED** without `\GLOBAL??` lease (`OS error 5` canonicalizing `flutter_tools.snapshot`); writer fence properly quarantined | **PASS** (`--version --machine`, `pub get --offline`, `analyze --fatal-infos`, `flutter_tester.exe` PE `0xaa64`) | **PASS in JobObject / BLOCKED in strict AC** (after contract + `PATHEXT` + license unpack fixes) |
-| Flutter Test IPC Compatibility | **BLOCKED** (`FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED`) | **BLOCKED** by policy (`flutter-project-profile.ts`) + Dart `\GLOBAL??` canonicalization | Empirically observed `flutter test` with ARM64 `flutter_tester.exe` (0xaa64) passes natively (`12.1s`, HTTP/WS localhost harness + `frontend_server`) | **BLOCKED by design in AppContainer** |
-| Android Platform-Tools `37.0.3` (`adb`) | **PASS** (`19/19` contract tests) | **BLOCKED** (`blocked-architecture-mismatch`: `x86` `0x014c` on `arm64`) | **BLOCKED** (only `x86` binaries in Google archive) | **BLOCKED (upstream no ARM64 binary)** |
-| Android Build-Tools `36.0.0` / API `36` (`aapt2`, `javac`, `D8`, APK) | **PASS** (`13/13` contract tests) | **BLOCKED** at `aapt2.exe` (`x64` `0x8664` vs `arm64`) | `javac` (`0xaa64`) + `D8` + `jar` **PASS** (`classes.dex` + JAR sha256 verified); `aapt2` **BLOCKED** (`x64`) | **Partial PASS (`javac`/`D8`) / BLOCKED (`aapt2` x64)** |
+| Item ID | Status | Details / Reason Code | Source |
+| :--- | :--- | :--- | :--- |
+| `ac_dotnet_root_non_leakage` | **PASS** | `hostDotnetRootConfigured=true`; `DOTNET_ROOT` absent in both non-staged and staged AppContainer children | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_core_boundary` | **PASS** | AppContainer token/filesystem isolation enforced | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_git_version` | **PASS** | `git version 2.54.0.windows.1` | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_node_npm` | **PASS** | `npm 10.9.8` | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_python_pytest` | **PASS** | `Python 3.13.17` | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_java_version` | **PASS** | `Java 21.0.11` | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_ipc_boundary` | **PASS** | `stdio: ok`, `pipe connect: ok`, same-sandbox `tcp connect: ok`, `host: ETIMEDOUT` | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `p1_flutter_tester_ac_http_ws` | **PASS** | ARM64 `flutter_tester.exe` (`0xaa64`) inside strict AC with `loopbackExemptionUsed: false` connects over `ws://127.0.0.1:<port>/ws` (`exit=0`) | [p0-p1-p2-probes-report.json](logs/p0-p1-p2-probes-report.json) |
+| `ac_git_worktree` | **BLOCKED** | `P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED` (`fatal: unable to get current working directory: Permission denied`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_gradle_test` | **BLOCKED** | `P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED` (`WindowsLinkSupport.getRealPath` / `WinNTFileSystem.getNameMax0`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_dart` | **BLOCKED** | `P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED` (`dart --version` works; Dart script execution crashes resolving executable) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_flutter_snapshot` | **BLOCKED** | `P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED` (`flutter_tools.snapshot` canonicalization OS error `5`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_flutter_test_profile` | **BLOCKED** | `P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED` (`FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_android_platform_tools` | **BLOCKED** | `blocked-architecture-mismatch` (`adb.exe` is `x86`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `ac_android_apk` | **BLOCKED** | `BLOCKED_AAPT2_ARCHITECTURE` (`aapt2.exe` is `x64`) | [appcontainer-acceptance-report.json](logs/appcontainer-acceptance-report.json) |
+| `p0_appcontainer_dos_canonicalization` | **BLOCKED** | `GLOBAL_OBJECT_NAMESPACE_AND_MOUNTMGR_MISSING_ALL_APP_PACKAGES_SID` | [p0-p1-p2-probes-report.json](logs/p0-p1-p2-probes-report.json) |
 
-## 5. Root Causes Discovered & Fixed
+### 2.2 Job-Object Native ARM64 (`scope: job-object-arm64`, `arch: arm64`)
 
-1. **`offline-runner-plan.test.ts` & `Program.cs` (`GIT_CONFIG_GLOBAL`)**:
-   - **Root Cause**: Tests used `os.devNull` (`\\.\nul` on Windows) and `Program.cs` used `"NUL"` for `GIT_CONFIG_GLOBAL`. Git for Windows `2.54.0` (`clangarm64`) rejects `\\.\nul` and `"NUL"` with `fatal: unable to access ...: Invalid argument`.
-   - **Fix**: Switched to `'/dev/null'` in `vnext/tests/unit/offline-runner-plan.test.ts`, `vnext/native/windows-job-runner/Program.cs`, and `vnext/tests/windows-appcontainer-fixture/FlutterHostedPreparation.cs`.
-2. **`workflow-deployment-gate.test.ts` (CRLF line-ending failure on Windows)**:
-   - **Root Cause**: `content.split('\n')` retained trailing `\r` under `core.autocrlf=true`, failing regex anchors in `.github/workflows/vnext-ci.yml` validation.
-   - **Fix**: Updated `split('\n')` to `split(/\r?\n/)`.
-3. **`.github/workflows/vnext-ci.yml` (Dart checksum URL & Android Platform-Tools archive filename)**:
-   - **Root Cause**: Dart GCS hosts `.sha256sum` (not `.sha256`, which returns 404); Google Android `repository2-1.xml` names Platform-Tools `platform-tools_r37.0.3-win.zip` (not `-windows.zip`).
-   - **Fix**: Updated `.github/workflows/vnext-ci.yml` lines 277 and 328/335/336.
-4. **`android-platform-tools-contract.cjs` & `windows-staged-android-fixture.cjs` (`0x014c` x86 crash on real 37.0.3)**:
-   - **Root Cause**: Real `platform-tools_r37.0.3-win.zip` ships `x86` (`0x014c`) binaries; `peArchitecture()` threw `ANDROID_PE_MACHINE_UNSUPPORTED` instead of classifying `blocked-architecture-mismatch`, and `windows-staged-android-fixture.cjs` falsely asserted `process.arch === 'arm64'`.
-   - **Fix**: Added `detectPeArchitecture()` supporting `0x014c`/`0x8664`/`0xaa64` in `validatePlatformTools()`, added 4 contract tests (`19` total), and removed the incorrect assertion.
-5. **`windows-appcontainer-fixture/FlutterHostedPreparation.cs` (ARM64 Dart zip extraction failure)**:
-   - **Root Cause**: `dart-sdk-windows-arm64.zip` contains a top-level root entry `LICENSE.dart_sdk_archive.md` lacking the `dart-sdk/` prefix, causing `Unpack()` to reject the archive.
-   - **Fix**: Passed `skipExactEntries: new[] { "LICENSE.dart_sdk_archive.md" }` with strict bounds/no-path-separator/no-reparse validation.
-6. **`vnext/scripts/flutter-snapshot-contract.ts` (`package_config.json` validation crash on asset-only pub deps)**:
-   - **Root Cause**: `flutter_template_images-5.0.0` in Flutter's `tool-pub-cache` declares `packageUri: "lib/"` in `package_config.json` without creating `lib/` on disk, causing `directFlutterDirectory()` to throw `ENOENT`.
-   - **Fix**: Verified lexical containment inside `packageRoot` and checked any existing component under `packageRoot` (including broken symlinks) with `directFlutterDirectory`, allowing non-existent optional `packageUri` leaf directories; added regression unit test (`11/11`).
-7. **`vnext/native/windows-job-runner/Program.cs` (`PATHEXT` missing from `StagedEnvironment`)**:
-   - **Root Cause**: `StagedEnvironment()` omitted `PATHEXT=.COM;.EXE;.BAT;.CMD`, causing Dart `package:process`'s `getExecutablePath()` inside `flutter_tools.snapshot` to throw `Null check operator used on a null value`.
-   - **Fix**: Added `["PATHEXT"]=".COM;.EXE;.BAT;.CMD"` to `StagedEnvironment()`.
-8. **`vnext/tests/windows-staged-npm-ci-fixture.cjs` (npm 10.9.8 double-loading config)**:
-   - **Root Cause**: `NPM_CONFIG_USERCONFIG` and `NPM_CONFIG_GLOBALCONFIG` pointed to the identical `fixture-empty-npmrc` file, causing `npm ci --offline` to abort (`double-loading config ... as "global", previously loaded as "user"`).
-   - **Fix**: Split into distinct empty files `fixture-user-npmrc` and `fixture-global-npmrc`.
-9. **`vnext/tests/windows-staged-gradle-fixture.cjs` (`Phase4Fixture.java` invalid Java syntax)**:
-   - **Root Cause**: Single-quoted JS string literal `'..."{\"schemaVersion\":1,...}"...'` dropped the backslashes before emitting `Phase4Fixture.java`, causing `:compileJava` to fail with 12 syntax errors whenever javac ran.
-   - **Fix**: Escaped backslashes properly (`\\"`) in `windows-staged-gradle-fixture.cjs`, verified with full Gradle 9.9.3 + OpenJDK 21 ARM64 build/test.
-10. **`vnext/tests/windows-staged-ipc-probe.cjs` (`libuv` `stdio: 'pipe'` deadlock inside AppContainer)**:
-    - **Root Cause**: Inside a strict Windows AppContainer, Node `child_process.spawn(..., { stdio: 'pipe' })` calls `libuv`'s `CreateNamedPipeW("\\\\?\\pipe\\uv\\...")`, receives `ERROR_ACCESS_DENIED`, and retries in an infinite loop/deadlock.
-    - **Fix**: Switched child spawning in `windows-staged-ipc-probe.cjs` to explicit OS-inherited file handles opened inside the writable workspace cwd, genuinely verifying `stdio`, `\\.\pipe\LOCAL\*`, same-sandbox `127.0.0.1`, and host loopback denial (`ETIMEDOUT`).
-11. **`vnext/src/local-agent/task-executor.ts` (`DOTNET_ROOT` propagation to `.NET 8` job runner)**:
-    - **Root Cause**: `TaskExecutor`'s minimal environment stripped `DOTNET_ROOT`, preventing the `.NET 8` native apphost `WindowsJobRunner.exe` from starting when `.NET 8` is staged via `DOTNET_ROOT` rather than globally installed.
-    - **Fix**: Forwarded `process.env.DOTNET_ROOT` in `spawnEnv` **only** when `useJobRunner === true` (and `WindowsJobRunner` builds an isolated child block without leaking it).
-12. **Independent Local Acceptance Entry Point (`AcceptanceEnvironment` & `run-phase4-local-acceptance.ps1`)**:
-    - **Root Cause**: Phase 4 fixtures asserted `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`, and `Program.cs` / `windows-offline-executor-smoke.cjs` assumed ARM64 Windows AppContainer allowed `\GLOBAL??` (`GetFinalPathNameByHandleW`) without `FixtureDosPathLease`.
-    - **Fix**: Added `DSU_LOCAL_ACCEPTANCE=1` (`local-arm64`) authorization modules (`acceptance-environment.cjs`, `AcceptanceEnvironment.cs`) that forbid `FixtureNulLease` / `FixtureDosPathLease` locally (zero AppContainer ACL relaxation), honestly classify `\GLOBAL??`-dependent AppContainer steps as `BLOCKED_DOS_CANONICALIZATION (not PASS)`, and added `windows-local-arm64-job-acceptance.cjs` to empirically exercise ARM64 native Git, Gradle, Dart, Flutter, and `javac`/`D8`/`jar` under `WindowsJobRunner.exe` Job-Object containment.
+| Item ID | Status | Details / Hashes / Timings | Source |
+| :--- | :--- | :--- | :--- |
+| `job_arm64_git` | **PASS** | ARM64 Git worktree operations via `WindowsJobRunner.exe` | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_gradle_jdk21` | **PASS** | `21156 ms`, output digest `87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32` | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_dart` | **PASS** | `lockSha256=9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb` | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_flutter_version_pub_analyze` | **PASS** | Flutter `3.44.9` / Dart `3.12.2`, `testerArch=arm64` | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_flutter_test` | **PASS** | Real `flutter test --no-pub --file-reporter=json:...`: `2/2` passed, `0` failed, `wallDurationMs=7447`, `protocolDurationMs=6299` | [flutter-test-summary.json](logs/flutter-test-summary.json) |
+| `job_arm64_android_javac_d8_jar` | **PASS** | `dexSha256=4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6`, `jarSha256=55179086673aaec83a1566b458a698fe5f3a3a7407fe4a322f3dc7517f5b8d14` | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_android_platform_tools_adb` | **BLOCKED** | `blocked-architecture-mismatch` (`adb.exe` `37.0.3` is `x86`, required `arm64`) | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
+| `job_arm64_android_build_tools_aapt2` | **BLOCKED** | `blocked-architecture-mismatch` (`aapt2.exe` `36.0.0` is `x64`, required `arm64`) | [job-object-acceptance-report.json](logs/job-object-acceptance-report.json) |
 
-## 6. Evidence Logs & Artifact SHA-256
+### 2.3 Isolated Emulation Compatibility Mode (`scope: compat-x86-x64-emulation-non-native`)
 
-All raw test outputs live in `vnext/validation-evidence/logs/`:
+> [!IMPORTANT]
+> Strictly separated from `ARM64 Native` acceptance (`isArm64Native: false`, `nativeArm64Status: "BLOCKED"`).
 
-| Log / Evidence File | Bytes | SHA-256 |
-| --- | --- | --- |
-| `phase4-local-arm64-acceptance.txt` | `7974` | `6f2f01c8e32e99aa1718d9ee4cf3e1a9832513e9c5dba31b8dae2e1fdd430e46` |
-| `vnext-build.txt` | `41` | `fea41d0f837c19bc2e2c75192c2171bcdbccedccba7ee80bc82c5714dc28e936` |
-| `vnext-npm-test.txt` | `17369` | `c753e2a88370d3dc7d018e2f34275c8e10a01b67292a2276457c310862baddd4` |
-| `vnext-issue29-windows.txt` | `2769` | `417fdc37eaa5ff279620b0ac6070391349cedf8e4fc853b8947592b78b9ec5ce` |
-| `vnext-issue31-windows.txt` | `1554` | `5e39c1dd34c49b6df1d090c3fd2330bb220294634a75a00afe4bbee15c69a181` |
-| `toolchain-pe-inventory.txt` | `6142` | `75d96e702dc94786e4beba32fd7de6c111c45d757ba1d271304e902a0a55d3b7` |
-| `official-agent-baseline.txt` | `1475` | `d6bdfc1e2edcebf714ba2da227343513cc0bd40579abaacd5874105146641cd6` |
-| `root-npm-test.txt` | `1890` | `26e890fc7369ad256d0371a0ea8bac98f6d3817475857d502efbca50a1e90cf4` |
+| Item ID | Scope & Arch | Emulation Result | Native ARM64 Verdict | Evidence |
+| :--- | :--- | :--- | :--- | :--- |
+| `p2_android_compat_emulated_x86_x64` | `compat-x86-x64-emulation-non-native` (`x86+x64-emulated-on-arm64`) | **PASS (Compat Only)** — `adb.exe 37.0.3 (x86 0x014c)` + `aapt2.exe 36.0.0 (x64 0x8664)` + ARM64 `javac`/`D8`/`jar` -> unsigned APK `c1346227048eeb35f04b9b494902172c191aad7288b0f152ccd0278ae730a7a0` | **BLOCKED** | [p0-p1-p2-probes-report.json](logs/p0-p1-p2-probes-report.json) |
 
-Produced fixture artifact digests observed in `phase4-local-arm64-acceptance.txt`:
-- Gradle `gradle-test-result.json`: `87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32`
-- Dart `pubspec.lock`: `9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb`
-- Android `classes.dex`: `4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6`
-- Android `classes-unsigned.jar`: `9fc953ced9237391837f0c63f225d6520ac22830bff7a99293b3fdc55fa8f852`
+---
 
-## 7. Open Work & External Blockers
+## 3. P0 Root Cause Analysis — AppContainer DOS Canonicalization on Windows 11 Build 28000 ARM64
 
-1. **Windows 11 Build 28000 ARM64 Zero-Capability AppContainer vs `\GLOBAL??` (`GetFinalPathNameByHandleW`)**:
-   - Without host-wide `\GLOBAL??` name-query DACL leases (`FixtureDosPathLease`), Windows denies `GetFinalPathNameByHandleW` / `Path.toRealPath` / OpenJDK `File.createTempFile` inside a zero-capability AppContainer on this ARM64 OS build. This blocks Gradle (`TempFiles`), Dart (`Platform.resolvedExecutable`), Flutter snapshot (`flutter_tools.snapshot`), and MinGW Git cwd lookup inside AppContainer, whereas Node/npm/Python/pytest/`java --version`/`git --version`/IPC all pass cleanly. Note: on GitHub-hosted `windows-11-arm` CI runners, `Program.cs` currently only acquires `FixtureDosPathLease` when `Architecture.X64`; hosted ARM64 CI runs should be checked if runner OS image matches Build 28000 behavior.
-2. **Android ARM64 Native Upstream Gaps**:
-   - Google Platform-Tools `37.0.3` for Windows only ships `x86` (`0x014c`) binaries; Android Build-Tools `36.0.0` `aapt2.exe` is `x64` (`0x8664`) with `x86` DLLs. Full ARM64-native `adb` and `aapt2` APK linking remain upstream-blocked.
-3. **Node `libuv` `stdio: 'pipe'` Inside AppContainer**:
-   - Inside an AppContainer, any Node child process spawned with `stdio: 'pipe'` deadlocks in `libuv` (`\\?\pipe\uv\*`). Tooling running inside AppContainer should rely on inherited handles or `\\.\pipe\LOCAL\*`.
-4. **Flutter Test in AppContainer**:
-   - Remains intentionally fail-closed (`FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED`) per security policy.
+Raw probe output: [p0-appcontainer-dos-canonicalization-rca.txt](logs/p0-appcontainer-dos-canonicalization-rca.txt).
 
-## 8. Proof Official Agent Remained Untouched
+### 3.1 Exact Kernel Object DACL & `SeAccessCheck` Findings (Read-Only Inspection)
 
-Captured from `Win32_Process` in `logs/official-agent-baseline.txt` (`2026-12-08T12:35:40+08:00`) and verified unchanged before and after all work:
-- PID `12652` (`wscript.exe`, `launch-daemon.vbs`, created `2026/12/7 下午 04:08:31`)
-- PID `13780` (`node.exe`, `agent-daemon.js`, parent `12652`, created `2026/12/7 下午 04:08:38`)
-- PID `4656` (`shutdown-watcher-arm64.exe --lifecycle-guard`, parent `13780`, created `2026/12/7 下午 04:09:27`)
-- PID `11036` (`shutdown-watcher-arm64.exe`, parent `13780`, created `2026/12/7 下午 04:10:09`)
-- PID `17732` (`node.exe`, `agent-cli.js --supervised-recovery-delay-ms 0`, parent `13780`, created `2026/12/7 下午 04:10:11`)
+On Windows 11 Build `28000` (`10.0.28000.0`) ARM64, read-only security descriptor inspection of the Windows Object Manager and device namespace established why canonicalization fails inside a zero-capability AppContainer (`TokenIsAppContainer=1`):
 
-All executing from `C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\...` with zero restarts or modifications.
+1. `\GLOBAL??`, `\GLOBAL??\C:`, `\GLOBAL??\MountPointManager`, and `\\.\MountPointManager` (`\Device\MountPointManager`) grant access to `S-1-1-0` (`Everyone`), `S-1-5-12` (`RESTRICTED`), `SYSTEM`, and `Administrators`, **but do NOT contain `S-1-15-2-1` (`ALL APPLICATION PACKAGES`)**.
+2. Under `SeAccessCheck`, an AppContainer token requires an explicit grant matching `ALL APPLICATION PACKAGES` (`S-1-15-2-1`) or the specific package SID; `S-1-1-0` (`Everyone`) alone does **not** grant access to AppContainer tokens.
+3. Consequently, inside a strict zero-capability AppContainer:
+   - `GetFinalPathNameByHandleW` with `VOLUME_NAME_DOS` (`0x0`), `VOLUME_NAME_GUID` (`0x1`), or `0x8` fails with `ERROR_ACCESS_DENIED` (`5`).
+   - `QueryDosDeviceW("C:")` fails with `err=5`.
+   - `CreateFileW("\\.\MountPointManager")` and `CreateFileW("C:\\")` fail with `err=5`.
+   - `GetFinalPathNameByHandleW` with `VOLUME_NAME_NT` (`0x2`) and `VOLUME_NAME_NONE` (`0x4`) succeeds (`err=0`), proving the sandbox directory handle itself is valid and the denial occurs specifically during NT-to-DOS / MountPointManager / `\GLOBAL??` resolution.
+
+### 3.2 Evaluation of Non-Global-DACL Alternatives (`ProcessDeviceMap` Negative Proof)
+
+To determine whether an AppContainer child can resolve DOS paths safely **without** modifying host-wide kernel object DACLs or downgrading out of AppContainer:
+- Tested `ProcessDeviceMap` (`NtSetInformationProcess` class `23`) pointing to a private unnamed object directory whose DACL explicitly grants `S-1-15-2-1` / the AppContainer package SID.
+- **Observed Result (`processDeviceMapBypassedMountMgr: false`)**:
+  - `NtOpenDirectoryObject(\??)` returned `STATUS_SUCCESS` (`0x00000000`).
+  - `NtOpenSymbolicLinkObject(\??\C:)` still returned `STATUS_ACCESS_DENIED` (`0xC0000022`).
+  - `CreateFileW("\\.\MountPointManager")` still hit `\Device\MountPointManager` and returned `err=5`.
+  - `GetFinalPathNameByHandleW(0x0)` still failed with `err=5`.
+- Drive-root NTFS ACL grants likewise cannot unblock kernel `\GLOBAL??` or `\Device\MountPointManager` lookups.
+
+### 3.3 Exact Toolchain Failure Signatures in Strict AppContainer
+
+| Toolchain | Version | Binary Check (`--version`) | Worktree / Execution Failure in Strict Zero-Capability AppContainer |
+| :--- | :--- | :--- | :--- |
+| **Git** | `2.54.0.windows.1` | PASS | `fatal: unable to get current working directory: Permission denied` (exit `0x80`) |
+| **OpenJDK / Gradle** | `Java 21.0.11` | PASS | `WindowsLinkSupport.getRealPath` (`AccessDeniedException`) + `WinNTFileSystem.getNameMax0` (`IOException`) |
+| **Dart** | `3.11.5` (AppContainer runtime check) | PASS | `_Platform.resolvedExecutable` null crash (OS error `5`) |
+| **Flutter** | `3.44.9` | PASS (under Job-Object) | `flutter_tools.snapshot` path canonicalization OS error `5` |
+
+**P0 Decision**: Retain **`BLOCKED`** for strict AppContainer execution of Git worktree, Gradle/JDK21, Dart, and Flutter on Windows 11 Build `28000` ARM64. Do **not** alter host global kernel DACLs and do **not** downgrade AppContainer sandboxing. Execution requiring these toolchains must run via the explicit `WindowsJobRunner.exe` (`job-object-arm64`) runner tier.
+
+---
+
+## 4. P1 Re-Evaluation — Flutter Test Loopback vs Prepared Sandbox & Repeatable Runner Evidence
+
+### 4.1 Replacement of `FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED`
+
+In R1, strict AppContainer failure for `flutter test` was attributed to `FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED`. R2 IPC and `flutter_tester.exe` experiments disproved loopback transport as the root cause:
+1. `ac_ipc_boundary` already proved same-AppContainer `127.0.0.1` TCP succeeds while host TCP returns `ETIMEDOUT`.
+2. `p1_flutter_tester_ac_http_ws` launched ARM64 `flutter_tester.exe` (`0xaa64`) inside a strict zero-capability AppContainer with **zero global loopback exemptions** (`loopbackExemptionUsed: false`), executed compiled `probe.dill`, and completed a WebSocket exchange over `ws://127.0.0.1:<port>/ws` (`exit=0`, `TESTER_WS_REPLY {"ok":true}`).
+3. Therefore `vnext/scripts/flutter-project-profile.ts` replaced `FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED` with `FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED` (verified by `flutter-project-profile.test.cjs`: `FLUTTER_PROJECT_PROFILE_CONTRACT PASS 13 assertions`), accurately reflecting that the strict AppContainer blocker is P0 DOS canonicalization plus unactivated full `flutter_tools` child process orchestration, **not** same-sandbox `127.0.0.1` HTTP/WebSocket.
+
+### 4.2 Repeatable Real `flutter test` Evidence Under Job-Object Native ARM64
+
+Real `flutter test --no-pub --file-reporter=json:...` is now integrated into [windows-local-arm64-job-acceptance.cjs](../tests/windows-local-arm64-job-acceptance.cjs) via `WindowsJobRunner.exe` (`job_arm64_flutter_test`):
+- **Flutter / Dart / Tester Arch**: Flutter `3.44.9`, Dart `3.12.2`, `flutter_tester.exe` PE `arm64`
+- **Test Count**: `totalTests=2`, `passedTests=2`, `failedTests=0`, `skippedTests=0` (`renders FixtureBox label`, `pure arithmetic sanity check`)
+- **Measured Duration**: `wallDurationMs=7447`, `protocolDurationMs=6299`
+- **Archived Evidence**:
+  - Raw stdout/stderr log: [flutter-test-raw.log](logs/flutter-test-raw.log) (`296` bytes)
+  - Raw NDJSON reporter events: [flutter-test-report.ndjson](logs/flutter-test-report.ndjson) (`1804` bytes, SHA-256 `df24edfeb349a3fe7c51890c6c4f4e86a2abac85b88b6259e07231721b58c23d`)
+  - Structured summary JSON: [flutter-test-summary.json](logs/flutter-test-summary.json) (`387` bytes)
+
+> [!NOTE]
+> **R1 `12.1s` Clarification**: The R1 report cited `12.1s` from a one-off interactive `flutter test` run whose raw stdout and `--file-reporter=json` output had not been saved to `vnext/validation-evidence/logs/`. Rather than fabricating or back-filling an unarchived `12.1s` log, R2 integrated repeatable `flutter test` execution into `windows-local-arm64-job-acceptance.cjs`, archiving the full raw stdout, NDJSON test report, and summary JSON above (`wallDurationMs=7447`, `protocolDurationMs=6299`).
+
+---
+
+## 5. P2 Android ARM64 Upstream Analysis & Architectural Recommendations
+
+1. **Upstream SDK Distribution**: Inspection of Google's Android SDK repository manifest (`repository2-1.xml`) shows only `linux`, `macosx`, and `windows` under `<host-os>` with empty `<host-arch>` metadata; no `windows-arm64` host tools package exists upstream or on Google Maven for `aapt2`.
+2. **Installed Local SDK PE Inventory** ([toolchain-pe-inventory.txt](logs/toolchain-pe-inventory.txt)):
+   - `build-tools` `36.0.0`, `36.1.0`, `37.0.0`: `aapt2.exe` is `x64` (`0x8664`); `37.0.0` `zipalign.exe` is `x86` (`0x014c`).
+   - `platform-tools` `37.0.3`: `adb.exe` is `x86` (`0x014c`).
+3. **AOSP Custom Cross-Compilation Assessment**: Building native Windows ARM64 `aapt2` and `adb` from AOSP (`platform/frameworks/base/tools/aapt2`, `platform/packages/modules/adb`) requires maintaining out-of-tree Soong/MinGW/LLVM cross-compile patches against upstream Linux/x64 Windows host targets, with recurring toolchain breakages (`protobuf`, `libziparchive`, `boringssl`, `libbase`, WinUSB/ADB driver shims). This is high maintenance cost and unverified upstream.
+4. **Pure ARM64 Native Android Sub-Pipeline vs Isolated Compatibility Mode**:
+   - Java/DEX compilation (`javac` + `D8` + `jar`) succeeds **100% natively on ARM64** under `WindowsJobRunner.exe` (`job_arm64_android_javac_d8_jar`: `PASS`).
+   - Full APK resource packaging (`aapt2.exe` `x64`) and `adb.exe` (`x86`) succeed under Windows 11 ARM64 emulation (`p2_android_compat_emulated_x86_x64`), verified without touching any physical Android device or release signing key (`compatUnsignedApkSha256=c1346227048eeb35f04b9b494902172c191aad7288b0f152ccd0278ae730a7a0`).
+5. **Architectural Recommendation**:
+   - Keep `ARM64 Native` status strictly **`BLOCKED`** for full Android APK packaging and ADB (`aapt2`/`adb`) until Google ships official `windows-arm64` SDK host binaries.
+   - Support an **explicit opt-in compatibility profile** (`compat-x86-x64-emulation-non-native`) isolated in telemetry/capability negotiation so callers never confuse emulated x86/x64 `aapt2`/`adb` with native ARM64 support, or route Android APK/device workflows to Linux `x86_64` / macOS runners via the gateway.
+
+---
+
+## 6. P3 Acceptance Quality Fixes & `DOTNET_ROOT` Isolation Verification
+
+1. **Tri-State Reporting Without Masking**: Updated `run-phase4-local-acceptance.ps1`, `windows-offline-executor-smoke.cjs`, `windows-local-arm64-job-acceptance.cjs`, `windows-staged-android-apk-fixture.cjs`, and `windows-arm64-rca-probe/Program.cs` so `PASS`, `FAIL`, and `BLOCKED` are emitted as distinct machine-readable counts and statuses (`OFFLINE_EXECUTOR_INTEGRATION BLOCKED arm64`, `PHASE4_JOB_OBJECT_NATIVE_ARM64_ACCEPTANCE BLOCKED`, `PHASE4_LOCAL_ARM64_ACCEPTANCE BLOCKED (PASS=22 FAIL=0 BLOCKED=10)`).
+2. **`DOTNET_ROOT` Trusted-Runner Propagation & AppContainer Non-Leakage**:
+   - `vnext/tests/unit/offline-runner-plan.test.ts`: asserts `DOTNET_ROOT` is excluded from non-runner command environments.
+   - `vnext/tests/windows-job-runner-smoke.cjs`: asserts `DOTNET_ROOT_TRUSTED_RUNNER_PROPAGATION PASS arm64`.
+   - `vnext/tests/windows-appcontainer-fixture/Probe.cjs` & `StagedToolchainProbe.cjs` via `windows-offline-executor-smoke.cjs`: asserts `DOTNET_ROOT_APPCONTAINER_NON_LEAKAGE PASS arm64 {"hostDotnetRootConfigured":true}` in both non-staged and staged AppContainer child processes.
+3. **Root Dependencies, `npm test`, and `vnext/dist` Consistency**:
+   - Installed root dependencies with `npm ci` (`added 376 packages`, exit `0`) and ran root `npm test` (`verify:ultra` PASS).
+   - Verified `npm --prefix vnext run build` (`tsc`) leaves `git diff -- vnext/dist` empty.
+
+---
+
+## 7. Archived Evidence & Log Inventory (`vnext/validation-evidence/logs/`)
+
+| File | Bytes | SHA-256 |
+| :--- | ---: | :--- |
+| `appcontainer-acceptance-report.json` | 2891 | `e332cd3c8a05b05cb3588ad64c5d3b92f9c4ba0d4b81f5ccb55980c12fab00e4` |
+| `flutter-test-raw.log` | 296 | `1367b409dba802c3c7da04bd4d77415289c1732b4581742a2e42a292e500bc4c` |
+| `flutter-test-report.ndjson` | 1804 | `df24edfeb349a3fe7c51890c6c4f4e86a2abac85b88b6259e07231721b58c23d` |
+| `flutter-test-summary.json` | 387 | `75bb42e6095af25ba8e49e5718fb350fe1a0d226222a394f709eb184f1f5630e` |
+| `job-object-acceptance-report.json` | 2438 | `f9b81af3a33d686309aef470072d0e0c505e02cfbaa0f20fc1960c2d6cc59e1b` |
+| `official-agent-baseline.txt` | 1475 | `f8bea3c26d784e82030728b2682a395cc1c96d1b5652d8036881100aa1ab1b3c` |
+| `p0-appcontainer-dos-canonicalization-rca.txt` | 8092 | `abff4024faa2fe2e389bed41034dfef935bd111f41799b7f2a0871ac1da8cd87` |
+| `p0-p1-p2-probes-report.json` | 1645 | `94a3628f07cc7f2f4bf71d33998fe569f2139bcf60665e81be7974a592258d50` |
+| `phase4-local-arm64-acceptance-summary.json` | 7762 | `9b065f308cdf424bf1b46ea5baa0e7d74a6c5c64f088029521403c64f1c46aae` |
+| `phase4-local-arm64-acceptance.txt` | 20143 | `5f76194a43c44b317106135d40bc90eac55e3c4dcc7dcbe6c59c9adfb1e0c1d7` |
+| `root-npm-test.txt` | 2316 | `449e0bf9f83907074b81e12227b33e181cf5849fed32f25c171528c19caf3fd4` |
+| `toolchain-pe-inventory.txt` | 6142 | `75d96e702dc94786e4beba32fd7de6c111c45d757ba1d271304e902a0a55d3b7` |
+| `vnext-build.txt` | 41 | `fea41d0f837c19bc2e2c75192c2171bcdbccedccba7ee80bc82c5714dc28e936` |
+| `vnext-issue29-windows.txt` | 437 | `348dd744de07a8730805a43b1e44ce21cebbd78869f67898f8cb54bc9e67cec1` |
+| `vnext-issue31-windows.txt` | 279 | `8ff115f52e3da2cc3a7abc84b344ebb839be41f50c5593f038e61c46e20` |
+| `vnext-npm-test.txt` | 7429 | `780beab59fe7006902bc087f22cc9a69cc3abe28a39e85cb2dca6968497b8a98` |

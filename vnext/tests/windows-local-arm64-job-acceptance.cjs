@@ -18,6 +18,7 @@ const { inspectPreparedFlutterSnapshot, FLUTTER_SNAPSHOT_PIN } = require('../scr
 
 function runJob(runnerExe, label, executable, args, cwd, env, verbatim = false, timeoutMs = 180000) {
   return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
     const proc = spawn(runnerExe, [], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env
@@ -35,7 +36,7 @@ function runJob(runnerExe, label, executable, args, cwd, env, verbatim = false, 
       timeoutMs
     }) + '\n');
     proc.on('close', code => {
-      resolve({ label, code, stdout, stderr });
+      resolve({ label, code, stdout, stderr, durationMs: Date.now() - startedAt });
     });
   });
 }
@@ -134,6 +135,10 @@ async function main() {
   assert.equal(peArchitecture(fs.readFileSync(process.execPath)), 'arm64');
 
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'dsu-local-job-')));
+  const reportItems = [];
+  const recordItem = (id, status, detail = {}) => {
+    reportItems.push({ id, scope: 'job-object-arm64', arch: process.arch, status, ...detail });
+  };
   try {
     const offline = path.join(root, 'offline-context');
     const cache = path.join(offline, 'cache');
@@ -177,6 +182,7 @@ async function main() {
         assert.equal(res.code, 0, `${label} failed: ${res.stderr}`);
       }
       console.log('JOB_OBJECT_NATIVE_ARM64_GIT PASS');
+      recordItem('job_arm64_git', 'PASS');
     }
 
     // 2. Java JDK 21.0.11 aarch64 + Gradle 9.9.3 Offline Build & Test
@@ -208,6 +214,7 @@ async function main() {
       const generated = fs.readFileSync(outJson);
       gradle.verify(generated);
       console.log('JOB_OBJECT_NATIVE_ARM64_GRADLE PASS', jdk.java, 'sha256=' + sha256File(outJson));
+      recordItem('job_arm64_gradle_jdk21', 'PASS', { sha256: sha256File(outJson), durationMs: res.durationMs });
     }
 
     // 3. Dart 3.11.5 ARM64 Native (version, pub get --offline, analyze, format)
@@ -234,6 +241,7 @@ async function main() {
       assert.equal(fmt.code, 0, fmt.stdout + fmt.stderr);
       dart.verifyUnchanged(lock);
       console.log('JOB_OBJECT_NATIVE_ARM64_DART PASS', 'lockSha256=' + sha256File(lockPath));
+      recordItem('job_arm64_dart', 'PASS', { lockSha256: sha256File(lockPath) });
     }
 
     // 4. Flutter 3.44.9 + Engine ARM64 Dart 3.12.2 (unpack, snapshot seal, version, offline pub get, analyze)
@@ -292,10 +300,13 @@ async function main() {
 
       const flutterWork = path.join(work, 'flutter-fixture');
       fs.mkdirSync(path.join(flutterWork, 'lib'), { recursive: true });
+      fs.mkdirSync(path.join(flutterWork, 'test'), { recursive: true });
       fs.writeFileSync(path.join(flutterWork, 'pubspec.yaml'),
-        "name: dsu_flutter_fixture\nversion: 1.0.0\npublish_to: none\nenvironment:\n  sdk: '>=3.12.0 <4.0.0'\ndependencies:\n  flutter:\n    sdk: flutter\n");
+        "name: dsu_flutter_fixture\nversion: 1.0.0\npublish_to: none\nenvironment:\n  sdk: '>=3.12.0 <4.0.0'\ndependencies:\n  flutter:\n    sdk: flutter\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n");
       fs.writeFileSync(path.join(flutterWork, 'lib', 'fixture.dart'),
-        "import 'package:flutter/widgets.dart';\n\nWidget fixture() => const SizedBox(width: 42);\n");
+        "import 'package:flutter/widgets.dart';\n\nclass FixtureBox extends StatelessWidget {\n  const FixtureBox({super.key, required this.label});\n  final String label;\n  @override\n  Widget build(BuildContext context) => Center(child: Text(label, textDirection: TextDirection.ltr));\n}\n");
+      fs.writeFileSync(path.join(flutterWork, 'test', 'widget_test.dart'),
+        "import 'package:flutter_test/flutter_test.dart';\nimport 'package:dsu_flutter_fixture/fixture.dart';\n\nvoid main() {\n  testWidgets('renders FixtureBox label', (WidgetTester tester) async {\n    await tester.pumpWidget(const FixtureBox(label: 'arm64-native'));\n    expect(find.text('arm64-native'), findsOneWidget);\n  });\n  test('pure arithmetic sanity check', () {\n    expect(17 + 25, equals(42));\n  });\n}\n");
       const projectPubCache = path.join(cache, 'pub');
       execFileSync(path.join(winSys32, 'cmd.exe'), ['/d', '/s', '/v:off', '/c', `""${flutterBat}" --no-version-check --suppress-analytics pub get"`], {
         cwd: flutterWork, env: { ...bootstrapEnv, PUB_CACHE: projectPubCache }, stdio: 'pipe', timeout: 300000, windowsVerbatimArguments: true
@@ -346,6 +357,64 @@ async function main() {
       assert.equal(snapAnalyze.code, 0, snapAnalyze.stdout + snapAnalyze.stderr);
       assert.match(snapAnalyze.stdout, /No issues found!/);
       console.log('JOB_OBJECT_NATIVE_ARM64_FLUTTER PASS', parsedVer.flutterVersion, parsedVer.dartSdkVersion, 'tester=arm64');
+      recordItem('job_arm64_flutter_version_pub_analyze', 'PASS', {
+        flutterVersion: parsedVer.flutterVersion,
+        dartSdkVersion: parsedVer.dartSdkVersion,
+        testerArch: 'arm64'
+      });
+
+      // Real Flutter Test (flutter_tester.exe ARM64 0xaa64 + frontend_server + widget_test.dart)
+      const flutterTestJsonPath = path.join(flutterWork, 'flutter-test-report.json');
+      const snapTest = await runJob(
+        runnerExe,
+        'FLUTTER_TEST',
+        flutterDart,
+        [`--packages=${snapPkgCfg}`, snapFile, '--no-version-check', '--suppress-analytics', 'test', '--no-pub', '--file-reporter=json:' + flutterTestJsonPath],
+        flutterWork,
+        flutterJobEnv,
+        false,
+        180000
+      );
+      assert.equal(snapTest.code, 0, `FLUTTER_TEST failed:\n${snapTest.stdout}\n${snapTest.stderr}`);
+      assert.ok(fs.existsSync(flutterTestJsonPath), 'Missing Flutter JSON test report');
+      const rawJsonReport = fs.readFileSync(flutterTestJsonPath, 'utf8');
+      const events = rawJsonReport.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+      const testsById = new Map();
+      for (const ev of events) {
+        if (ev.type === 'testStart' && ev.test) testsById.set(ev.test.id, ev.test);
+      }
+      const realTestDones = events.filter(ev => ev.type === 'testDone' && ev.hidden === false);
+      const passedTests = realTestDones.filter(ev => ev.result === 'success' && !ev.skipped).length;
+      const failedTests = realTestDones.filter(ev => ev.result !== 'success').length;
+      const skippedTests = realTestDones.filter(ev => ev.skipped).length;
+      const doneEvent = events.find(ev => ev.type === 'done');
+      assert.equal(doneEvent?.success, true, 'Flutter test done event must report success=true');
+      assert.equal(realTestDones.length, 2, 'Expected 2 non-hidden Flutter tests');
+      assert.equal(passedTests, 2);
+      assert.equal(failedTests, 0);
+      const testReportSha = sha256File(flutterTestJsonPath);
+      const flutterTestSummary = {
+        schemaVersion: 1,
+        arch: 'arm64',
+        flutterTesterArch: 'arm64',
+        totalTests: realTestDones.length,
+        passedTests,
+        failedTests,
+        skippedTests,
+        wallDurationMs: snapTest.durationMs,
+        protocolDurationMs: doneEvent.time,
+        reportSha256: testReportSha,
+        testNames: realTestDones.map(ev => testsById.get(ev.testID)?.name || String(ev.testID))
+      };
+      if (process.env.DSU_PHASE4_REPORT_DIR && fs.existsSync(process.env.DSU_PHASE4_REPORT_DIR)) {
+        fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'flutter-test-report.ndjson'), rawJsonReport);
+        fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'flutter-test-raw.log'),
+          `=== FLUTTER TEST RAW LOG (exit=${snapTest.code}, wallDurationMs=${snapTest.durationMs}) ===\n${snapTest.stdout}${snapTest.stderr ? '\n[STDERR]\n' + snapTest.stderr : ''}`);
+        fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'flutter-test-summary.json'),
+          JSON.stringify(flutterTestSummary, null, 2) + '\n');
+      }
+      console.log('JOB_OBJECT_NATIVE_ARM64_FLUTTER_TEST PASS', JSON.stringify(flutterTestSummary));
+      recordItem('job_arm64_flutter_test', 'PASS', flutterTestSummary);
     }
 
     // 5. Android Platform-Tools 37.0.3 + Build-Tools 36.0.0 PE checks + ARM64 javac/D8/jar compilation
@@ -394,15 +463,47 @@ async function main() {
       assert.equal(rJar.code, 0, rJar.stderr);
       const jarOut = path.join(apkWork, 'classes-unsigned.jar');
       console.log('JOB_OBJECT_NATIVE_ARM64_ANDROID_JAVAC_D8_JAR PASS', 'dexSha256=' + sha256File(dexFile), 'jarSha256=' + sha256File(jarOut));
+      recordItem('job_arm64_android_javac_d8_jar', 'PASS', { dexSha256: sha256File(dexFile), jarSha256: sha256File(jarOut) });
+      const aapt2Arch = peArchitecture(fs.readFileSync(aapt2));
+      recordItem('job_arm64_android_platform_tools_adb', 'BLOCKED', {
+        reason: 'blocked-architecture-mismatch',
+        binaryArch: ptCheck.architecture,
+        version: ptCheck.version,
+        requiredArch: 'arm64'
+      });
+      recordItem('job_arm64_android_build_tools_aapt2', 'BLOCKED', {
+        reason: 'blocked-architecture-mismatch',
+        binaryArch: aapt2Arch,
+        version: '36.0.0',
+        requiredArch: 'arm64'
+      });
       console.log('BLOCKED_ANDROID_PE_SUMMARY', JSON.stringify({
         platformToolsAdb: ptCheck.architecture,
         platformToolsVersion: ptCheck.version,
-        aapt2: peArchitecture(fs.readFileSync(aapt2)),
+        aapt2: aapt2Arch,
         required: 'arm64'
       }));
     }
 
-    console.log('PHASE4_JOB_OBJECT_NATIVE_ARM64_ACCEPTANCE PASS');
+    const counts = {
+      PASS: reportItems.filter(i => i.status === 'PASS').length,
+      FAIL: reportItems.filter(i => i.status === 'FAIL').length,
+      BLOCKED: reportItems.filter(i => i.status === 'BLOCKED').length
+    };
+    const overallStatus = counts.FAIL > 0 ? 'FAIL' : counts.BLOCKED > 0 ? 'BLOCKED' : 'PASS';
+    const summary = {
+      schemaVersion: 1,
+      scope: 'job-object-arm64',
+      arch: process.arch,
+      overallStatus,
+      counts,
+      items: reportItems
+    };
+    if (process.env.DSU_PHASE4_REPORT_DIR && fs.existsSync(process.env.DSU_PHASE4_REPORT_DIR)) {
+      fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'job-object-acceptance-report.json'), JSON.stringify(summary, null, 2) + '\n');
+    }
+    console.log('JOB_OBJECT_NATIVE_ARM64_SUMMARY', JSON.stringify(summary));
+    console.log('PHASE4_JOB_OBJECT_NATIVE_ARM64_ACCEPTANCE', overallStatus);
   } finally {
     rmrf(root);
   }

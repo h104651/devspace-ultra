@@ -64,6 +64,7 @@ async function main() {
     const tree = "const fs=require('node:fs');const cp=require('node:child_process');const child=cp.spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync(process.argv[1],JSON.stringify({parent:process.pid,child:child.pid}));setInterval(()=>{},1000);";
     const profiles = {
       good: { executable: native, args: ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', 'with space', 'quote"and\\', ''], timeoutMs: 10000 },
+      dotnetCheck: { executable: native, args: ['-e', 'console.log(JSON.stringify({hasDotnetRoot:Object.prototype.hasOwnProperty.call(process.env,"DOTNET_ROOT"),dotnetRoot:process.env.DOTNET_ROOT||null}))'], timeoutMs: 10000 },
       wrapper: { executable: wrapper, args: ['test argument'], timeoutMs: 10000 },
       fail: { executable: native, args: ['-e', 'process.exit(9)'], timeoutMs: 10000 },
       deadline: { executable: native, args: ['-e', tree, marker], timeoutMs: 6000 },
@@ -76,6 +77,18 @@ async function main() {
     stage = 'native arguments / wrapper / exit';
     const result = await run('good');
     assert.deepEqual(JSON.parse(result.stdout.trim()), ['with space', 'quote"and\\', '']);
+    const prevDotnetRoot = process.env.DOTNET_ROOT;
+    const expectedDotnetRoot = prevDotnetRoot || path.join(root, 'synthetic-dotnet-root');
+    if (!prevDotnetRoot) process.env.DOTNET_ROOT = expectedDotnetRoot;
+    try {
+      const runnerDotnet = JSON.parse((await run('dotnetCheck')).stdout.trim());
+      assert.deepEqual(runnerDotnet, { hasDotnetRoot: true, dotnetRoot: expectedDotnetRoot },
+        'Trusted WindowsJobRunner must receive DOTNET_ROOT when set');
+      console.log('DOTNET_ROOT_TRUSTED_RUNNER_PROPAGATION PASS', process.arch);
+    } finally {
+      if (prevDotnetRoot === undefined) delete process.env.DOTNET_ROOT;
+      else process.env.DOTNET_ROOT = prevDotnetRoot;
+    }
     assert.match((await run('wrapper')).stdout,/contained-wrapper-ok/);
     await assert.rejects(() => run('fail'), /Process failed/);
     stage = 'native deadline';

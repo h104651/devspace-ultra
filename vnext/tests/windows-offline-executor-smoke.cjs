@@ -6,6 +6,10 @@ const { PACKAGE_NAME_RE, assertAuthorizedAcceptanceEnv } = require('./acceptance
 async function main() {
   const acceptanceMode = assertAuthorizedAcceptanceEnv();
   let appContainerDosPathAvailable = true;
+  const reportItems = [];
+  const recordItem = (id, status, detail = {}) => {
+    reportItems.push({ id, scope: 'appcontainer', arch: process.arch, status, ...detail });
+  };
   const [host,root,sid,port,hostGit,packageName] = process.argv.slice(2);
   assert.match(packageName, PACKAGE_NAME_RE);
   if (acceptanceMode === 'local-arm64') assert.ok(packageName.startsWith('DevSpace.Local.'));
@@ -24,6 +28,27 @@ async function main() {
     ['-e',"process.stdout.write('fixture\\0');process.stderr.write('diagnostic')"],work,undefined,()=>{},10000,undefined,true);
   assert.equal(isolated.stdout,'fixture\0');
   assert.equal(isolated.outputTruncated,false);
+  // Verify DOTNET_ROOT propagates to WindowsJobRunner (when set) without leaking into AppContainer children.
+  const prevDotnetRoot = process.env.DOTNET_ROOT;
+  if (!prevDotnetRoot) {
+    // Only synthesize when dotnet.exe is globally available without DOTNET_ROOT.
+    const { spawnSync } = require('node:child_process');
+    if (spawnSync('dotnet', ['--version'], { stdio: 'ignore' }).status === 0) {
+      process.env.DOTNET_ROOT = path.join(root, 'synthetic-dotnet-root');
+    }
+  }
+  try {
+    const dotnetProbe = await executor.executeProcessWithoutShell(path.join(root,'tool','node.exe'),
+      ['-e',"process.stdout.write(JSON.stringify({hasDotnetRoot:Object.prototype.hasOwnProperty.call(process.env,'DOTNET_ROOT'),dotnetRoot:process.env.DOTNET_ROOT??null}))"],
+      work,undefined,()=>{},10000,undefined,true);
+    const parsedDotnet = JSON.parse(dotnetProbe.stdout);
+    assert.deepEqual(parsedDotnet, { hasDotnetRoot: false, dotnetRoot: null });
+    console.log('DOTNET_ROOT_APPCONTAINER_NON_LEAKAGE PASS', process.arch, JSON.stringify({ hostDotnetRootConfigured: Boolean(process.env.DOTNET_ROOT) }));
+    recordItem('ac_dotnet_root_non_leakage', 'PASS', { hostDotnetRootConfigured: Boolean(process.env.DOTNET_ROOT) });
+  } finally {
+    if (prevDotnetRoot === undefined) delete process.env.DOTNET_ROOT;
+    else process.env.DOTNET_ROOT = prevDotnetRoot;
+  }
   const bounded=await executor.executeProcessWithoutShell(path.join(root,'tool','node.exe'),
     ['-e',"process.stderr.write('x'.repeat(270000));process.stdout.write('fixture')"],work,undefined,()=>{},10000,undefined,true);
   assert.equal(bounded.outputTruncated,true);
@@ -56,11 +81,18 @@ async function main() {
   const noRead=new TaskExecutor({projects:[gitProject],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
   await assert.rejects(()=>noRead.executeTask(gitTask,()=>{}),/LOCAL_PROJECT_PERMISSION_DENIED/);
   fs.unlinkSync(stagedGit);
+  recordItem('ac_core_boundary', 'PASS');
   const canon=p=>fs.realpathSync(p);
   const crypto=require('node:crypto');
   const failures=[];
   async function verify(label,fn) {
-    try {await fn();console.log(label+' PASS');}
+    const startIdx = reportItems.length;
+    try {
+      await fn();
+      const subItems = reportItems.slice(startIdx);
+      const hasBlocked = subItems.some(i => i.status === 'BLOCKED');
+      console.log(label + (hasBlocked ? ' PARTIAL_WITH_BLOCKED' : ' PASS'));
+    }
     catch(error) {
       console.error(label+' FAIL',error);
       // Do not start another child if the process tree is not proven drained.
@@ -169,10 +201,12 @@ async function main() {
   }
   const version=await actual.runStagedGitCandidate(executable,['--version'],policy.root,10000);
   assert.match(version,/^git version /);
+  recordItem('ac_git_version', 'PASS', { version: version.trim() });
   if(!appContainerDosPathAvailable) {
     // Strict local AppContainer without FixtureDosPathLease blocks cwd canonicalization in MinGW Git.
     await assert.rejects(()=>actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{}));
     console.log('PHASE4_APPCONTAINER_GIT_WORKTREE BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+    recordItem('ac_git_worktree', 'BLOCKED', { reason: 'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED' });
     return;
   }
   const read=await actual.executeTask({capability:'local:git_read',payload:{projectId:policy.projectId,operation:'git_log',head,limit:1}},()=>{});
@@ -330,6 +364,7 @@ async function main() {
   assert.equal(pushed.remoteHead,third);assert.equal(remoteHead(),third);
   assert.equal(fs.existsSync(path.join(policy.protectedFenceDirectory,'git-mutation.lock')),false);
   console.log('STAGED_GIT_NETWORK_NATIVE_TASK PASS',process.arch);
+  recordItem('ac_git_worktree', 'PASS');
   });
   await verify('STAGED_TOOLCHAIN_FIXTURE',async()=>{
   const offline=canon(path.join(root,'offline-context'));
@@ -615,10 +650,12 @@ async function main() {
     await submitProfile('npm_test');
     await submitProfile('npm_build');
     console.log('PHASE4_REAL_NPM_TEST_BUILD_MCP PASS',process.arch,npmManifest.version);
+    recordItem('ac_node_npm', 'PASS', { npmVersion: npmManifest.version });
     await submitProfile('python_version');
     await submitProfile('python_pytest');
     assert.equal(fs.existsSync(path.join(py.toolDirectory,'python-write-denied.txt')),false);
     console.log('PHASE4_REAL_PYTHON_PYTEST_MCP PASS',process.arch,py.version);
+    recordItem('ac_python_pytest', 'PASS', { pythonVersion: py.version });
     await submitProfile('java_version');
     // Independently verify that the same package cannot modify the staged JDK.
     const writeProbe=await toolchainExecutor.runStagedToolchainCandidate(tool,['-e',
@@ -627,18 +664,23 @@ async function main() {
     assert.match(writeProbe.stdout,/JDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(jdk.destination,'java-write-denied.txt')),false);
     console.log('PHASE4_REAL_JAVA_VERSION_MCP PASS',process.arch);
+    recordItem('ac_java_version', 'PASS', { jdkVersion: jdk.expected.trim() });
     if(android.status==='native') {
       await submitProfile('adb_version');
       console.log('PHASE4_REAL_ADB_VERSION_MCP PASS',process.arch);
+      recordItem('ac_android_platform_tools', 'PASS', { adbArch: android.architecture });
     } else {
       console.log('PHASE4_ANDROID_PLATFORM_TOOLS',android.status,'(not PASS)',android.architecture||android.arch,process.arch);
+      recordItem('ac_android_platform_tools', 'BLOCKED', { reason: android.status, binaryArch: android.architecture || android.arch });
     }
     if(appContainerDosPathAvailable) {
       await submitProfile('gradle_test');
       console.log('PHASE4_REAL_GRADLE_JAVA_TEST_MCP PASS',process.arch);
+      recordItem('ac_gradle_test', 'PASS');
     } else {
       await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(gradle.wrapper,['--offline','--no-daemon','test'],workspace,120000,{root:offline,toolDirectories:[jdk.toolDirectory]}));
       console.log('PHASE4_APPCONTAINER_GRADLE_TEST BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+      recordItem('ac_gradle_test', 'BLOCKED', { reason: 'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED' });
     }
   } finally {
     activeProfile=undefined;
@@ -650,7 +692,12 @@ async function main() {
   });
   await verify('STAGED_ANDROID_DIRECT_APK',async()=>{
     const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
-    await require('./windows-staged-android-apk-fixture.cjs').runAndroidApkFixture(root,executor);
+    const apkOutcome=await require('./windows-staged-android-apk-fixture.cjs').runAndroidApkFixture(root,executor);
+    if(apkOutcome?.status==='BLOCKED') {
+      recordItem('ac_android_apk','BLOCKED',{reason:apkOutcome.reason,aapt2Arch:apkOutcome.aapt2Arch});
+    } else {
+      recordItem('ac_android_apk','PASS',{receipt:apkOutcome?.receipt});
+    }
   });
   await verify('STAGED_IPC_BOUNDARY',async()=>{
     const offline=canon(path.join(root,'offline-context')),workspace=canon(path.join(offline,'work'));
@@ -673,6 +720,7 @@ async function main() {
     assert.match(observation.host,/^[a-zA-Z0-9_-]{1,64}$/);
     // A same-package transport observation is not Flutter/Gradle acceptance.
     console.log('PHASE4_NATIVE_IPC_OBSERVATION',JSON.stringify(observation));
+    recordItem('ac_ipc_boundary','PASS',observation);
   });
   await verify('STAGED_DART_FIXTURE',async()=>{
     const fs=require('node:fs'),canon=p=>fs.realpathSync(p);
@@ -702,6 +750,7 @@ async function main() {
       assert.equal(fs.existsSync(path.join(dart.workdir,'pubspec.lock')),false);
       assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
       console.log('PHASE4_APPCONTAINER_DART BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+      recordItem('ac_dart','BLOCKED',{reason:'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED',versionWorks:true});
       return;
     }
     const run=profileId=>executeStagedToolchainProfile({projectId:'dart-fixture',profileId},policy,executor);
@@ -716,6 +765,7 @@ async function main() {
     dart.verifyUnchanged(lock);
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
     console.log('PHASE4_REAL_DART_OFFLINE_PUB_ANALYZE_FORMAT PASS',process.arch);
+    recordItem('ac_dart','PASS');
   });
   await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
     assert.ok(['x64','arm64'].includes(process.arch));
@@ -736,8 +786,9 @@ async function main() {
     assert.equal(fs.existsSync(path.join(plan.sdk,'bin','cache','unauthorized.txt')),false);
     const policy={root:offline,protectedFenceDirectory:canon(fence),toolDirectories:[gitDirectory],seal:plan.seal,allowDependencyMutation:true};
     await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_pub_get_offline',{...policy,allowDependencyMutation:false},flutterExecutor),/MUTATION_DENIED/);
-    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/LOOPBACK_TRANSPORT_BLOCKED/);
-    console.log('PHASE4_FLUTTER_TEST BLOCKED_LOOPBACK_TRANSPORT (not PASS)');
+    await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED/);
+    console.log('PHASE4_FLUTTER_TEST BLOCKED_PREPARED_SANDBOX (not PASS)');
+    recordItem('ac_flutter_test_profile','BLOCKED',{reason:appContainerDosPathAvailable?'FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED':'P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED'});
     if(!appContainerDosPathAvailable) {
       await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
         toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/Process failed|FLUTTER_PREPARED_RESULT_UNCERTAIN/);
@@ -746,6 +797,7 @@ async function main() {
         toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/GIT_MUTATION_FENCE_HELD/);
       assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
       console.log('PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
+      recordItem('ac_flutter_snapshot','BLOCKED',{reason:'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED'});
       return;
     }
     const result=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
@@ -778,8 +830,23 @@ async function main() {
     assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
     console.log('PHASE4_FLUTTER_REAL_OFFLINE_PUB_ANALYZE PASS',process.arch);
+    recordItem('ac_flutter_snapshot','PASS');
   });
+  for(const failedLabel of failures) {
+    recordItem('ac_failed_'+failedLabel.toLowerCase(),'FAIL',{label:failedLabel});
+  }
+  const counts={
+    PASS:reportItems.filter(i=>i.status==='PASS').length,
+    FAIL:reportItems.filter(i=>i.status==='FAIL').length,
+    BLOCKED:reportItems.filter(i=>i.status==='BLOCKED').length
+  };
+  const overallStatus=counts.FAIL>0?'FAIL':counts.BLOCKED>0?'BLOCKED':'PASS';
+  const summary={schemaVersion:1,scope:'appcontainer',acceptanceMode,arch:process.arch,overallStatus,counts,items:reportItems};
+  if(process.env.DSU_PHASE4_REPORT_DIR && fs.existsSync(process.env.DSU_PHASE4_REPORT_DIR)) {
+    fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR,'appcontainer-acceptance-report.json'),JSON.stringify(summary,null,2)+'\n');
+  }
   assert.deepEqual(failures,[],'Native fixture failures');
-  console.log('OFFLINE_EXECUTOR_INTEGRATION PASS',process.arch);
+  console.log('OFFLINE_EXECUTOR_INTEGRATION_SUMMARY',JSON.stringify(summary));
+  console.log('OFFLINE_EXECUTOR_INTEGRATION',overallStatus,process.arch);
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

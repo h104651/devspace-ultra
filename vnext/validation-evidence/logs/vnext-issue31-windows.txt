@@ -1,18 +1,5 @@
 Issue #31 isolated verification: win32/arm64 v22.23.2
 runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
-Failed to hydrate durable session authority: Error: DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required
-    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_native_acceptance\vnext\src\cloudflare\gateway-durable-object.ts:275:15)
-    at processTicksAndRejections (node:internal/process/task_queues:103:5)
 runIssue31GatewayRecoveryTests: {"passed":7,"failed":0}
-Native helper binary SHA-256 mismatch for arm64: expected 'bb9e0466d14ccbe104e48e3cf840bb02bb2762cca8023080095cbcee7665
-bcc5', actual '730f9d1308d148a175d748b02f9356433b8209f46afaf08b0fe80031b3d98a18'
-��� C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_native_acceptance\vnext\scripts\windows\buil
-d-shutdown-watcher.ps1:92 �r��:13
-+             throw "Native helper binary SHA-256 mismatch for ${target ...
-+             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-    + CategoryInfo          : OperationStopped: (Native helper b...e80031b3d98a18':String) [], RuntimeException
-    + FullyQualifiedErrorId : Native helper binary SHA-256 mismatch for arm64: expected 'bb9e0466d14ccbe104e48e3cf840b 
-   b02bb2762cca8023080095cbcee7665bcc5', actual '730f9d1308d148a175d748b02f9356433b8209f46afaf08b0fe80031b3d98a18'
- 
 runIssue31LocalRecoveryAndShutdownTests: {"passed":9,"failed":0}
 Issue #31 total: {"passed":24,"failed":0}

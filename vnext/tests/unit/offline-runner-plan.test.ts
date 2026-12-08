@@ -196,6 +196,23 @@ export async function runOfflineRunnerPlanTests(): Promise<{ passed: number; fai
     catch(err) { failed++; console.error('Offline runner planner regression:',err); }
   }
   try {
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-dotnet-root-gate-'));
+    const prevDotnetRoot=process.env.DOTNET_ROOT;
+    process.env.DOTNET_ROOT=path.join(dir,'synthetic-dotnet-root');
+    try {
+      const executor=new TaskExecutor({projects:[{projectId:'fixture',root:dir,
+        permissions:{read:true,test:true,hostExecution:true},
+        commands:{test:{probe:{executable:process.execPath,args:['-e','console.log(JSON.stringify({hasDotnetRoot:Object.prototype.hasOwnProperty.call(process.env,"DOTNET_ROOT")}))'],timeoutMs:10000}}}}]});
+      const res=await executor.executeTask({capability:'local:run_tests',payload:{projectId:'fixture',runnerId:'probe'}} as any, ()=>{});
+      assert.deepStrictEqual(JSON.parse(res.stdout.trim()),{hasDotnetRoot:false});
+      passed++;
+    } finally {
+      if(prevDotnetRoot===undefined)delete process.env.DOTNET_ROOT;
+      else process.env.DOTNET_ROOT=prevDotnetRoot;
+      fs.rmSync(dir,{recursive:true,force:true});
+    }
+  } catch(err) {failed++;console.error('DOTNET_ROOT non-runner isolation regression:',err);}
+  try {
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'dsu-git-gate-'));
     try {
       const executor=new TaskExecutor({projects:[{projectId:'fixture',root:dir,

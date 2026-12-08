@@ -6,8 +6,11 @@ export function preparedFlutterProjectArgs(profile:unknown,allowDependencyMutati
     return Object.freeze(['pub','get','--offline']);
   }
   if(profile==='flutter_analyze')return Object.freeze(['analyze','--no-pub','--fatal-infos']);
-  // Upstream flutter_tester_device.dart binds an HTTP/WebSocket server;
-  // the zero-network AppContainer cannot be weakened to make this pass.
-  if(profile==='flutter_test')throw new Error('FLUTTER_TEST_LOOPBACK_TRANSPORT_BLOCKED');
+  // Same-AppContainer 127.0.0.1 HTTP/WebSocket transport succeeds without a loopback exemption
+  // (empirically verified via AC_FLUTTER_TESTER_WS), so loopback is NOT the blocker.
+  // However, flutter_tools.snapshot test orchestration inside strict AppContainer remains blocked by
+  // P0 (\GLOBAL?? / GetFinalPathNameByHandleW DOS canonicalization) without host-wide DACL leases
+  // and unactivated full flutter_tools child orchestration in the prepared snapshot runner.
+  if(profile==='flutter_test')throw new Error('FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED');
   throw new Error('FLUTTER_PREPARED_PROFILE_DENIED');
 }
