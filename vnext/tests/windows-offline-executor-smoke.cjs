@@ -487,11 +487,17 @@ async function main() {
   const dependency=require('./windows-staged-npm-ci-fixture.cjs').stageNpmCiFixture(workspace,npmSource,offline);
   const jdk=require('./windows-staged-java-fixture.cjs').stageJavaFixture(offline);
   const gradle=require('./windows-staged-gradle-fixture.cjs').stageGradleFixture(offline,workspace,jdk,port);
+  const android=require('./windows-staged-android-fixture.cjs').stageAndroidFixture(offline);
   const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python,java:jdk.java,gradle:gradle.wrapper},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest','java_version','gradle_test'],allowDependencyMutation:true};
   const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json'],
     npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json'],java_version:['java-version.txt'],gradle_test:['gradle-test-result.json']};
+  const toolDirectories=[...context.toolDirectories,py.toolDirectory,jdk.toolDirectory];
+  if(android.status==='native') {
+    planner.tools.adb=android.adb;planner.profiles.push('adb_version');
+    approvedArtifacts.adb_version=['adb-version.txt'];toolDirectories.push(android.toolDirectory);
+  }
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
-    protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory,jdk.toolDirectory],planner,approvedArtifacts});
+    protectedArtifactDirectory:canon(spoolRoot),toolDirectories,planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
     kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files.map(file=>path.posix.basename(file))}))});
   let agent;
@@ -569,6 +575,10 @@ async function main() {
     else if(profileId==='python_version') assert.equal(generated.toString().trim(),py.version);
     else if(profileId==='npm_ci_offline') dependency.verify(generated);
     else if(profileId==='java_version') assert.equal(generated.toString(),jdk.expected);
+    else if(profileId==='adb_version') {
+      assert.match(generated.toString(),/^Android Debug Bridge [0-9]+\.[0-9]+\.[0-9]+\nVersion 37\.0\.3(?:-[0-9]+)?\n$/);
+      android.verify();
+    }
     else if(profileId==='gradle_test') gradle.verify(generated);
     else assert.deepEqual(JSON.parse(generated.toString()),profileId==='python_pytest'?py.expected:profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.attempts.length,1);
@@ -600,6 +610,10 @@ async function main() {
     assert.match(writeProbe.stdout,/JDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(jdk.destination,'java-write-denied.txt')),false);
     console.log('PHASE4_REAL_JAVA_VERSION_MCP PASS',process.arch);
+    if(android.status==='native') {
+      await submitProfile('adb_version');
+      console.log('PHASE4_REAL_ADB_VERSION_MCP PASS',process.arch);
+    }
     await submitProfile('gradle_test');
     console.log('PHASE4_REAL_GRADLE_JAVA_TEST_MCP PASS',process.arch);
   } finally {

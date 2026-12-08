@@ -314,6 +314,44 @@ jobs:
           "DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256=$sha" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_FLUTTER_ARM64_ENGINE_DART_OBJECT_VERIFIED $length $sha"
+      - name: Prepare fixed Android Platform-Tools from publisher metadata
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $base = 'https://dl.google.com/android/repository/'
+          $metadata = Invoke-WebRequest -Uri ($base + 'repository2-1.xml') -ErrorAction Stop
+          if ($metadata.Content.Length -gt 32MB) { throw 'Android repository metadata too large' }
+          [xml]$xml = $metadata.Content
+          $pkgs = @($xml.SelectNodes("//*[local-name()='remotePackage' and @path='platform-tools']"))
+          $pinned = @($pkgs | Where-Object { $_.revision.major -eq '37' -and $_.revision.minor -eq '0' -and $_.revision.micro -eq '3' })
+          if ($pinned.Count -ne 1) { throw 'Pinned Android Platform-Tools metadata unavailable' }
+          $windows = @($pinned[0].archives.archive | Where-Object { $_.'host-os' -eq 'windows' -and $_.complete.url -eq 'platform-tools_r37.0.3-windows.zip' })
+          if ($windows.Count -ne 1) { throw 'Pinned Windows Platform-Tools archive ambiguous or unavailable' }
+          $expected = [string]$windows[0].complete.checksum
+          $length = [long]$windows[0].complete.size
+          if ($expected -notmatch '^[a-fA-F0-9]{40}$' -or $length -le 0 -or $length -gt 128MB) { throw 'Android publisher archive metadata invalid' }
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-android-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $zip = Join-Path $root 'platform-tools_r37.0.3-windows.zip'
+          Invoke-WebRequest -Uri ($base + 'platform-tools_r37.0.3-windows.zip') -OutFile $zip -ErrorAction Stop
+          if ((Get-Item -LiteralPath $zip).Length -ne $length -or (Get-FileHash -LiteralPath $zip -Algorithm SHA1).Hash.ToLowerInvariant() -ne $expected.ToLowerInvariant()) { throw 'Android archive publisher checksum mismatch' }
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          # Extract only four exact entries, not arbitrary paths in the archive.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $dest = Join-Path $root 'platform-tools'
+          New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach ($name in @('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll','source.properties')) {
+              $entries = @($archive.Entries | Where-Object { $_.FullName -ceq ('platform-tools/' + $name) })
+              if ($entries.Count -ne 1 -or $entries[0].Length -le 0 -or $entries[0].Length -gt 128MB -or ($entries[0].ExternalAttributes -band 0x400) -ne 0 -or (($entries[0].ExternalAttributes -shr 16) -band 0xf000) -notin @(0,0x8000)) { throw 'Android archive entry invalid' }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],(Join-Path $dest $name),$false)
+            }
+          } finally { $archive.Dispose() }
+          "DSU_FIXTURE_ANDROID_PLATFORM_TOOLS=$dest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_ANDROID_PLATFORM_TOOLS_ARCHIVE_VERIFIED $length $sha"
+      - name: Android Platform-Tools contract checks
+        run: node tests/android-platform-tools-contract.test.cjs
       - name: Pure Flutter snapshot contract checks
         run: |
           node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
