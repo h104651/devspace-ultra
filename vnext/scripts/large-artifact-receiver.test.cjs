@@ -1,0 +1,24 @@
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+const {LargeArtifactReceiver,PART}=require('./large-artifact-receiver.cjs');
+const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+(async()=>{const root=await fs.mkdtemp(path.join(os.tmpdir(),'dsu-receiver-'));let n=0;const test=async fn=>{await fn();n++};try{
+const bytes=i=>i===20?Buffer.from('tail'):Buffer.alloc(PART,i);const h=crypto.createHash('sha256'),partsSha=[];for(let i=0;i<=20;i++){const b=bytes(i);h.update(b);partsSha.push(sha(b));}const m={taskId:'t',deviceId:'d',sessionId:'s',attemptId:'a',batchId:'large-'+'1'.repeat(32),name:'fixture.apk',sizeBytes:20*PART+4,sha256:h.digest('hex'),partsSha};const yes=x=>x.attemptId==='a',no=()=>false;let r=new LargeArtifactReceiver(root),key;
+await test(async()=>{key=await r.begin(m,yes);assert.match(key,/^[a-f0-9]{64}$/)});
+await test(async()=>assert.equal(await r.begin(m,yes),key));
+await test(async()=>assert.rejects(r.begin({...m,name:'changed.apk'},yes),/CONFLICT/));
+await test(async()=>assert.rejects(r.begin({...m,batchId:'large-'+'2'.repeat(32)},no),/FENCED/));
+await test(async()=>assert.rejects(r.finish(key,yes),/INCOMPLETE/));
+await test(async()=>{await r.put(key,20,bytes(20),yes);await r.put(key,0,bytes(0),yes);assert.equal((await r.missing(key,yes)).length,19)});
+await test(async()=>{r=new LargeArtifactReceiver(root);assert.deepEqual(await r.missing(key,yes),Array.from({length:19},(_,i)=>i+1))});
+await test(async()=>{await r.put(key,0,bytes(0),yes);await assert.rejects(r.put(key,0,bytes(1),yes),/PART_DENIED/)});
+await test(async()=>assert.rejects(r.put(key,1,bytes(1),no),/FENCED/));
+await test(async()=>assert.rejects(r.put(key,21,bytes(20),yes),/PART_DENIED/));
+await test(async()=>{for(const i of await r.missing(key,yes))await r.put(key,i,bytes(i),yes);assert.deepEqual(await r.missing(key,yes),[])});
+await test(async()=>{const v=await r.finish(key,yes);assert.equal(v.sha256,m.sha256);assert.equal(v.sizeBytes,m.sizeBytes);assert.equal(v.status,'verified-local-only')});
+await test(async()=>{r=new LargeArtifactReceiver(root);assert.equal((await r.finish(key,yes)).sha256,m.sha256)});
+await test(async()=>assert.rejects(r.finish(key,no),/FENCED/));
+await test(async()=>{await fs.writeFile(path.join(root,key,'part-0'),bytes(1));await assert.rejects(r.finish(key,yes),/PART_INTEGRITY/)});
+await test(async()=>assert.throws(()=>r.begin({...m,name:'../bad'},yes),/NAME_DENIED/));
+await test(async()=>{const bad={...m,batchId:'large-'+'3'.repeat(32),sha256:'0'.repeat(64)};const k=await r.begin(bad,yes);for(let i=0;i<=20;i++)await r.put(k,i,bytes(i),yes);await assert.rejects(r.finish(k,yes),/PAYLOAD_INTEGRITY/);await assert.rejects(fs.stat(path.join(root,k,'verified.json')),/ENOENT/)});
+console.log('LARGE_ARTIFACT_RECEIVER PASS',n,'actual bytes',m.sizeBytes);
+}finally{await fs.rm(root,{recursive:true,force:true})}})().catch(e=>{console.error(e);process.exitCode=1});
