@@ -43,6 +43,8 @@ class R2UsageGuard {
     state;
     storage;
     lockPromise = Promise.resolve();
+    durableReady = false;
+    persistenceUncertain = false;
     constructor(storage, configuredLimits = {}) {
         this.storage = storage;
         this.limits = buildEffectiveLimits(configuredLimits);
@@ -64,10 +66,28 @@ class R2UsageGuard {
         this.lockPromise = nextLock;
         await prevLock;
         try {
+            if (this.persistenceUncertain)
+                throw new Error('R2_ACCOUNTING_UNAVAILABLE');
             return await action();
         }
         finally {
             release();
+        }
+    }
+    // New streaming publication requires a successfully hydrated existing ledger.
+    assertDurableReady() {
+        if (!this.storage || !this.durableReady || this.persistenceUncertain)
+            throw new Error('R2_ACCOUNTING_UNAVAILABLE');
+    }
+    async persistState() {
+        if (!this.storage)
+            return;
+        try {
+            await this.storage.saveR2UsageAccounting({ ...this.state });
+        }
+        catch (err) {
+            this.persistenceUncertain = true;
+            throw err;
         }
     }
     async hydrate() {
@@ -76,19 +96,19 @@ class R2UsageGuard {
         return this.runWithLock(async () => {
             try {
                 const persisted = await this.storage.getR2UsageAccounting();
+                this.durableReady = false;
                 if (persisted) {
-                    this.state = {
-                        monthKey: persisted.monthKey || getCurrentUtcMonthKey(),
-                        storedBytes: persisted.storedBytes || 0,
-                        objectCount: persisted.objectCount || 0,
-                        classAOperations: persisted.classAOperations || 0,
-                        classBOperations: persisted.classBOperations || 0,
-                        updatedAt: persisted.updatedAt || Date.now()
-                    };
+                    if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(persisted.monthKey) ||
+                        ![persisted.storedBytes, persisted.objectCount, persisted.classAOperations, persisted.classBOperations].every(v => Number.isSafeInteger(v) && v >= 0))
+                        throw new Error('R2_ACCOUNTING_INVALID');
+                    this.state = { ...persisted, updatedAt: persisted.updatedAt || Date.now() };
+                    this.durableReady = true;
                 }
                 this.ensureMonthCurrent();
             }
             catch (err) {
+                this.durableReady = false;
+                this.persistenceUncertain = true;
                 console.error('[R2_GUARD] Failed to hydrate R2 accounting:', err);
             }
         });
@@ -100,9 +120,7 @@ class R2UsageGuard {
             this.state.classAOperations = 0;
             this.state.classBOperations = 0;
             this.state.updatedAt = now.getTime();
-            if (this.storage) {
-                void this.storage.saveR2UsageAccounting(this.state);
-            }
+            // Persist the rollover with the next serialized accounting reservation.
         }
     }
     getState() {
@@ -119,6 +137,8 @@ class R2UsageGuard {
     async reservePut(objectSizeBytes) {
         return this.runWithLock(async () => {
             this.ensureMonthCurrent();
+            if (!Number.isSafeInteger(objectSizeBytes) || objectSizeBytes < 0)
+                throw new Error('R2_ACCOUNTING_INVALID_SIZE');
             if (objectSizeBytes > this.limits.maxSingleArtifactBytes) {
                 throw new Error(`R2_USAGE_LIMIT_EXCEEDED: Artifact size (${objectSizeBytes} bytes) exceeds maximum single artifact limit (${this.limits.maxSingleArtifactBytes} bytes / 20 MiB)`);
             }
@@ -136,9 +156,7 @@ class R2UsageGuard {
             this.state.objectCount += 1;
             this.state.classAOperations += 1;
             this.state.updatedAt = Date.now();
-            if (this.storage) {
-                await this.storage.saveR2UsageAccounting(this.state);
-            }
+            await this.persistState();
         });
     }
     /**
@@ -153,9 +171,7 @@ class R2UsageGuard {
             }
             this.state.classBOperations += 1;
             this.state.updatedAt = Date.now();
-            if (this.storage) {
-                await this.storage.saveR2UsageAccounting(this.state);
-            }
+            await this.persistState();
         });
     }
     /**
@@ -169,9 +185,7 @@ class R2UsageGuard {
             }
             this.state.classAOperations += 1;
             this.state.updatedAt = Date.now();
-            if (this.storage) {
-                await this.storage.saveR2UsageAccounting(this.state);
-            }
+            await this.persistState();
         });
     }
     /**
@@ -185,9 +199,7 @@ class R2UsageGuard {
             }
             this.state.objectCount = Math.max(0, this.state.objectCount - 1);
             this.state.updatedAt = Date.now();
-            if (this.storage) {
-                await this.storage.saveR2UsageAccounting(this.state);
-            }
+            await this.persistState();
         });
     }
     // Backwards compatibility methods
