@@ -472,13 +472,14 @@ async function main() {
   fs.writeFileSync(path.join(workspace,'test.cjs'),
     "const fs=require('node:fs');const assert=require('node:assert/strict');const {calculate}=require('./logic.cjs');assert.deepEqual(calculate(17,25),{sum:42,product:425});assert.deepEqual(calculate(-2,3),{sum:1,product:-6});fs.writeFileSync('test-result.json',JSON.stringify({schemaVersion:1,tests:2,passed:2,failed:0}),{flag:'wx'});\n",{flag:'wx'});
   const py=require('./windows-staged-python-fixture.cjs').stagePythonFixture(offline,workspace,port);
-  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python},profiles:['node_version','npm_test','npm_build','python_version','python_pytest']};
+  const dependency=require('./windows-staged-npm-ci-fixture.cjs').stageNpmCiFixture(workspace,npmSource,offline);
+  const planner={tools:{node:tool,npm:canon(stagedWrapper),python:py.python},profiles:['node_version','npm_test','npm_build','npm_ci_offline','python_version','python_pytest'],allowDependencyMutation:true};
   const approvedArtifacts={node_version:['stdout.txt'],npm_test:['test-result.json'],npm_build:['build-result.json'],
-    python_version:['python-version.txt'],python_pytest:['pytest-result.json']};
+    npm_ci_offline:[dependency.artifact],python_version:['python-version.txt'],python_pytest:['pytest-result.json']};
   const binding=createStagedArtifactAgentBinding({projectId:'fixture',root:offline,protectedFenceDirectory:canon(fenceRoot),
     protectedArtifactDirectory:canon(spoolRoot),toolDirectories:[...context.toolDirectories,py.toolDirectory],planner,approvedArtifacts});
   const gateway=new GatewayServer({port:0,host:'127.0.0.1',storageDir:gatewayRoot,masterSecret:'native-artifact-fixture-secret',
-    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files}))});
+    kaggleMockMode:true,enableStagedArtifactTransfer:true,stagedToolchainRules:Object.entries(approvedArtifacts).map(([profileId,files])=>({actorId:'native-artifact-client',targetDeviceId:'native-artifact-device',projectId:'fixture',profileId,approvedArtifacts:files.map(file=>path.posix.basename(file))}))});
   let agent;
   // Fixture-only diagnostics on the actual Agent-owned executor (not the earlier direct probe).
   // The hosted fixture contains no production config or credentials. Preserve stdout-only
@@ -552,6 +553,7 @@ async function main() {
     assert.equal(metadata.sizeBytes,generated.length);
     if(profileId==='node_version') assert.equal(generated.toString().trim(),process.version);
     else if(profileId==='python_version') assert.equal(generated.toString().trim(),py.version);
+    else if(profileId==='npm_ci_offline') dependency.verify(generated);
     else assert.deepEqual(JSON.parse(generated.toString()),profileId==='python_pytest'?py.expected:profileId==='npm_test'?expectedTest:expectedBuild);
     assert.equal(completed.task.attempts.length,1);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
@@ -565,6 +567,8 @@ async function main() {
     await submitProfile('node_version');
     console.log('STAGED_TOOLCHAIN_NATIVE_MCP_AGENT PASS',process.arch);
     console.log('STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS',process.arch);
+    await submitProfile('npm_ci_offline');
+    console.log('PHASE4_REAL_NPM_CI_OFFLINE_MCP PASS',process.arch);
     await submitProfile('npm_test');
     await submitProfile('npm_build');
     console.log('PHASE4_REAL_NPM_TEST_BUILD_MCP PASS',process.arch,npmManifest.version);
