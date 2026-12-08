@@ -493,6 +493,7 @@ async function main() {
     const overallStatus = counts.FAIL > 0 ? 'FAIL' : counts.BLOCKED > 0 ? 'BLOCKED' : 'PASS';
     const summary = {
       schemaVersion: 1,
+      runId: process.env.DSU_PHASE4_RUN_ID,
       scope: 'job-object-arm64',
       arch: process.arch,
       overallStatus,
@@ -500,7 +501,7 @@ async function main() {
       items: reportItems
     };
     if (process.env.DSU_PHASE4_REPORT_DIR && fs.existsSync(process.env.DSU_PHASE4_REPORT_DIR)) {
-      fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'job-object-acceptance-report.json'), JSON.stringify(summary, null, 2) + '\n');
+      fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR, 'job-object-acceptance-report.json'), JSON.stringify(summary, null, 2) + '\n',{flag:'wx'});
     }
     console.log('JOB_OBJECT_NATIVE_ARM64_SUMMARY', JSON.stringify(summary));
     console.log('PHASE4_JOB_OBJECT_NATIVE_ARM64_ACCEPTANCE', overallStatus);

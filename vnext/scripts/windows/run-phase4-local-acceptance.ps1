@@ -91,13 +91,16 @@ if ($LASTEXITCODE -ne 0 -or $pyVersion -notmatch '^Python 3\.13\.[0-9]+$') {
     throw "Unexpected staged Python version: $pyVersion"
 }
 
-$tempReportDir = $false
-if (-not $ReportDir) {
-    $ReportDir = Join-Path $env:TEMP ('dsu-phase4-report-' + [guid]::NewGuid().ToString('N'))
-    $tempReportDir = $true
-}
+# Always create a fresh, uniquely named run directory. Never reuse prior
+# evidence or delete an operator-supplied directory, including on failure.
+$runId = [guid]::NewGuid().ToString('N')
+if (-not $ReportDir) { $ReportDir = Join-Path $env:TEMP 'dsu-phase4-reports' }
 New-Item -ItemType Directory -Force -Path $ReportDir | Out-Null
-$ReportDir = (Resolve-Path -LiteralPath $ReportDir).Path
+$reportBase = (Resolve-Path -LiteralPath $ReportDir).Path
+$ReportDir = Join-Path $reportBase $runId
+if (Test-Path -LiteralPath $ReportDir) { throw 'Acceptance run directory already exists' }
+New-Item -ItemType Directory -Path $ReportDir -ErrorAction Stop | Out-Null
+Write-Host "PHASE4_REPORT_DIR $ReportDir"
 
 $savedEnv = @{}
 $localVars = @{
@@ -105,6 +108,7 @@ $localVars = @{
     DSU_LOCAL_ACCEPTANCE = '1'
     DSU_LOCAL_ACCEPTANCE_TEMP = $dl
     DSU_PHASE4_REPORT_DIR = $ReportDir
+    DSU_PHASE4_RUN_ID = $runId
     DSU_FIXTURE_PYTHON_EXE = $pyExe
     DSU_FIXTURE_PYTHON_PACKAGES = (Join-Path $stage 'pytest-pkgs')
     DSU_FIXTURE_PYTHON_VERSION = $pyVersion
@@ -138,6 +142,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'WindowsArm64RcaProbe build failed' }
     }
 
+    & $node tests/phase4-report-contract.test.cjs
+    if ($LASTEXITCODE -ne 0) { throw 'Phase 4 report contract failed' }
     $suiteItems = [System.Collections.Generic.List[object]]::new()
 
     & node tests/windows-runner-smoke.cjs
@@ -184,7 +190,9 @@ try {
     foreach ($subReport in @('appcontainer-acceptance-report.json', 'job-object-acceptance-report.json', 'p0-p1-p2-probes-report.json')) {
         $p = Join-Path $ReportDir $subReport
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Missing machine-readable sub-report: $subReport" }
-        $parsed = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+        $validated = & $node tests/phase4-report-contract.cjs $p $runId
+        if ($LASTEXITCODE -ne 0) { throw "Invalid current-run sub-report: $subReport" }
+        $parsed = $validated | ConvertFrom-Json
         foreach ($item in $parsed.items) { $allItems.Add($item) }
     }
 
@@ -195,6 +203,7 @@ try {
 
     $summaryObj = [pscustomobject]@{
         schemaVersion = 1
+        runId = $runId
         mode = 'local-arm64'
         arch = 'arm64'
         osBuild = [System.Environment]::OSVersion.Version.ToString()
@@ -217,7 +226,5 @@ try {
     foreach ($k in $savedEnv.Keys) {
         [Environment]::SetEnvironmentVariable($k, $savedEnv[$k], 'Process')
     }
-    if ($tempReportDir -and (Test-Path -LiteralPath $ReportDir)) {
-        Remove-Item -Recurse -Force -Path $ReportDir -ErrorAction SilentlyContinue
-    }
+    # Preserve all current-run evidence, even when a gate fails.
 }

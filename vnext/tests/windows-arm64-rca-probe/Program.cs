@@ -780,6 +780,7 @@ internal static class Program
 
             var summary = new {
                 schemaVersion = 1,
+                runId = Environment.GetEnvironmentVariable("DSU_PHASE4_RUN_ID"),
                 scope = "arm64-r2-rca-probes",
                 arch = "arm64",
                 counts = new { PASS = 2, FAIL = 0, BLOCKED = 1 },
@@ -790,7 +791,8 @@ internal static class Program
             string? reportDir = Environment.GetEnvironmentVariable("DSU_PHASE4_REPORT_DIR");
             if (!string.IsNullOrEmpty(reportDir) && Directory.Exists(reportDir))
             {
-                File.WriteAllText(Path.Combine(reportDir, "p0-p1-p2-probes-report.json"), summaryJson + "\n");
+                using(var reportStream=new FileStream(Path.Combine(reportDir,"p0-p1-p2-probes-report.json"),FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                using(var reportWriter=new StreamWriter(reportStream)) reportWriter.Write(summaryJson+"\n");
                 File.WriteAllText(Path.Combine(reportDir, "p0-appcontainer-dos-canonicalization-rca.txt"), rawLog.ToString());
             }
             Console.WriteLine("RCA_PROBES_SUMMARY " + JsonSerializer.Serialize(summary));

@@ -246,6 +246,17 @@ internal static class Program
                 environment = Marshal.StringToHGlobalUni(block);
                 flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CreateUnicodeEnvironment | DetachedProcess;
             }
+            // The CLR host already resolved its runtime before Main. Never
+            // forward the host-only runtime locator to a project process,
+            // even for legacy non-AppContainer Job Object containment.
+            if(plan.AppContainerSid==null) {
+                foreach(string key in Environment.GetEnvironmentVariables().Keys) {
+                    if(key.Equals("DOTNET_ROOT",StringComparison.OrdinalIgnoreCase) ||
+                       key.StartsWith("DOTNET_ROOT_",StringComparison.OrdinalIgnoreCase) ||
+                       key.Equals("DOTNET_ROOT(x86)",StringComparison.OrdinalIgnoreCase))
+                        Environment.SetEnvironmentVariable(key,null,EnvironmentVariableTarget.Process);
+                }
+            }
             var startup = new StartupInfoEx {
                 StartupInfo = new StartupInfo {
                     cb = (uint)Marshal.SizeOf<StartupInfoEx>(), dwFlags = STARTF_USESTDHANDLES,

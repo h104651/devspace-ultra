@@ -82,9 +82,11 @@ async function main() {
     if (!prevDotnetRoot) process.env.DOTNET_ROOT = expectedDotnetRoot;
     try {
       const runnerDotnet = JSON.parse((await run('dotnetCheck')).stdout.trim());
-      assert.deepEqual(runnerDotnet, { hasDotnetRoot: true, dotnetRoot: expectedDotnetRoot },
-        'Trusted WindowsJobRunner must receive DOTNET_ROOT when set');
-      console.log('DOTNET_ROOT_TRUSTED_RUNNER_PROPAGATION PASS', process.arch);
+      // Successful native launch proves the configured CLR host can start.
+      // The child itself must never receive the host-only runtime locator.
+      assert.deepEqual(runnerDotnet, { hasDotnetRoot: false, dotnetRoot: null },
+        'Job Object child must not inherit host DOTNET_ROOT');
+      console.log('DOTNET_ROOT_JOB_CHILD_NON_LEAKAGE PASS', process.arch);
     } finally {
       if (prevDotnetRoot === undefined) delete process.env.DOTNET_ROOT;
       else process.env.DOTNET_ROOT = prevDotnetRoot;

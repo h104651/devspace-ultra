@@ -841,9 +841,9 @@ async function main() {
     BLOCKED:reportItems.filter(i=>i.status==='BLOCKED').length
   };
   const overallStatus=counts.FAIL>0?'FAIL':counts.BLOCKED>0?'BLOCKED':'PASS';
-  const summary={schemaVersion:1,scope:'appcontainer',acceptanceMode,arch:process.arch,overallStatus,counts,items:reportItems};
+  const summary={schemaVersion:1,runId:process.env.DSU_PHASE4_RUN_ID,scope:'appcontainer',acceptanceMode,arch:process.arch,overallStatus,counts,items:reportItems};
   if(process.env.DSU_PHASE4_REPORT_DIR && fs.existsSync(process.env.DSU_PHASE4_REPORT_DIR)) {
-    fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR,'appcontainer-acceptance-report.json'),JSON.stringify(summary,null,2)+'\n');
+    fs.writeFileSync(path.join(process.env.DSU_PHASE4_REPORT_DIR,'appcontainer-acceptance-report.json'),JSON.stringify(summary,null,2)+'\n',{flag:'wx'});
   }
   assert.deepEqual(failures,[],'Native fixture failures');
   console.log('OFFLINE_EXECUTOR_INTEGRATION_SUMMARY',JSON.stringify(summary));
