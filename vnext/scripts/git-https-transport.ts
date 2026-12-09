@@ -37,9 +37,15 @@ function basicAuth(credential:ProtectedGitCredential):string {
     throw new Error('GIT_HTTPS_CREDENTIAL_DENIED');
   return 'Basic '+Buffer.from(credential.username+':'+credential.token,'utf8').toString('base64');
 }
-async function request(endpoint:string,service:SmartGitService,credential:ProtectedGitCredential,body?:Buffer,signal?:AbortSignal):Promise<Buffer> {
+export interface IsolatedTestTlsTarget {
+  address: string;
+  port: number;
+  ca: string | Buffer;
+}
+async function request(endpoint:string,service:SmartGitService,credential:ProtectedGitCredential,body?:Buffer,signal?:AbortSignal,tlsTarget?:IsolatedTestTlsTarget):Promise<Buffer> {
   const url=new URL(validateGitNetworkEndpoint(endpoint));
-  const address=await pinHost(url.hostname,signal),isPost=body!==undefined;
+  const address=tlsTarget ? tlsTarget.address : await pinHost(url.hostname,signal),isPost=body!==undefined;
+  const port=tlsTarget ? tlsTarget.port : 443;
   checkCancelled(signal);
   const limit=isPost&&service==='git-upload-pack'?32*1024*1024+65536:2*1024*1024;
   const mime='application/x-'+service+'-'+(isPost?'result':'advertisement');
@@ -56,8 +62,9 @@ async function request(endpoint:string,service:SmartGitService,credential:Protec
         if(err)reject(err);else resolve(data!);
       };
       const req=https.request({
-        hostname:url.hostname,port:443,servername:url.hostname,path,method:isPost?'POST':'GET',
+        hostname:url.hostname,port,servername:url.hostname,path,method:isPost?'POST':'GET',
         agent,family:4,rejectUnauthorized:true,minVersion:'TLSv1.2',maxHeaderSize:16384,
+        ...(tlsTarget ? { ca: tlsTarget.ca } : {}),
         lookup:(host:string,options:any,cb:any)=>{
           if(host!==url.hostname){cb(new Error('GIT_HTTPS_HOST_MISMATCH'));return;}
           if(options?.all)cb(null,[{address,family:4}]);else cb(null,address,4);
@@ -97,7 +104,7 @@ async function request(endpoint:string,service:SmartGitService,credential:Protec
 // Bound to one approved immutable intent; not a general HTTP client.
 // No redirects, proxy, arbitrary URL/credential, raw shell or auto retry.
 // Local pack validation and FF proof are still required before activation.
-export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider,signal?:AbortSignal) {
+function buildPinnedTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider,signal?:AbortSignal,tlsTarget?:IsolatedTestTlsTarget) {
   const intent=Object.freeze(parseGitNetworkIntent(payload));
   const matches=policy.remotes.filter(r=>r.id===intent.remoteId);
   if(policy.projectId!==intent.projectId||matches.length!==1||
@@ -117,7 +124,7 @@ export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkP
     } catch {checkCancelled(signal);throw new Error('GIT_HTTPS_CREDENTIAL_UNAVAILABLE');}
     finally {if(timer)clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
     checkCancelled(signal);
-    return request(endpoint,service,credential,body,signal);
+    return request(endpoint,service,credential,body,signal,tlsTarget);
   };
   const observe=async()=>parseSmartGitAdvertisement(await ask(),service,ref).head;
   return Object.freeze({
@@ -138,4 +145,13 @@ export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkP
       if(await observe()!==intent.expectedLocalHead)throw new Error('GIT_HTTPS_PUSH_UNCERTAIN');
     }
   });
+}
+export function createPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider,signal?:AbortSignal) {
+  return buildPinnedTransport(payload,policy,credentials,signal);
+}
+// Isolated local loopback TLS verification helper ONLY; rejects non-loopback addresses.
+export function createIsolatedTestPinnedGitHttpsTransport(payload:unknown,policy:GitNetworkPolicy,credentials:ProtectedGitCredentialProvider,tlsTarget:IsolatedTestTlsTarget,signal?:AbortSignal) {
+  if(!tlsTarget||tlsTarget.address!=='127.0.0.1'||!Number.isInteger(tlsTarget.port)||tlsTarget.port<=0||tlsTarget.port>65535||!tlsTarget.ca)
+    throw new Error('GIT_HTTPS_TEST_TARGET_DENIED');
+  return buildPinnedTransport(payload,policy,credentials,signal,tlsTarget);
 }

@@ -10,13 +10,18 @@ import { CreateTaskOptions, DurableTask } from '../types/task';
 import { KaggleTaskPayload } from '../types/kaggle';
 import { parseGitReadTask } from '../local-agent/git-read-plan';
 import { StagedToolchainRule, normalizeStagedToolchainRules, parseStagedToolchainRequest, stagedToolchainCapability, stagedTaskId } from './staged-toolchain-admission';
+import { LARGE_ARTIFACT_CLOUD_MAX_BYTES, LARGE_ARTIFACT_PROTOCOL_VERSION, validLargeArtifactCloudLimit } from '../storage/large-artifact-manifest';
 
 import { StagedGitWriteRule, normalizeStagedGitWriteRules, parseStagedGitWriteRequest, permitsGitWrite } from './staged-git-write-admission';
 import { parseGitWriteIntent } from '../local-agent/git-write-intent';
+import { StagedGitNetworkRule, normalizeStagedGitNetworkRules, parseStagedGitNetworkRequest, permitsGitNetwork } from './staged-git-network-admission';
+import { parseGitNetworkIntent } from '../local-agent/git-network-intent';
 
 export class TaskRouter {
   private readonly stagedGitRules: readonly StagedGitWriteRule[];
+  private readonly stagedGitNetworkRules: readonly StagedGitNetworkRule[];
   private readonly stagedRules: readonly StagedToolchainRule[];
+  private cloudLargeArtifactOnly = false;
   constructor(
     private taskStore: TaskStore,
     private idempotencyStore: IdempotencyStore,
@@ -27,10 +32,12 @@ export class TaskRouter {
     private connectionManager?: { getConnectedAgents(): Array<{ deviceId: string }> } | any,
     private authManager?: any,
     stagedRules?: readonly StagedToolchainRule[],
-    stagedGitRules?: readonly StagedGitWriteRule[]
+    stagedGitRules?: readonly StagedGitWriteRule[],
+    stagedGitNetworkRules?: readonly StagedGitNetworkRule[]
   ) {
     this.stagedRules = Object.freeze(normalizeStagedToolchainRules(stagedRules));
     this.stagedGitRules = Object.freeze(normalizeStagedGitWriteRules(stagedGitRules));
+    this.stagedGitNetworkRules = Object.freeze(normalizeStagedGitNetworkRules(stagedGitNetworkRules));
     this.taskStore.setStagedDispatchGuard?.(task => this.stagedPolicyAllows(task));
   }
 
@@ -50,9 +57,15 @@ export class TaskRouter {
     return this.authManager;
   }
 
+  public setCloudLargeArtifactOnly(enabled: boolean): void {
+    this.cloudLargeArtifactOnly = !!enabled;
+  }
+
   private stagedPolicyAllows(task: DurableTask): boolean {
       if (task.metadata?.stagedAdmission?.kind === 'git_write')
           return this.stagedGitPolicyAllows(task);
+      if (task.metadata?.stagedAdmission?.kind === 'git_network')
+          return this.stagedGitNetworkPolicyAllows(task);
       const actorId = task.metadata?.stagedAdmission?.actorId;
       const deviceId = task.targetDeviceId;
       const rule = this.stagedRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === deviceId &&
@@ -123,6 +136,64 @@ export class TaskRouter {
       return { taskId, status: task.status, task, isReplay: false };
   }
 
+  public hasStagedGitNetworkRules(): boolean {
+      return this.stagedGitNetworkRules.length > 0;
+  }
+  public allowsStagedGitNetworkDevice(deviceId: string): boolean {
+      return this.stagedGitNetworkRules.some(rule => rule.targetDeviceId === deviceId);
+  }
+  private stagedGitNetworkPolicyAllows(task: DurableTask): boolean {
+      const actorId = task.metadata?.stagedAdmission?.actorId;
+      const device = this.authManager?.getDevice?.(task.targetDeviceId);
+      const intent = parseGitNetworkIntent(task.payload);
+      const rule = this.stagedGitNetworkRules.find(r => r.actorId === actorId && r.targetDeviceId === task.targetDeviceId &&
+          r.projectId === intent.projectId);
+      return task.backend === 'local' && task.capability === 'local:git_network' && task.requiredScope === 'local:git:network' &&
+          !!device && device.status !== 'revoked' && device.capabilities?.includes('local:git_network') &&
+          !this.killSwitch.isClientRevoked(actorId) && this.killSwitch.isExecutionAllowed('local', task.targetDeviceId).allowed &&
+          !this.authManager?.listClients?.()?.some(client => client.clientId === actorId && client.status === 'revoked') &&
+          permitsGitNetwork(rule, intent);
+  }
+  public submitStagedGitNetwork(input: unknown, callerScopes: string[], actorId: string) {
+      if (!this.hasStagedGitNetworkRules())
+          throw new Error('LOCAL_GIT_ACTIVATION_HELD');
+      if (!callerScopes.includes('tasks:submit') || !callerScopes.includes('local:git:network'))
+          throw new Error('AUTH_FORBIDDEN: Explicit Git network scopes required.');
+      const request = parseStagedGitNetworkRequest(input);
+      const rule = this.stagedGitNetworkRules.find(r => r.actorId === actorId && r.targetDeviceId === request.targetDeviceId &&
+          r.projectId === request.intent.projectId);
+      if (!permitsGitNetwork(rule, request.intent) || this.killSwitch.isClientRevoked(actorId) ||
+          !this.killSwitch.isExecutionAllowed('local', request.targetDeviceId).allowed)
+          throw new Error('STAGED_GIT_NETWORK_POLICY_DENIED');
+      const taskId = stagedTaskId(actorId, request.clientRequestId);
+      const prior = this.taskStore.getTask(taskId);
+      if (prior) {
+          if (prior.metadata?.stagedAdmission?.actorId !== actorId || prior.metadata?.stagedAdmission?.kind !== 'git_network' ||
+              prior.capability !== 'local:git_network' || prior.targetDeviceId !== request.targetDeviceId ||
+              prior.clientRequestId !== request.clientRequestId || JSON.stringify(prior.payload) !== JSON.stringify(request.intent))
+              throw new Error('IDEMPOTENCY_CONFLICT: Git network request differs from durable admission.');
+          return { taskId, status: prior.status, task: prior, isReplay: true };
+      }
+      const inventory = this.taskStore.taskInventory({ backend: 'local', targetDeviceId: request.targetDeviceId, limit: 1 });
+      if (inventory.total || inventory.summary.quarantinedLocalCount)
+          throw new Error('STAGED_GIT_NETWORK_RECONCILIATION_REQUIRED');
+      const device = this.authManager?.getDevice?.(request.targetDeviceId);
+      const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter((agent: any) =>
+          agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
+          agent.supportsGitNetwork === true &&
+          agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_network' &&
+          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+      if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_network') || eligible.length !== 1)
+          throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
+      const agent = eligible[0];
+      const task = this.taskStore.createTask({ taskId, backend: 'local', capability: 'local:git_network', requiredScope: 'local:git:network',
+          payload: request.intent, targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId,
+          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } }, { kind: 'git_network', actorId });
+      this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_GIT_NETWORK_SUBMIT', taskId,
+          resource: 'local:git_network', scopeUsed: 'local:git:network', result: 'SUCCESS' });
+      return { taskId, status: task.status, task, isReplay: false };
+  }
+
   public hasStagedToolchainRules(): boolean {
       return this.stagedRules.length > 0;
   }
@@ -156,7 +227,15 @@ export class TaskRouter {
           return { taskId, status: prior.status, task: prior, isReplay: true };
       }
       const agents = this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
-      const eligible = agents.filter(agent => agent.deviceId === request.targetDeviceId && agent.supportsArtifactTransfer === true &&
+      const isLarge = rule.artifactMode === 'large-v1';
+      const maxLargeBytes = rule.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
+      if (isLarge && this.cloudLargeArtifactOnly && !validLargeArtifactCloudLimit(maxLargeBytes)) {
+          throw new Error('LARGE_R2_LOGICAL_LIMIT');
+      }
+      const eligible = agents.filter((agent: any) => agent.deviceId === request.targetDeviceId &&
+          (isLarge
+            ? (agent.supportsLargeArtifactTransfer === true && agent.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION)
+            : agent.supportsArtifactTransfer === true) &&
           agent.supportsAttemptFencing === true && agent.capabilities?.includes(capability) &&
           typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
       if (eligible.length !== 1)
@@ -166,6 +245,9 @@ export class TaskRouter {
           targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId, maxRetries: 0, requeueOnStale: false,
           metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } },
       { approved: rule.approvedArtifacts, actorId });
+      if (isLarge) {
+          this.taskStore.configureLargeArtifactTransfer(taskId, rule.approvedArtifacts[0], maxLargeBytes, { cloud: this.cloudLargeArtifactOnly });
+      }
       this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_TOOLCHAIN_SUBMIT', taskId,
           resource: capability, scopeUsed: requiredScope, result: 'SUCCESS' });
       return { taskId, status: task.status, task, isReplay: false };

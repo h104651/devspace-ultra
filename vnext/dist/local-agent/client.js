@@ -42,6 +42,8 @@ const git_write_completion_1 = require("./git-write-completion");
 const environment_probe_1 = require("./environment-probe");
 const capabilities_1 = require("./capabilities");
 const artifact_uploader_1 = require("./artifact-uploader");
+const large_artifact_manifest_1 = require("../storage/large-artifact-manifest");
+const runner_inventory_1 = require("./runner-inventory");
 class LocalAgentClient {
     config;
     executor;
@@ -63,8 +65,11 @@ class LocalAgentClient {
     registeredSocket;
     registeredSessionId;
     stagedArtifactBinding;
+    stagedLargeArtifactBinding;
     artifactTransferNegotiated = false;
+    largeArtifactTransferNegotiated = false;
     gitWriteNegotiated = false;
+    gitNetworkNegotiated = false;
     executionPolicyFingerprint;
     executionPolicyRevision;
     taskSockets = new Map();
@@ -87,7 +92,9 @@ class LocalAgentClient {
             pollIntervalMs: config.pollIntervalMs || 3000
         };
         this.stagedArtifactBinding = config.stagedArtifactBinding ? Object.freeze({ execute: config.stagedArtifactBinding.execute.bind(config.stagedArtifactBinding) }) : undefined;
-        if (config.stagedGitWriteBinding && config.stagedArtifactBinding)
+        this.stagedLargeArtifactBinding = config.stagedLargeArtifactBinding ? Object.freeze({ execute: config.stagedLargeArtifactBinding.execute.bind(config.stagedLargeArtifactBinding) }) : undefined;
+        if ((config.stagedGitWriteBinding || config.stagedGitNetworkBinding) &&
+            ((config.stagedGitWriteBinding && config.stagedGitNetworkBinding) || config.stagedArtifactBinding || config.stagedLargeArtifactBinding))
             throw new Error('LOCAL_STAGED_BINDING_CONFLICT');
         this.executorConfig = {
             allowedWorkspaces: config.allowedWorkspaces,
@@ -98,7 +105,8 @@ class LocalAgentClient {
             hostExecutionBlocked: config.hostExecutionBlocked,
             windowsJobRunnerPath: config.windowsJobRunnerPath,
             windowsAppContainerSid: config.windowsAppContainerSid,
-            stagedGitWriteBinding: config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined
+            stagedGitWriteBinding: config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined,
+            stagedGitNetworkBinding: config.stagedGitNetworkBinding ? Object.freeze({ ...config.stagedGitNetworkBinding }) : undefined
         };
         const revisionBeforeLoad = this.computeExecutorConfigRevision();
         this.executor = new task_executor_1.TaskExecutor(this.executorConfig);
@@ -270,6 +278,15 @@ class LocalAgentClient {
                 /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
                 project.canonicalRoot.toLowerCase() === writer.root.toLowerCase() ? ['local:git_write'] : [];
         }
+        const networker = this.executorConfig.stagedGitNetworkBinding;
+        if (networker) {
+            const project = projects.length === 1 && projects[0].projectId === networker.projectId ? this.executor.getRegistry().getProject(networker.projectId) : undefined;
+            return capabilities.includes('local:git_network') && !!project && project.permissions.read && project.permissions.hostExecution &&
+                !project.permissions.write && !project.permissions.test && !project.permissions.build && !this.executorConfig.allowRawShell &&
+                process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
+                /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
+                project.canonicalRoot.toLowerCase() === networker.root.toLowerCase() ? ['local:git_network'] : [];
+        }
         return capabilities.filter(cap => {
             if (cap === 'local:git_read') {
                 return process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
@@ -288,7 +305,7 @@ class LocalAgentClient {
         try {
             if (this.executor.isHostExecutionBlocked())
                 return undefined;
-            if (!this.currentExecutionCapabilities(['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write']).length)
+            if (!this.currentExecutionCapabilities(['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write', 'local:git_network']).length)
                 return undefined;
             const registry = this.executor.getRegistry();
             const projects = registry.listProjects().filter(p => p.enabled)
@@ -502,7 +519,9 @@ class LocalAgentClient {
     registerWithGateway(probe) {
         this.registeredSessionId = undefined;
         this.artifactTransferNegotiated = false;
+        this.largeArtifactTransferNegotiated = false;
         this.gitWriteNegotiated = false;
+        this.gitNetworkNegotiated = false;
         this.executionPolicyFingerprint = this.computeExecutionPolicyFingerprint();
         this.executionPolicyRevision = this.executionPolicyFingerprint ? crypto.randomBytes(16).toString('hex') : undefined;
         const recoveryAuth = (!this.recoveryCommitted && this.config.recoveryAuthorization)
@@ -515,13 +534,21 @@ class LocalAgentClient {
             deviceId: this.config.deviceId,
             name: this.config.name || `Local-Agent-${probe.hostname}`,
             platform: probe.platform,
-            capabilities: this.currentExecutionCapabilities(probe.capabilities),
+            capabilities: this.currentExecutionCapabilities(this.executorConfig.stagedGitWriteBinding
+                ? ['local:git_write']
+                : this.executorConfig.stagedGitNetworkBinding
+                    ? ['local:git_network']
+                    : probe.capabilities),
             executionPolicyRevision: this.executionPolicyRevision,
             token: this.config.token,
             supportsAttemptFencing: true,
             supportsArtifactTransfer: !!this.stagedArtifactBinding && !!this.executionPolicyRevision,
+            supportsLargeArtifactTransfer: !!this.stagedLargeArtifactBinding && !!this.executionPolicyRevision,
+            ...(this.stagedLargeArtifactBinding ? { largeArtifactProtocolVersion: large_artifact_manifest_1.LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
             supportsGitWrite: !!this.executorConfig.stagedGitWriteBinding && !!this.executionPolicyRevision,
-            supportsExecutionCancellation: !this.executorConfig.stagedGitWriteBinding && process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
+            supportsGitNetwork: !!this.executorConfig.stagedGitNetworkBinding && !!this.executionPolicyRevision,
+            runnerInventory: this.buildRegistrationRunnerInventory(probe),
+            supportsExecutionCancellation: !this.executorConfig.stagedGitWriteBinding && !this.executorConfig.stagedGitNetworkBinding && process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
             reconnectProof: this.reconnectProof,
             reconnectSequence: ++this.reconnectSequence,
             ...(recoveryAuth ? {
@@ -533,6 +560,25 @@ class LocalAgentClient {
                 previousBootFingerprint: recoveryAuth.previousBootFingerprint,
                 currentBootFingerprint: recoveryAuth.currentBootFingerprint
             } : {})
+        });
+    }
+    buildRegistrationRunnerInventory(probe) {
+        if (this.config.runnerManager) {
+            return this.config.runnerManager.getInventory();
+        }
+        const toolchains = {};
+        for (const [k, v] of Object.entries(probe.tools || {})) {
+            toolchains[k] = {
+                available: !!v.available,
+                ...(v.version ? { version: v.version } : {}),
+                cpuArchitecture: v.cpuArchitecture || probe.hostArchitecture
+            };
+        }
+        return (0, runner_inventory_1.buildRunnerInventory)({
+            hostArchitecture: probe.hostArchitecture,
+            runners: this.config.runners || [],
+            toolchains,
+            externalPolicyFingerprint: this.executionPolicyFingerprint
         });
     }
     startHeartbeat() {
@@ -575,7 +621,11 @@ class LocalAgentClient {
                 messageId: crypto.randomUUID(),
                 timestamp: Date.now(),
                 deviceId: this.config.deviceId,
-                supportedCapabilities: this.currentExecutionCapabilities(capabilities),
+                supportedCapabilities: this.currentExecutionCapabilities(this.executorConfig.stagedGitWriteBinding
+                    ? ['local:git_write']
+                    : this.executorConfig.stagedGitNetworkBinding
+                        ? ['local:git_network']
+                        : capabilities),
                 executionPolicyRevision: this.currentExecutionPolicyRevision()
             });
         }, this.config.pollIntervalMs);
@@ -613,7 +663,11 @@ class LocalAgentClient {
                 this.registeredSocket = socket;
                 this.registeredSessionId = msg.sessionId;
                 this.artifactTransferNegotiated = msg.supportsArtifactTransfer === true && !!this.stagedArtifactBinding;
+                this.largeArtifactTransferNegotiated = msg.supportsLargeArtifactTransfer === true &&
+                    msg.largeArtifactProtocolVersion === large_artifact_manifest_1.LARGE_ARTIFACT_PROTOCOL_VERSION &&
+                    !!this.stagedLargeArtifactBinding;
                 this.gitWriteNegotiated = msg.supportsGitWrite === true && !!this.executorConfig.stagedGitWriteBinding;
+                this.gitNetworkNegotiated = msg.supportsGitNetwork === true && !!this.executorConfig.stagedGitNetworkBinding;
                 if (this.registrationTimer)
                     clearTimeout(this.registrationTimer);
                 this.registrationTimer = undefined;
@@ -777,6 +831,34 @@ class LocalAgentClient {
                     messageId: crypto.randomUUID(), taskId: task.taskId, attemptId: task.activeAttemptId, result }, allowed);
                 return;
             }
+            if (task.capability === 'local:git_network') {
+                const allowed = () => !this.lastPolicyError && !!socket && socket === this.ws && socket === this.registeredSocket &&
+                    socket.readyState === ws_1.WebSocket.OPEN && this.gitNetworkNegotiated &&
+                    this.activeTasks.get(task.taskId) === task && this.taskSockets.get(task.taskId) === socket &&
+                    task.targetDeviceId === this.config.deviceId && task.lease?.claimedSessionId === this.registeredSessionId &&
+                    task.metadata?.executionAdmission?.policyRevision === this.currentExecutionPolicyRevision();
+                if (!allowed() || task.metadata?.stagedAdmission?.kind !== 'git_network' || !task.activeAttemptId)
+                    throw new Error('STAGED_GIT_NETWORK_AGENT_ADMISSION_DENIED');
+                const result = await this.executor.executeTask(task, () => { }, control?.controller.signal);
+                await (0, git_write_completion_1.exchangeGitNetworkCompletion)(socket, { type: 'GIT_NETWORK_COMPLETE',
+                    messageId: crypto.randomUUID(), taskId: task.taskId, attemptId: task.activeAttemptId, result }, allowed);
+                return;
+            }
+            if (task.metadata?.artifactTransfer?.mode === 'large-v1') {
+                const binding = this.stagedLargeArtifactBinding;
+                const policyRevision = this.currentExecutionPolicyRevision();
+                const allowed = () => !this.lastPolicyError && !!socket && socket === this.ws && socket === this.registeredSocket &&
+                    socket.readyState === ws_1.WebSocket.OPEN && this.largeArtifactTransferNegotiated &&
+                    this.activeTasks.get(task.taskId) === task && this.taskSockets.get(task.taskId) === socket &&
+                    task.targetDeviceId === this.config.deviceId && task.lease?.claimedSessionId === this.registeredSessionId &&
+                    !!policyRevision && task.metadata?.executionAdmission?.policyRevision === policyRevision &&
+                    !control?.controller.signal.aborted;
+                if (!binding || !allowed() || !['local:build_project', 'local:run_tests'].includes(task.capability))
+                    throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
+                const batch = await binding.execute(this.executor, task, control?.controller.signal);
+                await (0, artifact_uploader_1.uploadLargeArtifactBatch)(task, policyRevision, batch, request => (0, artifact_uploader_1.exchangeLargeArtifactRequest)(socket, request, allowed, control?.controller.signal), allowed);
+                return;
+            }
             if (task.metadata?.artifactTransfer) {
                 const binding = this.stagedArtifactBinding;
                 const allowed = () => !this.lastPolicyError && !!socket && socket === this.ws && socket === this.registeredSocket &&
@@ -791,7 +873,7 @@ class LocalAgentClient {
                 await (0, artifact_uploader_1.uploadStagedArtifactBatch)(task, batch, request => (0, artifact_uploader_1.exchangeArtifactRequest)(socket, request, allowed, control?.controller.signal), allowed);
                 return;
             }
-            if (this.stagedArtifactBinding && ['local:build_project', 'local:run_tests'].includes(task.capability))
+            if ((this.stagedArtifactBinding || this.stagedLargeArtifactBinding) && ['local:build_project', 'local:run_tests'].includes(task.capability))
                 throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
             const result = await this.executor.executeTask(task, (line) => {
                 logBuffer.push(line);
@@ -818,7 +900,7 @@ class LocalAgentClient {
                 });
                 return;
             }
-            if (task.capability === 'local:git_write' || (errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED|ARTIFACT_LOCAL_CLEANUP_UNCERTAIN)$/.test(errCode))) {
+            if (task.capability === 'local:git_write' || task.capability === 'local:git_network' || (errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' && (0, capabilities_1.isSideEffectCapability)(task.capability)) || (task.metadata?.artifactTransfer && /^(?:LARGE_)?(ARTIFACT_ACK_UNCERTAIN|ARTIFACT_ACK_DENIED|ARTIFACT_ATTEMPT_FENCED|ARTIFACT_TERMINAL_ACK_DENIED|ARTIFACT_LOCAL_CLEANUP_UNCERTAIN)$/.test(errCode))) {
                 // Leave the attempt in flight for lease-expiry recovery. Never advertise
                 // normal failure/completion or release the local agent lock.
                 retainTaskForAudit = true;
@@ -836,7 +918,13 @@ class LocalAgentClient {
                     this.ws?.terminate();
                 }
                 catch { }
-                this.notifyPolicyRejected(task.capability === 'local:git_write' ? 'GIT_WRITE_RECONCILIATION_REQUIRED: Manual task and repository reconciliation required.' : errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN' ? 'LOCAL_PROCESS_TREE_UNCERTAIN: Manual task and process-tree reconciliation required.' : errCode + ': Manual task and artifact reconciliation required.');
+                this.notifyPolicyRejected(task.capability === 'local:git_write'
+                    ? 'GIT_WRITE_RECONCILIATION_REQUIRED: Manual task and repository reconciliation required.'
+                    : task.capability === 'local:git_network'
+                        ? 'GIT_NETWORK_RECONCILIATION_REQUIRED: Manual task, fence and remote reconciliation required.'
+                        : errCode === 'LOCAL_PROCESS_TREE_UNCERTAIN'
+                            ? 'LOCAL_PROCESS_TREE_UNCERTAIN: Manual task and process-tree reconciliation required.'
+                            : errCode + ': Manual task and artifact reconciliation required.');
                 return;
             }
             sendForAttempt({

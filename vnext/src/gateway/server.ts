@@ -10,6 +10,7 @@ import { AuditLogger } from '../security/audit-logger';
 import { TaskStore } from '../storage/task-store';
 import { ArtifactStore } from '../storage/artifact-store';
 import { FileArtifactChunkStore } from '../storage/artifact-chunks';
+import { FileLargeArtifactReceiver } from '../storage/large-artifact-receiver';
 import { IdempotencyStore } from '../storage/idempotency-store';
 import { KaggleBackend } from '../kaggle/backend';
 import { SwarmOrchestrator } from '../swarm/swarm-orchestrator';
@@ -19,6 +20,7 @@ import { LeaseMonitor } from './lease-monitor';
 import { TaskRouter } from './task-router';
 import type { StagedToolchainRule } from './staged-toolchain-admission';
 import type { StagedGitWriteRule } from './staged-git-write-admission';
+import type { StagedGitNetworkRule } from './staged-git-network-admission';
 import { McpHandlers, McpCallerContext } from '../mcp/handlers';
 import * as tools from '../mcp/tools';
 import { REMOTE_TASK_WAIT_TOOL, handleRemoteTaskWait } from '../mcp/reliability-tools';
@@ -36,6 +38,7 @@ export interface GatewayServerConfig {
   enableStagedArtifactTransfer?: boolean;
   stagedToolchainRules?: readonly StagedToolchainRule[];
   stagedGitWriteRules?: readonly StagedGitWriteRule[];
+  stagedGitNetworkRules?: readonly StagedGitNetworkRule[];
 }
 
 export class GatewayServer {
@@ -72,7 +75,16 @@ export class GatewayServer {
     this.swarmOrchestrator = new SwarmOrchestrator(this.taskStore);
     const recoveryStore = new FileRecoveryReservationStore(storageDir);
     this.connectionManager = new ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore,
-      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true);
+      config.enableStagedArtifactTransfer === true && storageDir !== ':memory:'
+        ? {
+            chunks: new FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'),
+            artifacts: this.artifactStore,
+            largeStorage: new FileLargeArtifactReceiver(storageDir + '/large-artifact-transfers')
+          }
+        : undefined,
+      deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true,
+      deviceId => this.taskRouter?.allowsStagedGitNetworkDevice(deviceId) === true
+    );
     this.leaseMonitor = new LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
     this.taskRouter = new TaskRouter(
       this.taskStore,
@@ -84,7 +96,8 @@ export class GatewayServer {
       this.connectionManager,
       this.authManager,
       config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined,
-      storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined
+      storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined,
+      storageDir !== ':memory:' ? config.stagedGitNetworkRules : undefined
     );
     this.mcpHandlers = new McpHandlers(this);
     this.app = express();
@@ -130,7 +143,13 @@ export class GatewayServer {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
+    return [
+      ...tools.getCanonicalToolsList(),
+      REMOTE_TASK_WAIT_TOOL,
+      ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitNetworkRules() ? [tools.STAGED_GIT_NETWORK_TOOL] : [])
+    ];
   }
 
   private async callTool(name: string, args: any, caller: McpCallerContext): Promise<any> {
@@ -172,6 +191,7 @@ export class GatewayServer {
       case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
       case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
       case 'local_git_write': return this.mcpHandlers.handleLocalGitWrite(args, caller);
+      case 'local_git_network': return this.mcpHandlers.handleLocalGitNetwork(args, caller);
       case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
       case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
       case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);
@@ -508,11 +528,18 @@ export class GatewayServer {
       if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id)) return res.status(404).json({ error: 'ARTIFACT_NOT_FOUND' });
       const parentTask = this.taskStore.getTask(meta.taskId);
       if (!ScopeChecker.canAccessTask((req as any).auth.scopes, parentTask)) return res.status(403).json({ error: 'FORBIDDEN' });
-      const content = this.artifactStore.getArtifactContent(req.params.artifactId);
-      if (content === undefined) return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
-      res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
-      res.send(content);
+      try {
+        const content = this.artifactStore.getArtifactContent(req.params.artifactId);
+        if (content === undefined) return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
+        res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
+        res.send(content);
+      } catch (err: any) {
+        if (err?.message === 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED') {
+          return res.status(409).json({ error: 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED' });
+        }
+        return res.status(500).json({ error: 'ARTIFACT_READ_FAILED' });
+      }
     });
   }
 

@@ -19,6 +19,9 @@ class CloudflareR2ArtifactStorage {
         return this.guard;
     }
     objectKey(metadata) {
+        if (typeof metadata.id === 'string' && /^art-large-[a-f0-9]{64}$/.test(metadata.id)) {
+            return `large-v1/${metadata.id.slice('art-large-'.length)}/payload`;
+        }
         return `tasks/${metadata.taskId}/${metadata.id}_${safeFilename(metadata.name)}`;
     }
     async saveArtifact(taskId, filename, content, type = 'binary', mimeType) {

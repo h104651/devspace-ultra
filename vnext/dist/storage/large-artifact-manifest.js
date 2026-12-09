@@ -1,25 +1,38 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.LARGE_ARTIFACT_MIN_BYTES = exports.LARGE_ARTIFACT_MAX_BYTES = exports.LARGE_ARTIFACT_PART_BYTES = void 0;
+exports.LARGE_ARTIFACT_PROTOCOL_VERSION = exports.LARGE_ARTIFACT_MIN_BYTES = exports.LARGE_ARTIFACT_CLOUD_MAX_BYTES = exports.LARGE_ARTIFACT_MAX_BYTES = exports.LARGE_ARTIFACT_PART_SLICE_BYTES = exports.LARGE_ARTIFACT_PART_BYTES = void 0;
+exports.largeArtifactId = largeArtifactId;
 exports.validLargeArtifactName = validLargeArtifactName;
 exports.validLargeArtifactLimit = validLargeArtifactLimit;
+exports.validLargeArtifactCloudLimit = validLargeArtifactCloudLimit;
 exports.normalizeLargeArtifactManifest = normalizeLargeArtifactManifest;
 exports.largeArtifactTransferKey = largeArtifactTransferKey;
 exports.bindLargeArtifactOffer = bindLargeArtifactOffer;
 exports.validateLargeArtifactLocalReceipt = validateLargeArtifactLocalReceipt;
 const crypto_1 = require("crypto");
 exports.LARGE_ARTIFACT_PART_BYTES = 1024 * 1024;
+exports.LARGE_ARTIFACT_PART_SLICE_BYTES = 512 * 1024;
 exports.LARGE_ARTIFACT_MAX_BYTES = 512 * exports.LARGE_ARTIFACT_PART_BYTES;
+exports.LARGE_ARTIFACT_CLOUD_MAX_BYTES = 20 * exports.LARGE_ARTIFACT_PART_BYTES;
 exports.LARGE_ARTIFACT_MIN_BYTES = 16 * exports.LARGE_ARTIFACT_PART_BYTES + 1;
+exports.LARGE_ARTIFACT_PROTOCOL_VERSION = 'large-v1';
 const validId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
 const validSha = (v) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 function deny() { throw new Error('LARGE_ARTIFACT_MANIFEST_DENIED'); }
+function largeArtifactId(key) {
+    if (!validSha(key))
+        deny();
+    return 'art-large-' + key;
+}
 function validLargeArtifactName(v) {
     return typeof v === 'string' && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,179}$/.test(v) && !v.endsWith('.') &&
         !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(v);
 }
 function validLargeArtifactLimit(v) {
     return typeof v === 'number' && Number.isSafeInteger(v) && v >= exports.LARGE_ARTIFACT_MIN_BYTES && v <= exports.LARGE_ARTIFACT_MAX_BYTES;
+}
+function validLargeArtifactCloudLimit(v) {
+    return typeof v === 'number' && Number.isSafeInteger(v) && v >= exports.LARGE_ARTIFACT_MIN_BYTES && v <= exports.LARGE_ARTIFACT_CLOUD_MAX_BYTES;
 }
 function normalizeLargeArtifactManifest(m) {
     if (!m || ![m.taskId, m.deviceId, m.sessionId, m.attemptId].every(validId) ||

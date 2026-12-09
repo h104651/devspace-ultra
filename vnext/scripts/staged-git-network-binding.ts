@@ -1,14 +1,14 @@
 import { StagedGitNetworkBinding, TaskExecutor } from '../src/local-agent/task-executor';
 import { StagedGitPolicy } from './native-staged-git-adapter';
 import { createNativeHttpsGitNetworkBroker } from './native-staged-git-network';
-import { ProtectedGitCredentialProvider } from './git-https-transport';
+import { ProtectedGitCredentialProvider, IsolatedTestTlsTarget } from './git-https-transport';
 import { GitNetworkPolicy, parseGitNetworkIntent, validateGitNetworkEndpoint } from './plan-git-network';
 import { executeGitNetworkIntent } from './execute-git-network';
 
 // Trusted local provisioning only. No task-supplied URL, credential,
 // executable, path, transport factory or generic write authority.
 export function createStagedGitNetworkBinding(staged:StagedGitPolicy,input:GitNetworkPolicy,
-    credentials:ProtectedGitCredentialProvider):StagedGitNetworkBinding {
+    credentials:ProtectedGitCredentialProvider,tlsTarget?:IsolatedTestTlsTarget):StagedGitNetworkBinding {
   const policy=Object.freeze({...staged,approvedTargets:Object.freeze([...staged.approvedTargets]),
     approvedPaths:Object.freeze([...staged.approvedPaths])});
   const remotePolicy=Object.freeze({projectId:input.projectId,remotes:Object.freeze(input.remotes.map(remote=>
@@ -24,7 +24,7 @@ export function createStagedGitNetworkBinding(staged:StagedGitPolicy,input:GitNe
       const intent=parseGitNetworkIntent(payload);
       if(intent.projectId!==policy.projectId)throw new Error('LOCAL_GIT_NETWORK_POLICY_DENIED');
       if(signal?.aborted)throw new Error('GIT_NETWORK_CANCELLED');
-      return executeGitNetworkIntent(intent,createNativeHttpsGitNetworkBroker(intent,remotePolicy,policy,fixedCredentials,executor,signal),signal);
+      return executeGitNetworkIntent(intent,createNativeHttpsGitNetworkBroker(intent,remotePolicy,policy,fixedCredentials,executor,signal,tlsTarget),signal);
     }
   });
 }

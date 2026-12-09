@@ -7,10 +7,13 @@ import { AuditEvent } from '../types/audit';
 export type TaskInventorySource = Pick<DurableTask, 'taskId' | 'backend' | 'capability' | 'status' |
   'targetDeviceId' | 'lease' | 'attempts' | 'createdAt' | 'updatedAt' | 'startedAt' | 'completedAt'>;
 
+export type DeviceLifecycleState = 'ACTIVE' | 'DRAINING' | 'DRAINED';
+
 export interface DeviceAdmissionState {
   deviceId: string;
   closed: boolean;
   revision: string;
+  generation: number;
   updatedAt: number;
 }
 

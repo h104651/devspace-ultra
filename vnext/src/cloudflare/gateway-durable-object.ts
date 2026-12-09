@@ -12,6 +12,12 @@ import { TaskStore, ArtifactAttemptIdentity } from '../storage/task-store';
 import { SqliteArtifactChunkStore } from '../storage/artifact-chunks';
 import { ArtifactTransferCoordinator } from '../gateway/artifact-transfer-coordinator';
 import { isArtifactTransferRequest, handleArtifactTransferMessage } from '../gateway/artifact-transfer-protocol';
+import { SqliteLargeArtifactReceiver } from './large-artifact-receiver';
+import { R2LargeArtifactPublisher, LargePublicationBucket } from './large-artifact-publication';
+import { LargeArtifactTransferCoordinator } from '../gateway/large-artifact-coordinator';
+import { isLargeArtifactTransferRequest, handleLargeArtifactTransferMessage } from '../gateway/large-artifact-protocol';
+import { LARGE_ARTIFACT_PROTOCOL_VERSION } from '../storage/large-artifact-manifest';
+import { sanitizeRunnerInventory } from '../local-agent/runner-inventory';
 import { ArtifactStore } from '../storage/artifact-store';
 import { IdempotencyStore } from '../storage/idempotency-store';
 import { TaskRouter } from '../gateway/task-router';
@@ -58,6 +64,7 @@ export interface Env {
   STAGED_ARTIFACT_TRANSFER_ENABLED?: string;
   STAGED_TOOLCHAIN_RULES_JSON?: string;
   STAGED_GIT_WRITE_RULES_JSON?: string;
+  STAGED_GIT_NETWORK_RULES_JSON?: string;
   MASTER_SECRET?: string;
   ADMIN_SECRET?: string;
   PUBLIC_BASE_URL?: string;
@@ -98,6 +105,8 @@ export class GatewayDurableObject {
   private taskStore: TaskStore;
   private artifactStore: ArtifactStore;
   private artifactTransfer?: ArtifactTransferCoordinator;
+  private sqliteLargeReceiver?: SqliteLargeArtifactReceiver;
+  private largeArtifactTransfer?: LargeArtifactTransferCoordinator;
   private idempotencyStore: IdempotencyStore;
   private kaggleBackend: KaggleBackend;
   private swarmOrchestrator: SwarmOrchestrator;
@@ -162,8 +171,25 @@ export class GatewayDurableObject {
     };
     this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload,
       (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
-    if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2)
+    if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2) {
       this.artifactTransfer = new ArtifactTransferCoordinator(this.taskStore, new SqliteArtifactChunkStore(ctx.storage.sql), this.artifactStore, identity => this.artifactSessionAllowed(identity));
+      this.sqliteLargeReceiver = new SqliteLargeArtifactReceiver(ctx.storage.sql, () => r2Guard.getLimits().maxSingleArtifactBytes);
+      const fixedLengthStream = (len: number) => {
+        const Ctor = (globalThis as any).FixedLengthStream;
+        if (typeof Ctor === 'function') return new Ctor(len);
+        return new (globalThis as any).TransformStream();
+      };
+      const publisher = typeof env.ARTIFACTS_R2.head === 'function'
+        ? new R2LargeArtifactPublisher(env.ARTIFACTS_R2 as LargePublicationBucket, r2Guard, fixedLengthStream)
+        : undefined;
+      this.largeArtifactTransfer = new LargeArtifactTransferCoordinator(
+        this.taskStore,
+        this.sqliteLargeReceiver,
+        identity => this.largeArtifactSessionAllowed(identity),
+        publisher,
+        this.artifactStore
+      );
+    }
 
     this.kaggleBackend = new KaggleBackend(
       this.taskStore,
@@ -193,6 +219,10 @@ export class GatewayDurableObject {
             supportsExecutionCancellation: att.supportsExecutionCancellation === true,
             supportsAttemptFencing: att.supportsAttemptFencing === true,
             supportsArtifactTransfer: !!this.artifactTransfer && att.supportsArtifactTransfer === true,
+            supportsLargeArtifactTransfer: !!this.largeArtifactTransfer && att.supportsLargeArtifactTransfer === true && att.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION,
+            largeArtifactProtocolVersion: att.largeArtifactProtocolVersion,
+            supportsGitNetwork: att.supportsGitNetwork === true,
+            ...(att.runnerInventory ? { runnerInventory: att.runnerInventory } : {}),
             connectedAt: att.connectedAt || now,
             lastHeartbeatAt: lastHb,
             socket: ws
@@ -217,8 +247,10 @@ export class GatewayDurableObject {
       connectionManagerFacade,
       this.authManager,
       this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined,
-      env.STAGED_GIT_WRITE_RULES_JSON ? JSON.parse(env.STAGED_GIT_WRITE_RULES_JSON) : undefined
+      env.STAGED_GIT_WRITE_RULES_JSON ? JSON.parse(env.STAGED_GIT_WRITE_RULES_JSON) : undefined,
+      env.STAGED_GIT_NETWORK_RULES_JSON ? JSON.parse(env.STAGED_GIT_NETWORK_RULES_JSON) : undefined
     );
+    this.taskRouter.setCloudLargeArtifactOnly(true);
 
     const gatewayFacade: any = {
       taskRouter: this.taskRouter,
@@ -251,7 +283,11 @@ export class GatewayDurableObject {
       console.error('Failed to hydrate durable kill switch state:', err);
     }
     try {
-      await this.r2Storage.getGuard()?.hydrate();
+      const r2Guard = this.r2Storage.getGuard();
+      if (r2Guard && this.env.ARTIFACTS_R2 && !(await this.storage.getR2UsageAccounting())) {
+        await this.storage.saveR2UsageAccounting({ ...r2Guard.getState() });
+      }
+      await r2Guard?.hydrate();
     } catch (err) {
       console.error('Failed to hydrate R2 usage guard:', err);
     }
@@ -405,6 +441,17 @@ export class GatewayDurableObject {
           this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
           this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
   }
+  private largeArtifactSessionAllowed(identity: ArtifactAttemptIdentity): boolean {
+      const agent = this.getActiveSession(identity.deviceId);
+      const task = this.taskStore.getTask(identity.taskId);
+      return !!agent && !!task && !agent.recoveryCommitPending &&
+          agent.supportsLargeArtifactTransfer === true &&
+          agent.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION &&
+          agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+          agent.capabilities.includes(task.capability) && isSessionHealthy(agent) &&
+          this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+          this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+  }
   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
     const authoritativeId = this.sessionAuthority.get(deviceId);
     if (!authoritativeId) return undefined;
@@ -481,9 +528,40 @@ export class GatewayDurableObject {
     }
   }
 
+  private async cleanupExpiredArtifacts(now = Date.now()): Promise<number> {
+    let cleaned = 0;
+    try {
+      this.sqliteLargeReceiver?.reconcileExpired(now - 24 * 60 * 60 * 1000, m => {
+        const task = this.taskStore.getTask(m.taskId);
+        return !!task && task.status === 'running' && task.activeAttemptId === m.attemptId && !task.metadata?.artifactTransfer?.receipt;
+      });
+    } catch (err: any) {
+      console.warn('[DO] Failed reconciling expired large SQLite transfers:', err?.message || String(err));
+    }
+    const retentionDays = Math.max(1, this.r2Storage.getGuard()?.getLimits().retentionDays ?? 7);
+    const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
+    for (const meta of this.artifactStore.listArtifacts()) {
+      if ((!meta.id.startsWith('art-large-') && !meta.id.startsWith('art-staged-')) || meta.createdAt > cutoff) {
+        continue;
+      }
+      const r2Key = this.r2Storage.objectKey(meta);
+      try {
+        const existing = await this.env.ARTIFACTS_R2?.head?.(r2Key);
+        if (existing) {
+          await this.r2Storage.deleteArtifact(r2Key, meta.sizeBytes);
+          cleaned += 1;
+        }
+      } catch (err: any) {
+        console.warn(`[DO] Retention cleanup failed for ${meta.id}:`, err?.message || String(err));
+      }
+    }
+    return cleaned;
+  }
+
   async alarm(): Promise<void> {
     await this.ready;
     const now = Date.now();
+    await this.cleanupExpiredArtifacts(now);
     const polls = await this.readPendingKagglePolls();
     const due = Object.values(polls).filter(item => item.dueAt <= now + 250);
     if (this.watchdogDueAt !== undefined && this.watchdogDueAt <= now) {
@@ -1547,7 +1625,15 @@ export class GatewayDurableObject {
         if (!ScopeChecker.canAccessTask(auth.payload!.scopes, parentTask)) {
           return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
         }
-        const content = await this.r2Storage.getArtifact(meta);
+        let content: ArrayBuffer | null;
+        try {
+          content = await this.r2Storage.getArtifact(meta);
+        } catch (err: any) {
+          if (err?.message === 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED') {
+            return Response.json({ error: 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED' }, { status: 409 });
+          }
+          throw err;
+        }
         if (content) {
           return new Response(content, {
             headers: {
@@ -1618,11 +1704,15 @@ export class GatewayDurableObject {
               return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
                 msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
                 this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload!.scopes.includes('local:git:write');
+            if (msg.supportsGitNetwork === true || requestedCaps.includes('local:git_network'))
+              return cap === 'local:git_network' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                msg.supportsGitNetwork === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                this.taskRouter.allowsStagedGitNetworkDevice(authoritativeDeviceId) && val.payload!.scopes.includes('local:git:network');
             if (!isLocalExecutableCapability(cap)) return false;
             if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true)) return false;
             if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision) return false;
             const requiredScope = ScopeChecker.getRequiredScopeForCapability(cap);
-            if (msg.supportsArtifactTransfer === true && (cap === 'local:run_tests' || cap === 'local:build_project'))
+            if ((msg.supportsArtifactTransfer === true || msg.supportsLargeArtifactTransfer === true) && (cap === 'local:run_tests' || cap === 'local:build_project'))
               return val.payload!.scopes.includes(requiredScope);
             return ScopeChecker.hasScope(val.payload!.scopes, requiredScope);
           });
@@ -1751,11 +1841,20 @@ export class GatewayDurableObject {
             consumedReservation.consumedBySessionId = newSessionId;
           }
 
+          const supportsLargeArtifactTransfer = !!this.largeArtifactTransfer && msg.supportsAttemptFencing === true &&
+            msg.supportsLargeArtifactTransfer === true && msg.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION &&
+            authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
+          const supportsGitNetwork = authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_network';
+          const runnerInventory = sanitizeRunnerInventory(msg.runnerInventory);
           const attachmentData: AgentSessionAttachment = {
             sessionId: newSessionId,
             supportsAttemptFencing: msg.supportsAttemptFencing === true,
             supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
             supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+            supportsLargeArtifactTransfer,
+            ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
+            supportsGitNetwork,
+            ...(runnerInventory ? { runnerInventory } : {}),
             executionPolicyRevision,
             ...reconnectIdentity,
             ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
@@ -1852,7 +1951,10 @@ export class GatewayDurableObject {
             deviceId: authoritativeDeviceId,
             sessionId: newSessionId,
             supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+            supportsLargeArtifactTransfer,
+            ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
             supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write',
+            supportsGitNetwork,
             ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
           }));
         });
@@ -2080,10 +2182,10 @@ export class GatewayDurableObject {
           (ws as any).serializeAttachment(attachment);
         }
         const claimCapabilities = authorizedCapabilities.filter(cap => {
-          if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write') return true;
+          if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write' && cap !== 'local:git_network') return true;
           return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
         });
-        const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true);
+        const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true, attachment.supportsLargeArtifactTransfer === true);
         if (task) {
           ws.send(JSON.stringify({
             type: 'TASK_ASSIGNED',
@@ -2132,6 +2234,19 @@ export class GatewayDurableObject {
           }
           return;
       }
+      if (isLargeArtifactTransferRequest(msg)) {
+          const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+          const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+              this.largeArtifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+          const ack = await handleLargeArtifactTransferMessage(this.largeArtifactTransfer, msg, session, allowed);
+          if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+              try {
+                  ws.send(JSON.stringify(ack));
+              }
+              catch { }
+          }
+          return;
+      }
       if (msg.type === 'GIT_WRITE_COMPLETE') {
           let ok = false;
           try {
@@ -2141,6 +2256,17 @@ export class GatewayDurableObject {
           }
           catch { }
           ws.send(JSON.stringify({ type: 'GIT_WRITE_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+          return;
+      }
+      if (msg.type === 'GIT_NETWORK_COMPLETE') {
+          let ok = false;
+          try {
+              ok = !attachment.recoveryCommitPending && supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_network' &&
+                  this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                  this.taskStore.completeStagedGitNetwork(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
+          }
+          catch { }
+          ws.send(JSON.stringify({ type: 'GIT_NETWORK_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
           return;
       }
       if (msg.type === 'TASK_COMPLETE') {
@@ -2302,7 +2428,13 @@ export class GatewayDurableObject {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
+    return [
+      ...tools.getCanonicalToolsList(),
+      REMOTE_TASK_WAIT_TOOL,
+      ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitNetworkRules() ? [tools.STAGED_GIT_NETWORK_TOOL] : [])
+    ];
   }
 
   private requireSwarmScope(auth: TokenPayload): void {
@@ -2521,6 +2653,7 @@ export class GatewayDurableObject {
             case 'local_git_read': result = await this.mcpHandlers.handleLocalGitRead(args, caller); break;
             case 'local_staged_toolchain': result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller); break;
             case 'local_git_write': result = await this.mcpHandlers.handleLocalGitWrite(args, caller); break;
+            case 'local_git_network': result = await this.mcpHandlers.handleLocalGitNetwork(args, caller); break;
             case 'local_run_tests': result = await this.mcpHandlers.handleLocalRunTests(args, caller); break;
             case 'local_build_project': result = await this.mcpHandlers.handleLocalBuildProject(args, caller); break;
             case 'swarm_dispatch': result = await this.mcpHandlers.handleSwarmDispatch(args, caller); break;

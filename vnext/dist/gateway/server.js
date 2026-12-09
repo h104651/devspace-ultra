@@ -49,6 +49,7 @@ const audit_logger_1 = require("../security/audit-logger");
 const task_store_1 = require("../storage/task-store");
 const artifact_store_1 = require("../storage/artifact-store");
 const artifact_chunks_1 = require("../storage/artifact-chunks");
+const large_artifact_receiver_1 = require("../storage/large-artifact-receiver");
 const idempotency_store_1 = require("../storage/idempotency-store");
 const backend_1 = require("../kaggle/backend");
 const swarm_orchestrator_1 = require("../swarm/swarm-orchestrator");
@@ -94,9 +95,15 @@ class GatewayServer {
             this.kaggleBackend.getClient().setMockMode(true);
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
         const recoveryStore = new recovery_authority_1.FileRecoveryReservationStore(storageDir);
-        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? { chunks: new artifact_chunks_1.FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'), artifacts: this.artifactStore } : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true);
+        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:'
+            ? {
+                chunks: new artifact_chunks_1.FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'),
+                artifacts: this.artifactStore,
+                largeStorage: new large_artifact_receiver_1.FileLargeArtifactReceiver(storageDir + '/large-artifact-transfers')
+            }
+            : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true, deviceId => this.taskRouter?.allowsStagedGitNetworkDevice(deviceId) === true);
         this.leaseMonitor = new lease_monitor_1.LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined, storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined, storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined, storageDir !== ':memory:' ? config.stagedGitNetworkRules : undefined);
         this.mcpHandlers = new handlers_1.McpHandlers(this);
         this.app = (0, express_1.default)();
         this.httpServer = http.createServer(this.app);
@@ -146,7 +153,13 @@ class GatewayServer {
         return headers;
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL, ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []), ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : [])];
+        return [
+            ...tools.getCanonicalToolsList(),
+            reliability_tools_1.REMOTE_TASK_WAIT_TOOL,
+            ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []),
+            ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : []),
+            ...(this.taskRouter.hasStagedGitNetworkRules() ? [tools.STAGED_GIT_NETWORK_TOOL] : [])
+        ];
     }
     async callTool(name, args, caller) {
         switch (name) {
@@ -187,6 +200,7 @@ class GatewayServer {
             case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
             case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
             case 'local_git_write': return this.mcpHandlers.handleLocalGitWrite(args, caller);
+            case 'local_git_network': return this.mcpHandlers.handleLocalGitNetwork(args, caller);
             case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
             case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
             case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);
@@ -526,12 +540,20 @@ class GatewayServer {
             const parentTask = this.taskStore.getTask(meta.taskId);
             if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, parentTask))
                 return res.status(403).json({ error: 'FORBIDDEN' });
-            const content = this.artifactStore.getArtifactContent(req.params.artifactId);
-            if (content === undefined)
-                return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
-            res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
-            res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
-            res.send(content);
+            try {
+                const content = this.artifactStore.getArtifactContent(req.params.artifactId);
+                if (content === undefined)
+                    return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
+                res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+                res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
+                res.send(content);
+            }
+            catch (err) {
+                if (err?.message === 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED') {
+                    return res.status(409).json({ error: 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED' });
+                }
+                return res.status(500).json({ error: 'ARTIFACT_READ_FAILED' });
+            }
         });
     }
     setupWebSocket() {

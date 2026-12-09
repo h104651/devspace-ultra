@@ -22,11 +22,14 @@ class DurableTaskSqlMock implements SqlStorage {
     }
 
     if (upper.startsWith('INSERT OR REPLACE INTO DEVICE_ADMISSION')) {
-      const [deviceId, closed, revision, updatedAt] = params;
-      this.admissionRows.set(deviceId, { deviceId, closed, revision, updatedAt });
+      const columnMatch = normalized.match(/INSERT OR REPLACE INTO device_admission\s*\(([\s\S]*?)\)\s*VALUES/i);
+      const columns = columnMatch ? columnMatch[1].split(',').map(c => c.trim()) : ['deviceId', 'closed', 'revision', 'generation', 'updatedAt'];
+      const row: Record<string, any> = {};
+      columns.forEach((column, index) => { row[column] = params[index]; });
+      this.admissionRows.set(String(row.deviceId), row);
       return empty;
     }
-    if (upper.startsWith('SELECT DEVICEID, CLOSED, REVISION, UPDATEDAT FROM DEVICE_ADMISSION')) {
+    if (/^SELECT[\s\S]*FROM DEVICE_ADMISSION WHERE DEVICEID = \?/i.test(normalized)) {
       const row = this.admissionRows.get(params[0]);
       return { toArray: () => row ? [row] : [], one: () => row, raw: () => row };
     }
@@ -149,6 +152,7 @@ export async function runTaskDurablePersistenceTests(): Promise<{ passed: number
     assert.ok(sql.alters.some(sqlText => /ALTER TABLE tasks ADD COLUMN attemptsJson/i.test(sqlText)), 'Existing Durable Object DBs need an additive attemptsJson migration');
     assert.ok(sql.alters.some(sqlText => /ALTER TABLE tasks ADD COLUMN activeAttemptId/i.test(sqlText)), 'Existing Durable Object DBs need an additive activeAttemptId migration');
     assert.ok(sql.alters.some(sqlText => /ALTER TABLE tasks ADD COLUMN externalRunJson/i.test(sqlText)), 'Existing Durable Object DBs need an additive externalRunJson migration');
+    assert.ok(sql.alters.some(sqlText => /ALTER TABLE device_admission ADD COLUMN generation/i.test(sqlText)), 'Existing Durable Object DBs need an additive device_admission generation migration');
     passed++;
   } catch (err: any) {
     failed++;

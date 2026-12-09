@@ -1,4 +1,5 @@
 import { approvedArtifactNames } from '../storage/task-store';
+import { LARGE_ARTIFACT_CLOUD_MAX_BYTES, validLargeArtifactLimit, validLargeArtifactName } from '../storage/large-artifact-manifest';
 
 export interface StagedToolchainRule {
     actorId: string;
@@ -6,6 +7,8 @@ export interface StagedToolchainRule {
     projectId: string;
     profileId: string;
     approvedArtifacts: readonly string[];
+    artifactMode?: 'staged-v1' | 'large-v1';
+    maxArtifactBytes?: number;
 }
 const crypto: typeof import('crypto') = require('crypto');
 // Explicit trusted configuration only. Never accept paths, executables,
@@ -45,18 +48,53 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
         throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
     const seen = new Set();
     return input.map(rule => {
-        if (!exact(rule, ['actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts']) ||
-            typeof rule.actorId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(rule.actorId))
+        if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
-        const request = parseStagedToolchainRequest({ targetDeviceId: rule.targetDeviceId, clientRequestId: 'config',
-            projectId: rule.projectId, profileId: rule.profileId });
-        const key = JSON.stringify([rule.actorId, request.targetDeviceId, request.projectId, request.profileId]);
+        }
+        const allowedKeys = new Set(['actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts', 'artifactMode', 'maxArtifactBytes']);
+        const requiredKeys = ['actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts'];
+        const ruleKeys = Object.keys(rule);
+        if (!requiredKeys.every(k => Object.prototype.hasOwnProperty.call(rule, k)) ||
+            ruleKeys.some(k => !allowedKeys.has(k)) ||
+            typeof (rule as any).actorId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test((rule as any).actorId))
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        const raw = rule as any;
+        const request = parseStagedToolchainRequest({ targetDeviceId: raw.targetDeviceId, clientRequestId: 'config',
+            projectId: raw.projectId, profileId: raw.profileId });
+        const key = JSON.stringify([raw.actorId, request.targetDeviceId, request.projectId, request.profileId]);
         if (seen.has(key))
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         seen.add(key);
-        return Object.freeze({ actorId: rule.actorId, targetDeviceId: request.targetDeviceId,
-            projectId: request.projectId, profileId: request.profileId,
-            approvedArtifacts: Object.freeze(approvedArtifactNames(rule.approvedArtifacts)) });
+        const approved = Object.freeze(approvedArtifactNames(raw.approvedArtifacts));
+        if (raw.artifactMode !== undefined && raw.artifactMode !== 'staged-v1' && raw.artifactMode !== 'large-v1') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.maxArtifactBytes !== undefined && raw.artifactMode !== 'large-v1') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.artifactMode === 'large-v1') {
+            const maxBytes = raw.maxArtifactBytes === undefined ? LARGE_ARTIFACT_CLOUD_MAX_BYTES : raw.maxArtifactBytes;
+            if (approved.length !== 1 || !validLargeArtifactName(approved[0]) || !validLargeArtifactLimit(maxBytes)) {
+                throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+            }
+            return Object.freeze({
+                actorId: raw.actorId,
+                targetDeviceId: request.targetDeviceId,
+                projectId: request.projectId,
+                profileId: request.profileId,
+                approvedArtifacts: approved,
+                artifactMode: 'large-v1' as const,
+                maxArtifactBytes: maxBytes
+            });
+        }
+        return Object.freeze({
+            actorId: raw.actorId,
+            targetDeviceId: request.targetDeviceId,
+            projectId: request.projectId,
+            profileId: request.profileId,
+            approvedArtifacts: approved,
+            ...(raw.artifactMode ? { artifactMode: raw.artifactMode } : {})
+        });
     });
 }
 export function stagedTaskId(actorId: string, clientRequestId: string): string {

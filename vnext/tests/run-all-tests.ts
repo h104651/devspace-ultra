@@ -12,6 +12,9 @@ import { runOfflineRunnerPlanTests } from './unit/offline-runner-plan.test';
 import { runDeviceStatusLiveCapabilitiesUnitTests } from './unit/device-status-live-capabilities.test';
 import { runLocalFastToolsBoundedResultTests } from './unit/local-fast-tools-bounded-result.test';
 import { runGatewayFlowIntegrationTests } from './integration/gateway-flow.test';
+import { runLargeArtifactE2ETests } from './integration/large-artifact-e2e.test';
+import { runGitNetworkE2ETests } from './integration/git-network-e2e.test';
+import { runRunnerManagementUnitTests } from './unit/runner-management.test';
 import { runKaggleIntegrationTests } from './integration/kaggle-mock.test';
 import { runKaggleLegacyRecoveryTests } from './integration/kaggle-legacy-recovery.test';
 import { runSwarmIntegrationTests } from './integration/swarm.test';
@@ -71,6 +74,9 @@ async function main() {
     { name: 'Unit: Local Fast Tools Bounded Direct Results', runner: runLocalFastToolsBoundedResultTests },
     { name: 'Protocol: MCP 2026-07-28 Wire Validation', runner: runMcp2026Tests },
     { name: 'Integration: Gateway Flow (REST + WS Agent)', runner: runGatewayFlowIntegrationTests },
+    { name: 'Integration: Large Artifact E2E (Node WS + Async Spool)', runner: runLargeArtifactE2ETests },
+    { name: 'Integration: Phase 5 Git Network E2E (TLS Smart-HTTP + CAS)', runner: runGitNetworkE2ETests },
+    { name: 'Unit: Phase 6 Runner Inventory, Security Gate & Drain Lifecycle', runner: runRunnerManagementUnitTests },
     { name: 'Integration: Remote MCP Transport (HTTP POST /mcp)', runner: runRemoteMcpHttpTests },
     { name: 'Integration: Agent Lifecycle & Durability', runner: runAgentLifecycleDurabilityTests },
     { name: 'Integration: Local Multi-Project Named Routing', runner: runLocalProjectRoutingIntegrationTests },

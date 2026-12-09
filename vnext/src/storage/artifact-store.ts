@@ -138,6 +138,94 @@ export class ArtifactStore {
       }
   }
 
+  public async publishVerifiedLargeArtifact(
+    manifest: { taskId: string; deviceId: string; sessionId: string; attemptId: string; policyRevision: string; batchId: string; name: string; sizeBytes: number; sha256: string; partsSha: string[] },
+    key: string,
+    readPart: (index: number) => Promise<Uint8Array>,
+    stillAuthorized: () => boolean
+  ): Promise<ArtifactMetadata> {
+    const check = () => {
+      if (!stillAuthorized()) throw new Error('VERIFIED_ARTIFACT_ATTEMPT_FENCED');
+    };
+    check();
+    const id = `art-large-${key}`;
+    const lock = `${manifest.taskId}:${manifest.attemptId}`;
+    if (this.verifiedPublishing.has(lock)) throw new Error('VERIFIED_ARTIFACT_PUBLICATION_BUSY');
+    const local = !!this.baseDir && !!this.metadataFile && !this.storageAdapter;
+    const remote = !this.baseDir && !!this.storageAdapter?.saveArtifactBatchSync;
+    if ((!local && !remote) || this.metadataPersistenceFailed) {
+      throw new Error('VERIFIED_ARTIFACT_DURABILITY_UNAVAILABLE');
+    }
+    this.verifiedPublishing.add(lock);
+    try {
+      const metadata: ArtifactMetadata = {
+        id,
+        taskId: manifest.taskId,
+        name: manifest.name,
+        type: 'binary',
+        mimeType: 'application/octet-stream',
+        sizeBytes: manifest.sizeBytes,
+        sha256: manifest.sha256,
+        createdAt: Date.now()
+      };
+      if (local) {
+        metadata.storedPath = verifiedArtifactPath(this.baseDir, metadata);
+      }
+      const existing = this.getArtifactMetadata(id);
+      if (existing) {
+        if (existing.taskId !== metadata.taskId || existing.name !== metadata.name ||
+            existing.sizeBytes !== metadata.sizeBytes || existing.sha256 !== metadata.sha256 ||
+            existing.type !== metadata.type || existing.mimeType !== metadata.mimeType) {
+          throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+        }
+        return { ...existing };
+      }
+      if (local) {
+        fs.mkdirSync(path.dirname(metadata.storedPath!), { recursive: true, mode: 0o700 });
+        const tmp = `${metadata.storedPath!}.${crypto.randomUUID()}.tmp`;
+        const fd = fs.openSync(tmp, 'wx', 0o600);
+        const hash = crypto.createHash('sha256');
+        let written = 0;
+        try {
+          for (let i = 0; i < manifest.partsSha.length; i++) {
+            check();
+            const part = await readPart(i);
+            check();
+            if (!(part instanceof Uint8Array) || crypto.createHash('sha256').update(part).digest('hex') !== manifest.partsSha[i]) {
+              throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+            }
+            hash.update(part);
+            fs.writeFileSync(fd, part);
+            written += part.byteLength;
+          }
+          if (written !== manifest.sizeBytes || hash.digest('hex') !== manifest.sha256) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+          }
+          fs.fsyncSync(fd);
+        } catch (err) {
+          try { fs.closeSync(fd); } catch {}
+          try { fs.unlinkSync(tmp); } catch {}
+          throw err;
+        }
+        fs.closeSync(fd);
+        fs.renameSync(tmp, metadata.storedPath!);
+        const snapshot = [...this.artifacts.values(), metadata];
+        try {
+          persistArtifactSnapshot(this.metadataFile!, Buffer.from(JSON.stringify(snapshot, null, 2), 'utf-8'));
+        } catch (err) {
+          this.metadataPersistenceFailed = true;
+          throw err;
+        }
+      } else {
+        this.storageAdapter!.saveArtifactBatchSync!([metadata]);
+      }
+      this.artifacts.set(metadata.id, metadata);
+      return { ...metadata };
+    } finally {
+      this.verifiedPublishing.delete(lock);
+    }
+  }
+
   public saveArtifact(
     taskId: string,
     name: string,

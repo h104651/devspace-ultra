@@ -1,4 +1,5 @@
 import { DurableTask } from './task';
+import type { RunnerInventorySummary } from '../local-agent/runner-inventory';
 
 export interface AgentRegisterMessage {
   type: 'AGENT_REGISTER';
@@ -12,7 +13,11 @@ export interface AgentRegisterMessage {
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
   supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
   supportsGitWrite?: boolean;
+  supportsGitNetwork?: boolean;
+  runnerInventory?: RunnerInventorySummary;
   executionPolicyRevision?: string;
   reconnectProof?: string;
   reconnectSequence?: number;
@@ -32,7 +37,10 @@ export interface AgentRegisteredMessage {
   deviceId: string;
   sessionId?: string;
   supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
   supportsGitWrite?: boolean;
+  supportsGitNetwork?: boolean;
   recoveryCommitRequired?: boolean;
   recoveryEpoch?: number;
 }
@@ -180,16 +188,48 @@ export interface ArtifactTransferAck {
   cleanupPending?: boolean;
 }
 
+export type LargeArtifactTransferRequest =
+  | { type: 'LARGE_ARTIFACT_BEGIN'; messageId: string; taskId: string; attemptId: string; version: 'large-v1'; offer: { batchId: string; name: string; sizeBytes: number; sha256: string; partsSha: string[] } }
+  | { type: 'LARGE_ARTIFACT_PART'; messageId: string; taskId: string; attemptId: string; key: string; partIndex: number; sliceIndex: number; sliceCount: number; data: string }
+  | { type: 'LARGE_ARTIFACT_FINISH'; messageId: string; taskId: string; attemptId: string; key: string };
+
+export interface LargeArtifactTransferAck {
+  type: 'LARGE_ARTIFACT_ACK';
+  messageId: string;
+  taskId: string;
+  attemptId: string;
+  version?: 'large-v1';
+  ok: boolean;
+  key?: string;
+  missing?: number[];
+  partIndex?: number;
+  sliceIndex?: number;
+  artifactIds?: string[];
+  receipt?: any;
+  cleanupPending?: boolean;
+  error?: string;
+}
+
 export interface GitWriteCompleteMessage {
   type: 'GIT_WRITE_COMPLETE'; messageId: string; taskId: string; attemptId: string; result: any;
 }
 export interface GitWriteAckMessage {
   type: 'GIT_WRITE_ACK'; messageId: string; taskId: string; attemptId: string; ok: boolean;
 }
+export interface GitNetworkCompleteMessage {
+  type: 'GIT_NETWORK_COMPLETE'; messageId: string; taskId: string; attemptId: string; result: any;
+}
+export interface GitNetworkAckMessage {
+  type: 'GIT_NETWORK_ACK'; messageId: string; taskId: string; attemptId: string; ok: boolean;
+}
 
 export type GatewayMessage =
   | GitWriteCompleteMessage
   | GitWriteAckMessage
+  | GitNetworkCompleteMessage
+  | GitNetworkAckMessage
+  | LargeArtifactTransferRequest
+  | LargeArtifactTransferAck
   | ArtifactTransferRequest
   | ArtifactTransferAck
   | AgentRegisterMessage

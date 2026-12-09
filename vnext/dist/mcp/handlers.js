@@ -1194,13 +1194,16 @@ class McpHandlers {
         }
         // No await between the final admission check and the durable transition.
         const state = this.gateway.taskStore.setDeviceAdmission(deviceId, closed, args.expectedRevision);
+        const activeInv = this.gateway.taskStore.taskInventory({ backend: 'local', targetDeviceId: deviceId, status: 'active', limit: 1 });
+        const lifecycleState = state.closed ? (activeInv.total > 0 ? 'DRAINING' : 'DRAINED') : 'ACTIVE';
         this.gateway.auditLogger.log({
             actor: auth.subjectId, actorType: 'client', action: closed ? 'DEVICE_DRAIN' : 'DEVICE_RESUME',
             resource: deviceId, scopeUsed: 'devices:maintenance', result: 'SUCCESS',
-            details: { revision: state.revision, closed: state.closed }
+            details: { revision: state.revision, generation: state.generation, closed: state.closed, lifecycleState }
         });
         return { ok: true, targetDeviceId: deviceId, admissionClosed: state.closed,
-            admissionRevision: state.revision, updatedAt: state.updatedAt, maintenanceAuthorized: false,
+            admissionRevision: state.revision, admissionGeneration: state.generation, lifecycleState,
+            updatedAt: state.updatedAt, maintenanceAuthorized: false,
             note: 'Gateway admission changed only. No local process, service, token or project permission was changed.' };
     }
     async handleDeviceMaintenanceCheck(args, caller) {
@@ -1241,6 +1244,7 @@ class McpHandlers {
             blockers.push('GLOBAL_LOCAL_QUARANTINE');
         if (inventory.summary.staleLocalCount > 0)
             blockers.push('GLOBAL_LOCAL_STALE');
+        const lifecycleState = admission.closed ? (inventory.total > 0 ? 'DRAINING' : 'DRAINED') : 'ACTIVE';
         return {
             ok: true, checkedAt: now, targetDeviceId: deviceId,
             connection: { state: revoked ? 'revoked' : healthy.length > 0 ? 'online' : 'offline',
@@ -1249,7 +1253,8 @@ class McpHandlers {
             snapshotRevision: inventory.snapshotRevision, snapshotComplete: inventory.snapshotComplete,
             tasks: inventory.tasks, hasMore: inventory.hasMore,
             observation: blockers.length === 0 ? 'IDLE_OBSERVED' : 'BLOCKED',
-            blockers, admissionClosed: admission.closed, admissionRevision: admission.revision, maintenanceAuthorized: false,
+            blockers, admissionClosed: admission.closed, admissionRevision: admission.revision,
+            admissionGeneration: admission.generation, lifecycleState, maintenanceAuthorized: false,
             note: 'Gateway admission state and point-in-time task observation; no local process drain proof or shutdown authorization.'
         };
     }
@@ -1299,6 +1304,9 @@ class McpHandlers {
                 capabilities,
                 lastHeartbeatAt: maxHb > 0 ? new Date(maxHb).toISOString() : undefined
             };
+            if (isOnline && primaryLive?.runnerInventory) {
+                entry.runnerInventory = primaryLive.runnerInventory;
+            }
             if (isOnline) {
                 entry.connectionCount = connectionCount;
                 if (duplicateConnection) {
@@ -1325,6 +1333,9 @@ class McpHandlers {
                     capabilities: primaryLive?.capabilities || [],
                     lastHeartbeatAt: maxHb > 0 ? new Date(maxHb).toISOString() : undefined
                 };
+                if (isOnline && primaryLive?.runnerInventory) {
+                    entry.runnerInventory = primaryLive.runnerInventory;
+                }
                 if (isOnline) {
                     entry.connectionCount = connectionCount;
                     if (connectionCount > 1) {
@@ -2457,6 +2468,10 @@ class McpHandlers {
     async handleLocalGitWrite(args, caller) {
         const auth = this.requireCaller(caller);
         return this.gateway.taskRouter.submitStagedGitWrite(args, auth.scopes, auth.subjectId);
+    }
+    async handleLocalGitNetwork(args, caller) {
+        const auth = this.requireCaller(caller);
+        return this.gateway.taskRouter.submitStagedGitNetwork(args, auth.scopes, auth.subjectId);
     }
     async handleLocalStagedToolchain(args, caller) {
         const auth = this.requireCaller(caller);

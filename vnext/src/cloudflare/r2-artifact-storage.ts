@@ -4,6 +4,7 @@ import { R2UsageGuard } from './r2-usage-guard';
 export interface R2Bucket {
   put(key: string, value: any, options?: any): Promise<any>;
   get(key: string): Promise<any>;
+  head?(key: string): Promise<any>;
   delete(key: string): Promise<void>;
 }
 
@@ -31,6 +32,9 @@ export class CloudflareR2ArtifactStorage {
   }
 
   public objectKey(metadata: Pick<ArtifactMetadata, 'taskId' | 'id' | 'name'>): string {
+    if (typeof metadata.id === 'string' && /^art-large-[a-f0-9]{64}$/.test(metadata.id)) {
+      return `large-v1/${metadata.id.slice('art-large-'.length)}/payload`;
+    }
     return `tasks/${metadata.taskId}/${metadata.id}_${safeFilename(metadata.name)}`;
   }
 

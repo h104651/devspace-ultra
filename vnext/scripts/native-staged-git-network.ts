@@ -3,7 +3,7 @@ import * as path from 'path';
 import { GitBranchAdapter,GitBranchLease } from './execute-git-branch-mutations';
 import { GitNetworkBroker,GitNetworkLease } from './execute-git-network';
 import { GitNetworkIntent,GitNetworkPolicy,parseGitNetworkIntent,validateGitNetworkEndpoint,authorizeGitNetworkIntent } from './plan-git-network';
-import { createPinnedGitHttpsTransport,ProtectedGitCredentialProvider } from './git-https-transport';
+import { createPinnedGitHttpsTransport, createIsolatedTestPinnedGitHttpsTransport, ProtectedGitCredentialProvider, IsolatedTestTlsTarget } from './git-https-transport';
 import { verifyGitPack,preflightGitPackExpansion } from './git-smart-http';
 import { collectStagedGitSnapshot,validateCommitTree } from './git-branch-snapshot';
 import { createNativeStagedGitAdapter,StagedGitPolicy } from './native-staged-git-adapter';
@@ -201,10 +201,12 @@ export function bindStagedGitNetworkBroker(payload:unknown,inputPolicy:GitNetwor
   }};
 }
 export function createNativeHttpsGitNetworkBroker(payload:unknown,policy:GitNetworkPolicy,staged:StagedGitPolicy,
-  credentials:ProtectedGitCredentialProvider,executor:TaskExecutor,signal?:AbortSignal):GitNetworkBroker {
+  credentials:ProtectedGitCredentialProvider,executor:TaskExecutor,signal?:AbortSignal,tlsTarget?:IsolatedTestTlsTarget):GitNetworkBroker {
   const intent=parseGitNetworkIntent(payload);
   if(staged.projectId!==intent.projectId||!staged.approvedTargets.includes(intent.branch))throw new Error('GIT_NETWORK_LOCAL_POLICY_DENIED');
   const fixed=frozenPolicy(policy);
-  return bindStagedGitNetworkBroker(intent,fixed,createNativeStagedGitAdapter(executor,staged,signal),
-    createPinnedGitHttpsTransport(intent,fixed,credentials,signal));
+  const transport = tlsTarget
+    ? createIsolatedTestPinnedGitHttpsTransport(intent,fixed,credentials,tlsTarget,signal)
+    : createPinnedGitHttpsTransport(intent,fixed,credentials,signal);
+  return bindStagedGitNetworkBroker(intent,fixed,createNativeStagedGitAdapter(executor,staged,signal),transport);
 }

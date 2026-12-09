@@ -7,11 +7,14 @@ class LargeArtifactTransferCoordinator {
     storage;
     sessionAllowed;
     publisher;
-    constructor(tasks, storage, sessionAllowed, publisher) {
+    artifacts;
+    finishing = new Set();
+    constructor(tasks, storage, sessionAllowed, publisher, artifacts) {
         this.tasks = tasks;
         this.storage = storage;
         this.sessionAllowed = sessionAllowed;
         this.publisher = publisher;
+        this.artifacts = artifacts;
     }
     allowed(identity, socketAllowed) {
         if (!socketAllowed() || !this.sessionAllowed(identity))
@@ -46,6 +49,33 @@ class LargeArtifactTransferCoordinator {
         if (!authority(m))
             throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
     }
+    async putSlice(identity, key, partIndex, sliceIndex, sliceCount, bytes, socketAllowed) {
+        this.allowed(identity, socketAllowed);
+        const m = this.tasks.getBoundLargeArtifactManifest(identity, key);
+        const authority = this.authority(identity, key, socketAllowed);
+        if (this.finishing.has(key))
+            throw new Error('LARGE_TRANSFER_BUSY');
+        if (!Number.isInteger(partIndex) || partIndex < 0 || partIndex >= m.partsSha.length)
+            throw new Error('LARGE_ARTIFACT_PART_DENIED');
+        const partLen = Math.min(large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES, m.sizeBytes - partIndex * large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES);
+        const expectedSlices = partLen > large_artifact_manifest_1.LARGE_ARTIFACT_PART_SLICE_BYTES ? 2 : 1;
+        if (sliceCount !== expectedSlices || !Number.isInteger(sliceIndex) || sliceIndex < 0 || sliceIndex >= sliceCount) {
+            throw new Error('LARGE_ARTIFACT_PART_DENIED');
+        }
+        const expectedLen = sliceCount === 1 ? partLen : (sliceIndex === 0 ? large_artifact_manifest_1.LARGE_ARTIFACT_PART_SLICE_BYTES : partLen - large_artifact_manifest_1.LARGE_ARTIFACT_PART_SLICE_BYTES);
+        if (!(bytes instanceof Uint8Array) || bytes.byteLength !== expectedLen)
+            throw new Error('LARGE_ARTIFACT_PART_DENIED');
+        if (this.storage.putSlice) {
+            await this.storage.putSlice(key, partIndex, sliceIndex, sliceCount, bytes, authority);
+        }
+        else {
+            if (sliceCount !== 1)
+                throw new Error('LARGE_ARTIFACT_SLICE_UNSUPPORTED');
+            await this.storage.put(key, partIndex, bytes, authority);
+        }
+        if (!authority(m))
+            throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+    }
     async verifyLocal(identity, key, socketAllowed) {
         this.allowed(identity, socketAllowed);
         const m = this.tasks.getBoundLargeArtifactManifest(identity, key);
@@ -72,6 +102,62 @@ class LargeArtifactTransferCoordinator {
             receipt.sha256 !== m.sha256 || receipt.status !== 'verified-r2-only')
             throw new Error('LARGE_R2_RECEIPT_DENIED');
         return { key, sizeBytes: m.sizeBytes, sha256: m.sha256, status: 'verified-r2-only' };
+    }
+    async finishAndCommit(identity, key, socketAllowed) {
+        this.allowed(identity, socketAllowed);
+        if (this.tasks.getVerifiedLargeArtifactReceipt) {
+            const replay = this.tasks.getVerifiedLargeArtifactReceipt(identity, key);
+            if (replay) {
+                let cleanupPending = false;
+                try {
+                    if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {
+                        await this.storage.release(key);
+                    }
+                }
+                catch {
+                    cleanupPending = true;
+                }
+                return { receipt: replay, cleanupPending };
+            }
+        }
+        if (!this.tasks.completeVerifiedLargeArtifactTask || !this.artifacts?.publishVerifiedLargeArtifact || !this.storage.readVerifiedPart) {
+            throw new Error('LARGE_R2_PUBLICATION_UNAVAILABLE');
+        }
+        const m = this.tasks.getBoundLargeArtifactManifest(identity, key);
+        const authority = this.authority(identity, key, socketAllowed);
+        if (this.finishing.size > 0)
+            throw new Error('LARGE_TRANSFER_BUSY');
+        this.finishing.add(key);
+        try {
+            let r2Key;
+            if (this.publisher) {
+                await this.publishR2(identity, key, socketAllowed);
+                r2Key = `large-v1/${key}/payload`;
+            }
+            else {
+                await this.verifyLocal(identity, key, socketAllowed);
+            }
+            if (!authority(m))
+                throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+            const meta = await this.artifacts.publishVerifiedLargeArtifact(m, key, index => this.storage.readVerifiedPart(key, index, authority), () => authority(m));
+            if (meta.id !== (0, large_artifact_manifest_1.largeArtifactId)(key))
+                throw new Error('LARGE_R2_RECEIPT_DENIED');
+            if (!authority(m))
+                throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+            const receipt = this.tasks.completeVerifiedLargeArtifactTask(identity, key, m, meta, r2Key);
+            let cleanupPending = false;
+            try {
+                if (this.storage.release)
+                    await this.storage.release(key);
+            }
+            catch {
+                cleanupPending = true;
+            }
+            return { receipt, cleanupPending };
+        }
+        finally {
+            this.finishing.delete(key);
+        }
     }
 }
 exports.LargeArtifactTransferCoordinator = LargeArtifactTransferCoordinator;

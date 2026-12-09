@@ -63,7 +63,7 @@ class CloudflareSqliteStorageAdapter {
         classBOperations INTEGER NOT NULL, updatedAt INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS device_admission (
-        deviceId TEXT PRIMARY KEY, closed INTEGER NOT NULL CHECK(closed IN (0, 1)), revision TEXT NOT NULL, updatedAt INTEGER NOT NULL
+        deviceId TEXT PRIMARY KEY, closed INTEGER NOT NULL CHECK(closed IN (0, 1)), revision TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS kill_switch_state (
         id TEXT PRIMARY KEY, stateJson TEXT NOT NULL, updatedAt INTEGER NOT NULL
@@ -99,6 +99,10 @@ class CloudflareSqliteStorageAdapter {
             this.sql.exec('ALTER TABLE devices ADD COLUMN activeTokenId TEXT');
         }
         catch { }
+        try {
+            this.sql.exec('ALTER TABLE device_admission ADD COLUMN generation INTEGER NOT NULL DEFAULT 0');
+        }
+        catch { }
     }
     getFirstRow(query, ...params) {
         const cursor = this.sql.exec(query, ...params);
@@ -122,15 +126,21 @@ class CloudflareSqliteStorageAdapter {
         }
     }
     getDeviceAdmissionSync(deviceId) {
-        const row = this.sql.exec('SELECT deviceId, closed, revision, updatedAt FROM device_admission WHERE deviceId = ?', deviceId).toArray()[0];
+        const row = this.sql.exec('SELECT deviceId, closed, revision, generation, updatedAt FROM device_admission WHERE deviceId = ?', deviceId).toArray()[0];
         if (!row)
             return undefined;
         if (row.closed !== 0 && row.closed !== 1)
             throw new Error('Invalid durable admission state');
-        return { deviceId: row.deviceId, closed: row.closed === 1, revision: row.revision, updatedAt: row.updatedAt };
+        return {
+            deviceId: row.deviceId,
+            closed: row.closed === 1,
+            revision: row.revision,
+            generation: typeof row.generation === 'number' && Number.isSafeInteger(row.generation) && row.generation >= 0 ? row.generation : 0,
+            updatedAt: row.updatedAt
+        };
     }
     saveDeviceAdmissionSync(state) {
-        this.sql.exec('INSERT OR REPLACE INTO device_admission (deviceId, closed, revision, updatedAt) VALUES (?, ?, ?, ?)', state.deviceId, state.closed ? 1 : 0, state.revision, state.updatedAt);
+        this.sql.exec('INSERT OR REPLACE INTO device_admission (deviceId, closed, revision, generation, updatedAt) VALUES (?, ?, ?, ?, ?)', state.deviceId, state.closed ? 1 : 0, state.revision, state.generation ?? 0, state.updatedAt);
     }
     getTaskSync(taskId) {
         const row = this.getFirstRow('SELECT * FROM tasks WHERE taskId = ?', taskId);

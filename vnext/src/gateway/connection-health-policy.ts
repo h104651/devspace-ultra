@@ -6,6 +6,7 @@
  */
 
 import { createHash, timingSafeEqual } from 'crypto';
+import type { RunnerInventorySummary } from '../local-agent/runner-inventory';
 
 export const HEARTBEAT_INTERVAL_MS = 15_000; // 15 seconds agent heartbeat frequency
 export const HEARTBEAT_TTL_MS = 45_000;      // 45 seconds timeout (3x interval, accommodates network jitter and 2 missed heartbeats)
@@ -15,6 +16,10 @@ export interface AgentSessionAttachment {
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
   supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
+  supportsGitNetwork?: boolean;
+  runnerInventory?: RunnerInventorySummary;
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
@@ -34,6 +39,10 @@ export interface AgentSessionInfo {
   supportsAttemptFencing?: boolean;
   supportsExecutionCancellation?: boolean;
   supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
+  supportsGitNetwork?: boolean;
+  runnerInventory?: RunnerInventorySummary;
   executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;

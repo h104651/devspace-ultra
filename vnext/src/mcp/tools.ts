@@ -846,3 +846,17 @@ export const STAGED_GIT_WRITE_TOOL: McpToolDefinition = {
         additionalProperties: false
     }
 };
+
+export const STAGED_GIT_NETWORK_TOOL: McpToolDefinition = {
+    name: 'local_git_network',
+    description: 'Submit an explicitly approved, pinned HTTPS Git fetch, fast-forward pull, or fast-forward CAS push to a dedicated isolated Windows network broker. No force push, unapproved branch, or caller credentials.',
+    inputSchema: {
+        type: 'object',
+        properties: {
+            targetDeviceId: { type: 'string' }, clientRequestId: { type: 'string' },
+            intent: { type: 'object', description: 'Exact intent: projectId, operation (git_fetch|git_pull_ff|git_push), remoteId, approved feature branch, expectedLocalHead, expectedRemoteHead.' }
+        },
+        required: ['targetDeviceId', 'clientRequestId', 'intent'],
+        additionalProperties: false
+    }
+};
