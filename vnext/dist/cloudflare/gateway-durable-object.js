@@ -165,7 +165,7 @@ class GatewayDurableObject {
             const publisher = typeof env.ARTIFACTS_R2.head === 'function'
                 ? new large_artifact_publication_1.R2LargeArtifactPublisher(env.ARTIFACTS_R2, r2Guard, fixedLengthStream)
                 : undefined;
-            this.largeArtifactTransfer = new large_artifact_coordinator_1.LargeArtifactTransferCoordinator(this.taskStore, this.sqliteLargeReceiver, identity => this.largeArtifactSessionAllowed(identity), publisher, this.artifactStore);
+            this.largeArtifactTransfer = new large_artifact_coordinator_1.LargeArtifactTransferCoordinator(this.taskStore, this.sqliteLargeReceiver, identity => this.largeArtifactSessionAllowed(identity), publisher, this.artifactStore, artifactId => this.storage.isArtifactR2CleanedSync(artifactId));
         }
         this.kaggleBackend = new backend_1.KaggleBackend(this.taskStore, this.artifactStore, this.kaggleHttpClient, undefined, DEFAULT_KAGGLE_POLL_MS, { schedule: (taskId, kernelSlug, delayMs) => this.scheduleKagglePoll(taskId, kernelSlug, delayMs) });
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);

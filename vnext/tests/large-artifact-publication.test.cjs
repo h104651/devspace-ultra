@@ -29,5 +29,6 @@ await test(async()=>{const y=setup();y.controls.failPut=true;await assert.reject
 await test(async()=>{const y=setup();y.controls.conflict=true;await assert.rejects(y.run(),/CONDITIONAL_CONFLICT|ABORTED/);assert.equal(y.stats().putReservations,1)});
 await test(async()=>{const y=setup();await assert.rejects(y.run({read:async i=>{if(i===2)y.controls.live=false;return f.part(i)}}),/FENCED|ABORTED/);assert.equal(y.stats().putReservations,1)});
 await test(async()=>{const y=setup(fixture(20*P));const r=await y.run();assert.equal(r.sizeBytes,20*P);assert.equal(y.stats().maxChunk,P)});
+await test(async()=>{const y=setup();await y.run();const b1=y.stats().getReservations;const vr=await y.make().verifyPublished(f.m,()=>true);assert.equal(vr.sha256,f.m.sha256);assert.ok(y.stats().getReservations>b1);y.controls.corrupt=true;await assert.rejects(y.make().verifyPublished(f.m,()=>true),/READBACK_INTEGRITY/);y.controls.corrupt=false});
 console.log('LARGE_R2_PUBLICATION PASS',n,'(mock R2 and quota, real stream and SHA-256, max 20 MiB)');
 })().catch(e=>{console.error(e);process.exitCode=1});

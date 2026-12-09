@@ -16,6 +16,50 @@ class R2LargeArtifactPublisher {
         this.quota = quota;
         this.fixedStream = fixedStream;
     }
+    async verifyHeadAndReadback(m, key, objectKey, head, authority) {
+        requireOk(head, 'LARGE_R2_OBJECT_MISSING');
+        requireOk(head.size === m.sizeBytes && typeof head.etag === 'string' && head.etag.length > 0 &&
+            head.customMetadata?.transferKey === key && head.customMetadata?.sha256 === m.sha256, 'LARGE_R2_OBJECT_CONFLICT');
+        const total = (0, crypto_1.createHash)('sha256');
+        for (let i = 0; i < m.partsSha.length; i++) {
+            const offset = i * large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES, length = Math.min(large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES, m.sizeBytes - offset);
+            authority();
+            await this.quota.reserveGet();
+            authority();
+            const obj = await this.bucket.get(objectKey, { range: { offset, length }, onlyIf: { etagMatches: head.etag } });
+            authority();
+            requireOk(obj && obj.etag === head.etag && obj.size === m.sizeBytes && obj.range?.offset === offset && obj.range?.length === length &&
+                typeof obj.arrayBuffer === 'function', 'LARGE_R2_READBACK_MISSING');
+            const b = new Uint8Array(await obj.arrayBuffer());
+            authority();
+            requireOk(b.byteLength === length && digest(b) === m.partsSha[i], 'LARGE_R2_READBACK_INTEGRITY');
+            total.update(b);
+        }
+        requireOk(total.digest('hex') === m.sha256, 'LARGE_R2_PAYLOAD_INTEGRITY');
+        authority();
+        return { key, sizeBytes: m.sizeBytes, sha256: m.sha256, status: 'verified-r2-only' };
+    }
+    async verifyPublished(input, allowed) {
+        requireOk(!this.busy, 'LARGE_PUBLICATION_BUSY');
+        this.busy = true;
+        try {
+            const m = (0, large_artifact_manifest_1.normalizeLargeArtifactManifest)(input), key = (0, large_artifact_manifest_1.largeArtifactTransferKey)(m);
+            this.quota.assertDurableReady();
+            const limit = Math.min(20 * 1024 * 1024, this.quota.getLimits().maxSingleArtifactBytes);
+            requireOk(Number.isSafeInteger(limit) && m.sizeBytes <= limit, 'LARGE_R2_LOGICAL_LIMIT');
+            const objectKey = 'large-v1/' + key + '/payload';
+            const authority = () => { this.quota.assertDurableReady(); requireOk(allowed() === true, 'LARGE_ARTIFACT_ATTEMPT_FENCED'); };
+            authority();
+            await this.quota.reserveGet();
+            authority();
+            const head = await this.bucket.head(objectKey);
+            authority();
+            return await this.verifyHeadAndReadback(m, key, objectKey, head, authority);
+        }
+        finally {
+            this.busy = false;
+        }
+    }
     async publish(input, localReceipt, readPart, allowed) {
         requireOk(!this.busy, 'LARGE_PUBLICATION_BUSY');
         this.busy = true;
@@ -92,27 +136,8 @@ class R2LargeArtifactPublisher {
                 authority();
                 head = await getHead();
             }
-            requireOk(head && head.size === m.sizeBytes && typeof head.etag === 'string' && head.etag.length > 0 &&
-                head.customMetadata?.transferKey === key && head.customMetadata?.sha256 === m.sha256, 'LARGE_R2_OBJECT_CONFLICT');
-            const total = (0, crypto_1.createHash)('sha256');
-            for (let i = 0; i < m.partsSha.length; i++) {
-                const offset = i * large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES, length = Math.min(large_artifact_manifest_1.LARGE_ARTIFACT_PART_BYTES, m.sizeBytes - offset);
-                authority();
-                await this.quota.reserveGet();
-                authority();
-                const obj = await this.bucket.get(objectKey, { range: { offset, length }, onlyIf: { etagMatches: head.etag } });
-                authority();
-                requireOk(obj && obj.etag === head.etag && obj.size === m.sizeBytes && obj.range?.offset === offset && obj.range?.length === length &&
-                    typeof obj.arrayBuffer === 'function', 'LARGE_R2_READBACK_MISSING');
-                const b = new Uint8Array(await obj.arrayBuffer());
-                authority();
-                requireOk(b.byteLength === length && digest(b) === m.partsSha[i], 'LARGE_R2_READBACK_INTEGRITY');
-                total.update(b);
-            }
-            requireOk(total.digest('hex') === m.sha256, 'LARGE_R2_PAYLOAD_INTEGRITY');
-            authority();
             // No task success, public artifact ID, or cleanup permission yet.
-            return { key, sizeBytes: m.sizeBytes, sha256: m.sha256, status: 'verified-r2-only' };
+            return await this.verifyHeadAndReadback(m, key, objectKey, head, authority);
         }
         finally {
             this.busy = false;

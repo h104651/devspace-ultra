@@ -279,8 +279,12 @@ class LocalAgentClient {
     capabilityAllowedByRunners(cap) {
         if (!this.runnerManager)
             return true;
+        const now = Date.now();
         const runners = this.runnerManager.getInventory().runners;
-        return runners.some(r => r.securityStatus === 'ADMITTED' && r.capabilities.includes(cap));
+        return runners.some(r => r.securityStatus === 'ADMITTED' &&
+            r.negativeSecurityAccepted === true &&
+            (0, runner_inventory_1.isRunnerSecurityEvidenceFresh)(r.securityEvidence, now) &&
+            r.capabilities.includes(cap));
     }
     currentExecutionCapabilities(capabilities) {
         const executionPolicyReadable = !this.executorConfig.projectsConfigFile || !!this.executorConfig.projectRegistry ||
@@ -847,22 +851,66 @@ class LocalAgentClient {
                     if (!this.runnerManager) {
                         throw new Error('RUNNER_SECURITY_GATE_BLOCKED: RunnerManager required for runner-gated execution.');
                     }
+                    if (revision !== this.runnerManager.getPolicyRevision()) {
+                        throw new Error('RUNNER_POLICY_REVISION_MISMATCH: Active runner inventory does not match execution policy revision.');
+                    }
+                    const requiresStrictGit = task.capability === 'local:git_write' || task.capability === 'local:git_network' || task.capability === 'local:git_read';
+                    if (requiresStrictGit && runnerPolicy?.requiredTier && runnerPolicy.requiredTier !== 'strict_appcontainer') {
+                        throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Git execution requires strict_appcontainer isolation.');
+                    }
+                    if (runnerPolicy?.requireFullSecuritySandbox === true && runnerPolicy?.requiredTier && runnerPolicy.requiredTier !== 'strict_appcontainer') {
+                        throw new Error('RUNNER_FULL_SANDBOX_REQUIRED: Full security sandbox requires strict_appcontainer tier.');
+                    }
+                    if (runnerPolicy?.allowCompatibility === true && runnerPolicy?.requiredTier !== 'compatibility_runner') {
+                        throw new Error('RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED: Compatibility authorization requires explicit requiredTier=compatibility_runner.');
+                    }
+                    if (runnerPolicy?.requiredTier === 'compatibility_runner' && runnerPolicy?.allowCompatibility !== true) {
+                        throw new Error('RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED: Compatibility tier requires independent allowCompatibility authorization.');
+                    }
+                    const requiredTier = requiresStrictGit
+                        ? 'strict_appcontainer'
+                        : (runnerPolicy?.requiredTier ?? 'strict_appcontainer');
                     const selected = this.runnerManager.selectRunner({
                         capability: task.capability,
                         expectedPolicyRevision: revision,
-                        ...(runnerPolicy?.requiredTier ? { requiredTier: runnerPolicy.requiredTier } : {}),
-                        ...(runnerPolicy?.requireFullSecuritySandbox === true ? { requireFullSecuritySandbox: true } : {}),
+                        requiredTier,
+                        ...((runnerPolicy?.requireFullSecuritySandbox === true || requiredTier === 'strict_appcontainer') ? { requireFullSecuritySandbox: true } : {}),
                         ...(runnerPolicy?.allowCompatibility === true ? { allowCompatibility: true } : {})
                     });
-                    if (selected.runner.securityStatus !== 'ADMITTED' || selected.policyRevision !== revision || selected.fallbackUsed !== false) {
+                    if (selected.runner.securityStatus !== 'ADMITTED' || selected.policyRevision !== revision ||
+                        selected.fallbackUsed !== false || selected.runner.tier !== requiredTier) {
                         throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Selected runner is not admitted for this policy revision.');
                     }
-                    const selectedJobRunnerPath = selected.executablePath || this.executorConfig.windowsJobRunnerPath;
+                    const selectedJobRunnerPath = selected.executablePath;
+                    if (!selectedJobRunnerPath || !selected.runner.executableSha256) {
+                        throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Selected runner is missing a verified native executable.');
+                    }
+                    const liveExec = (0, runner_inventory_1.inspectRunnerExecutable)(selectedJobRunnerPath);
+                    if (!liveExec.valid || liveExec.sha256 !== selected.runner.executableSha256) {
+                        throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Selected runner executable digest mismatch.');
+                    }
+                    if (this.executorConfig.windowsJobRunnerPath) {
+                        let matchesConfiguredPath = false;
+                        try {
+                            matchesConfiguredPath = fs.realpathSync(this.executorConfig.windowsJobRunnerPath) === fs.realpathSync(selectedJobRunnerPath);
+                        }
+                        catch {
+                            matchesConfiguredPath = false;
+                        }
+                        if (!matchesConfiguredPath) {
+                            throw new Error('RUNNER_NATIVE_BINDING_MISMATCH: Selected runner executable does not match configured native binding.');
+                        }
+                    }
                     const selectedAppContainerSid = selected.runner.tier === 'strict_appcontainer'
-                        ? (selected.runner.appContainerSid || this.executorConfig.windowsAppContainerSid)
+                        ? selected.runner.appContainerSid
                         : undefined;
-                    if (selected.runner.tier === 'strict_appcontainer' && !selectedAppContainerSid) {
-                        throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Strict AppContainer runner requires verified AppContainer SID.');
+                    if (selected.runner.tier === 'strict_appcontainer') {
+                        if (!selectedAppContainerSid) {
+                            throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Strict AppContainer runner requires verified AppContainer SID.');
+                        }
+                        if (this.executorConfig.windowsAppContainerSid && this.executorConfig.windowsAppContainerSid !== selectedAppContainerSid) {
+                            throw new Error('RUNNER_NATIVE_BINDING_MISMATCH: Selected runner AppContainer SID does not match configured native binding.');
+                        }
                     }
                     activeExecutor = new task_executor_1.TaskExecutor({
                         ...this.executorConfig,

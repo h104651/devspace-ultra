@@ -1159,6 +1159,26 @@ export class TaskStore {
       return { ...receipt, artifactIds: [...receipt.artifactIds] };
   }
 
+  public getVerifiedLargeArtifactManifest(identity: ArtifactAttemptIdentity, key: string): LargeArtifactManifest | undefined {
+      const receipt = this.getVerifiedLargeArtifactReceipt(identity, key);
+      if (!receipt) return undefined;
+      const raw = this.getTask(identity.taskId)?.metadata?.artifactTransfer?.manifest;
+      if (!raw) return undefined;
+      try {
+          const manifest = normalizeLargeArtifactManifest(raw);
+          if (largeArtifactTransferKey(manifest) !== key ||
+              manifest.taskId !== identity.taskId || manifest.deviceId !== identity.deviceId ||
+              manifest.sessionId !== identity.sessionId || manifest.attemptId !== identity.attemptId ||
+              manifest.policyRevision !== identity.policyRevision ||
+              manifest.sizeBytes !== receipt.sizeBytes || manifest.sha256 !== receipt.sha256) {
+              return undefined;
+          }
+          return manifest;
+      } catch {
+          return undefined;
+      }
+  }
+
   // Explicit terminal receipt, including same-attempt replay after a lost ACK.
   public completeStagedGitWrite(taskId: string, result: any, deviceId: string, sessionId: string, policyRevision?: string, attemptId?: string): boolean {
       const task = this.getTask(taskId);

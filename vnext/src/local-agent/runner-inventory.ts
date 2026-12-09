@@ -9,11 +9,16 @@ export type RunnerSecurityStatus = 'ADMITTED' | 'BLOCKED';
 export type RunnerVerifiedIsolation = 'appcontainer_job' | 'job_object' | 'compat_job_object';
 
 export interface RunnerSecurityEvidence {
+  reportPath?: string;
   reportSha256: string;
   executableSha256: string;
   policyFingerprint: string;
   acceptedAt: number;
+  expiresAt?: number;
   verifiedIsolation: RunnerVerifiedIsolation;
+  appContainerSid?: string;
+  overallStatus?: 'PASS';
+  negativeSecurityVerified?: boolean;
 }
 
 export interface RunnerToolchainEntry {
@@ -67,6 +72,9 @@ export interface RunnerInventorySummary {
 
 const APP_CONTAINER_SID_RE = /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+export const DEFAULT_MAX_EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const MAX_EVIDENCE_CLOCK_SKEW_MS = 60_000;
+const MAX_REPORT_FILE_BYTES = 512 * 1024;
 
 export function expectedIsolationForTier(tier: RunnerIsolationTier): RunnerVerifiedIsolation {
   if (tier === 'strict_appcontainer') return 'appcontainer_job';
@@ -140,28 +148,237 @@ export function inspectRunnerExecutable(filePath: string | undefined): {
   }
 }
 
+export function isRunnerSecurityEvidenceFresh(
+  evidence: Pick<RunnerSecurityEvidence, 'acceptedAt' | 'expiresAt'> | undefined,
+  now = Date.now(),
+  maxEvidenceAgeMs = DEFAULT_MAX_EVIDENCE_AGE_MS
+): boolean {
+  if (!evidence) return false;
+  if (typeof evidence.acceptedAt !== 'number' || !Number.isSafeInteger(evidence.acceptedAt) || evidence.acceptedAt <= 0) {
+    return false;
+  }
+  if (evidence.acceptedAt > now + MAX_EVIDENCE_CLOCK_SKEW_MS) return false;
+  if (!Number.isFinite(maxEvidenceAgeMs) || maxEvidenceAgeMs <= 0 || now - evidence.acceptedAt > maxEvidenceAgeMs) {
+    return false;
+  }
+  if (evidence.expiresAt !== undefined) {
+    if (typeof evidence.expiresAt !== 'number' || !Number.isSafeInteger(evidence.expiresAt) ||
+        evidence.expiresAt <= evidence.acceptedAt || evidence.expiresAt <= now) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isWithinTrustedDirs(realFilePath: string, trustedReportDirs: readonly string[]): boolean {
+  return trustedReportDirs.some(dir => {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
+    try {
+      const realDir = fs.realpathSync(dir);
+      const rel = path.relative(realDir, realFilePath);
+      return rel !== '' && !rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel);
+    } catch {
+      return false;
+    }
+  });
+}
+
 function isValidSecurityEvidence(
   evidence: unknown,
   tier: RunnerIsolationTier,
   executableSha256?: string,
-  expectedPolicyFingerprint?: string
-): evidence is RunnerSecurityEvidence {
-  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return false;
+  expectedPolicyFingerprint?: string,
+  options?: {
+    requireLocalReport?: boolean;
+    executablePath?: string;
+    cpuArchitecture?: CpuArchitecture;
+    appContainerSid?: string;
+    trustedReportDirs?: readonly string[];
+    maxEvidenceAgeMs?: number;
+    now?: number;
+  }
+): { valid: boolean; reason?: string; evidence?: RunnerSecurityEvidence } {
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
+  }
   const ev = evidence as any;
-  if (typeof ev.reportSha256 !== 'string' || !SHA256_HEX_RE.test(ev.reportSha256)) return false;
-  if (typeof ev.executableSha256 !== 'string' || !SHA256_HEX_RE.test(ev.executableSha256)) return false;
-  if (executableSha256 && ev.executableSha256 !== executableSha256) return false;
-  if (typeof ev.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(ev.policyFingerprint)) return false;
-  if (expectedPolicyFingerprint && ev.policyFingerprint !== expectedPolicyFingerprint) return false;
-  if (typeof ev.acceptedAt !== 'number' || !Number.isSafeInteger(ev.acceptedAt) || ev.acceptedAt <= 0) return false;
-  if (ev.verifiedIsolation !== expectedIsolationForTier(tier)) return false;
-  return true;
+  if (typeof ev.reportSha256 !== 'string' || !SHA256_HEX_RE.test(ev.reportSha256)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
+  }
+  if (typeof ev.executableSha256 !== 'string' || !SHA256_HEX_RE.test(ev.executableSha256)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
+  }
+  if (!executableSha256 || ev.executableSha256 !== executableSha256) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_DIGEST_MISMATCH' };
+  }
+  if (typeof ev.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(ev.policyFingerprint)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
+  }
+  if (expectedPolicyFingerprint !== undefined && ev.policyFingerprint !== expectedPolicyFingerprint) {
+    return { valid: false, reason: 'RUNNER_POLICY_FINGERPRINT_MISMATCH' };
+  }
+  if (ev.verifiedIsolation !== expectedIsolationForTier(tier)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_ISOLATION_MISMATCH' };
+  }
+  const now = options?.now ?? Date.now();
+  const maxAge = options?.maxEvidenceAgeMs ?? DEFAULT_MAX_EVIDENCE_AGE_MS;
+  if (!isRunnerSecurityEvidenceFresh(ev, now, maxAge)) {
+    return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_EXPIRED' };
+  }
+  if (tier === 'strict_appcontainer') {
+    if (typeof ev.appContainerSid !== 'string' || !APP_CONTAINER_SID_RE.test(ev.appContainerSid) ||
+        !options?.appContainerSid || ev.appContainerSid !== options.appContainerSid) {
+      return { valid: false, reason: 'RUNNER_SECURITY_SID_MISMATCH' };
+    }
+  } else if (ev.appContainerSid !== undefined) {
+    return { valid: false, reason: 'RUNNER_SECURITY_SID_CONTRADICTORY' };
+  }
+
+  if (options?.requireLocalReport) {
+    if (typeof ev.reportPath !== 'string' || !path.isAbsolute(ev.reportPath)) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_MISSING' };
+    }
+    let realReportPath: string;
+    let rawBytes: Buffer;
+    try {
+      const stat = fs.lstatSync(ev.reportPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+          stat.size <= 0 || stat.size > MAX_REPORT_FILE_BYTES) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
+      }
+      realReportPath = fs.realpathSync(ev.reportPath);
+      if (path.relative(path.resolve(ev.reportPath), realReportPath) !== '') {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
+      }
+      if (options.trustedReportDirs && options.trustedReportDirs.length > 0 &&
+          !isWithinTrustedDirs(realReportPath, options.trustedReportDirs)) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_UNTRUSTED' };
+      }
+      rawBytes = fs.readFileSync(realReportPath);
+      if (rawBytes.byteLength !== stat.size) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
+      }
+    } catch {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_MISSING' };
+    }
+
+    const actualReportSha = crypto.createHash('sha256').update(rawBytes).digest('hex');
+    if (actualReportSha !== ev.reportSha256) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_TAMPERED' };
+    }
+
+    let report: any;
+    try {
+      report = JSON.parse(rawBytes.toString('utf8'));
+    } catch {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
+    }
+    if (!report || typeof report !== 'object' || Array.isArray(report) || report.schemaVersion !== 1) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
+    }
+    if (report.overallStatus !== 'PASS') {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+    }
+    if (report.counts !== undefined) {
+      if (!report.counts || typeof report.counts !== 'object' || Array.isArray(report.counts) ||
+          report.counts.FAIL !== 0 || report.counts.BLOCKED !== 0 ||
+          typeof report.counts.PASS !== 'number' || report.counts.PASS <= 0) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+      }
+    }
+    if (report.items !== undefined) {
+      if (!Array.isArray(report.items) || report.items.length === 0 ||
+          !report.items.every((item: any) => item && typeof item === 'object' && item.status === 'PASS')) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+      }
+    }
+    if (report.negativeSecurityAccepted !== true) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+    }
+    if (report.negativeSecurityTestsFailed !== undefined && report.negativeSecurityTestsFailed !== 0) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+    }
+    if (report.negativeSecurityTestsPassed !== undefined &&
+        (!Number.isSafeInteger(report.negativeSecurityTestsPassed) || report.negativeSecurityTestsPassed < 1)) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+    }
+    if (report.executableSha256 !== executableSha256) {
+      return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_DIGEST_MISMATCH' };
+    }
+    if (report.executablePath !== undefined) {
+      try {
+        if (typeof report.executablePath !== 'string' || !options.executablePath ||
+            path.relative(fs.realpathSync(report.executablePath), fs.realpathSync(options.executablePath)) !== '') {
+          return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+        }
+      } catch {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+      }
+    }
+    if (report.verifiedIsolation !== expectedIsolationForTier(tier)) {
+      return { valid: false, reason: 'RUNNER_SECURITY_ISOLATION_MISMATCH' };
+    }
+    if (report.tier !== undefined && report.tier !== tier) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+    }
+    const reportArch = report.cpuArchitecture ?? report.arch;
+    if (reportArch !== undefined && normalizeCpuArchitecture(String(reportArch)) !== options.cpuArchitecture) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+    }
+    if (typeof report.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(report.policyFingerprint) ||
+        report.policyFingerprint !== ev.policyFingerprint) {
+      return { valid: false, reason: 'RUNNER_POLICY_FINGERPRINT_MISMATCH' };
+    }
+    if (report.acceptedAt !== ev.acceptedAt) {
+      return { valid: false, reason: 'RUNNER_SECURITY_REPORT_MISMATCH' };
+    }
+    if (report.expiresAt !== undefined || ev.expiresAt !== undefined) {
+      if (typeof report.expiresAt !== 'number' || typeof ev.expiresAt !== 'number' ||
+          report.expiresAt !== ev.expiresAt || !isRunnerSecurityEvidenceFresh({ acceptedAt: report.acceptedAt, expiresAt: report.expiresAt }, now, maxAge)) {
+        return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_EXPIRED' };
+      }
+    }
+    if (tier === 'strict_appcontainer') {
+      if (typeof report.appContainerSid !== 'string' || report.appContainerSid !== options.appContainerSid) {
+        return { valid: false, reason: 'RUNNER_SECURITY_SID_MISMATCH' };
+      }
+      if (report.isFullSecuritySandbox !== undefined && report.isFullSecuritySandbox !== true) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+      }
+    } else {
+      if (report.appContainerSid !== undefined || report.isFullSecuritySandbox === true) {
+        return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
+      }
+    }
+  } else {
+    if (ev.overallStatus !== 'PASS' || ev.negativeSecurityVerified !== true) {
+      return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
+    }
+  }
+
+  const sanitized: RunnerSecurityEvidence = Object.freeze({
+    reportSha256: ev.reportSha256,
+    executableSha256: ev.executableSha256,
+    policyFingerprint: ev.policyFingerprint,
+    acceptedAt: ev.acceptedAt,
+    ...(ev.expiresAt !== undefined ? { expiresAt: ev.expiresAt } : {}),
+    verifiedIsolation: ev.verifiedIsolation,
+    ...(tier === 'strict_appcontainer' && ev.appContainerSid ? { appContainerSid: ev.appContainerSid } : {}),
+    overallStatus: 'PASS' as const,
+    negativeSecurityVerified: true
+  });
+  return { valid: true, evidence: sanitized };
 }
 
 export function classifyRunnerDescriptor(
   input: RunnerRegistrationInput,
   hostArch: CpuArchitecture = normalizeCpuArchitecture(os.arch()),
-  options?: { expectedPolicyFingerprint?: string }
+  options?: {
+    expectedPolicyFingerprint?: string;
+    trustedReportDirs?: readonly string[];
+    maxEvidenceAgeMs?: number;
+    now?: number;
+  }
 ): RunnerDescriptor {
   if (!input || typeof input.runnerId !== 'string' || !/^[A-Za-z0-9_.:-]{1,64}$/.test(input.runnerId)) {
     throw new Error('RUNNER_DESCRIPTOR_INVALID');
@@ -189,12 +406,22 @@ export function classifyRunnerDescriptor(
   const compatibilityAuthorized = input.compatibilityAuthorized === true;
   const negativeSecurityAccepted = input.negativeSecurityAccepted === true;
   const validSid = typeof input.appContainerSid === 'string' && APP_CONTAINER_SID_RE.test(input.appContainerSid);
-  const evidenceValid = isValidSecurityEvidence(
+  const evidenceCheck = isValidSecurityEvidence(
     input.securityEvidence,
     input.tier,
     execProbe.sha256,
-    options?.expectedPolicyFingerprint
+    options?.expectedPolicyFingerprint,
+    {
+      requireLocalReport: true,
+      executablePath: input.executablePath,
+      cpuArchitecture,
+      appContainerSid: validSid ? input.appContainerSid : undefined,
+      trustedReportDirs: options?.trustedReportDirs,
+      maxEvidenceAgeMs: options?.maxEvidenceAgeMs,
+      now: options?.now
+    }
   );
+  const evidenceValid = evidenceCheck.valid;
 
   let securityStatus: RunnerSecurityStatus = 'ADMITTED';
   let blockReason: string | undefined = input.blockReason;
@@ -250,7 +477,7 @@ export function classifyRunnerDescriptor(
     blockReason = blockReason || 'RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED';
   } else if (!evidenceValid) {
     securityStatus = 'BLOCKED';
-    blockReason = blockReason || 'RUNNER_SECURITY_EVIDENCE_REQUIRED';
+    blockReason = blockReason || evidenceCheck.reason || 'RUNNER_SECURITY_EVIDENCE_REQUIRED';
   }
 
   if (blockReason && securityStatus === 'ADMITTED') {
@@ -263,15 +490,7 @@ export function classifyRunnerDescriptor(
     isFullSecuritySandbox = false;
   }
 
-  const sanitizedEvidence = evidenceValid
-    ? Object.freeze({
-        reportSha256: input.securityEvidence!.reportSha256,
-        executableSha256: input.securityEvidence!.executableSha256,
-        policyFingerprint: input.securityEvidence!.policyFingerprint,
-        acceptedAt: input.securityEvidence!.acceptedAt,
-        verifiedIsolation: input.securityEvidence!.verifiedIsolation
-      })
-    : undefined;
+  const sanitizedEvidence = evidenceValid ? evidenceCheck.evidence : undefined;
 
   return Object.freeze({
     runnerId: input.runnerId,
@@ -323,12 +542,20 @@ export function buildRunnerInventory(options: {
   runners: readonly RunnerRegistrationInput[];
   toolchains?: Record<string, RunnerToolchainEntry>;
   externalPolicyFingerprint?: string;
+  trustedReportDirs?: readonly string[];
+  maxEvidenceAgeMs?: number;
+  now?: number;
 }): RunnerInventorySummary {
   const hostArchitecture = options.hostArchitecture || normalizeCpuArchitecture(os.arch());
-  const expectedPolicyFingerprint = options.externalPolicyFingerprint && SHA256_HEX_RE.test(options.externalPolicyFingerprint)
-    ? options.externalPolicyFingerprint
+  const expectedPolicyFingerprint = options.externalPolicyFingerprint !== undefined
+    ? (SHA256_HEX_RE.test(options.externalPolicyFingerprint) ? options.externalPolicyFingerprint : '__INVALID_POLICY_FINGERPRINT__')
     : undefined;
-  const runners = Object.freeze(options.runners.map(r => classifyRunnerDescriptor(r, hostArchitecture, { expectedPolicyFingerprint })));
+  const runners = Object.freeze(options.runners.map(r => classifyRunnerDescriptor(r, hostArchitecture, {
+    expectedPolicyFingerprint,
+    trustedReportDirs: options.trustedReportDirs,
+    maxEvidenceAgeMs: options.maxEvidenceAgeMs,
+    now: options.now
+  })));
   const toolchains: Record<string, RunnerToolchainEntry> = {};
   for (const [k, v] of Object.entries(options.toolchains || {})) {
     toolchains[k] = Object.freeze({
@@ -376,7 +603,14 @@ export function sanitizeRunnerInventory(input: unknown): RunnerInventorySummary 
     const jobObjectEnforced = r.jobObjectEnforced === true;
     const compatibilityAuthorized = r.compatibilityAuthorized === true;
     const accepted = r.negativeSecurityAccepted === true;
-    const evidenceValid = !!executableSha256 && isValidSecurityEvidence(r.securityEvidence, r.tier, executableSha256);
+    const evidenceCheck = executableSha256
+      ? isValidSecurityEvidence(r.securityEvidence, r.tier, executableSha256, undefined, {
+          requireLocalReport: false,
+          cpuArchitecture: cpuArch,
+          appContainerSid: validSid ? r.appContainerSid : undefined
+        })
+      : { valid: false, reason: 'RUNNER_EXECUTABLE_UNVERIFIED' };
+    const evidenceValid = evidenceCheck.valid;
 
     // Gateway Inventory defense: prevent contradictory or incomplete ADMITTED / isFullSecuritySandbox claims.
     let status: RunnerSecurityStatus = r.securityStatus;
@@ -391,7 +625,7 @@ export function sanitizeRunnerInventory(input: unknown): RunnerInventorySummary 
     if (!executableSha256) claimContradictions.push('RUNNER_EXECUTABLE_UNVERIFIED');
     if (!jobObjectEnforced) claimContradictions.push('RUNNER_JOB_OBJECT_REQUIRED');
     if (!accepted) claimContradictions.push('RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED');
-    if (!evidenceValid) claimContradictions.push('RUNNER_SECURITY_EVIDENCE_REQUIRED');
+    if (!evidenceValid) claimContradictions.push(evidenceCheck.reason || 'RUNNER_SECURITY_EVIDENCE_REQUIRED');
     if (r.tier === 'strict_appcontainer') {
       if (!validSid) claimContradictions.push('RUNNER_APPCONTAINER_SID_MISSING');
       if (hostArchitecture === 'arm64' && cpuArch !== 'arm64') claimContradictions.push('RUNNER_STRICT_APPCONTAINER_REQUIRES_ARM64_NATIVE');
@@ -415,15 +649,7 @@ export function sanitizeRunnerInventory(input: unknown): RunnerInventorySummary 
       isFullSandbox = true;
     }
 
-    const sanitizedEvidence = evidenceValid
-      ? Object.freeze({
-          reportSha256: r.securityEvidence.reportSha256,
-          executableSha256: r.securityEvidence.executableSha256,
-          policyFingerprint: r.securityEvidence.policyFingerprint,
-          acceptedAt: r.securityEvidence.acceptedAt,
-          verifiedIsolation: r.securityEvidence.verifiedIsolation
-        })
-      : undefined;
+    const sanitizedEvidence = evidenceValid ? evidenceCheck.evidence : undefined;
 
     runners.push(Object.freeze({
       runnerId: r.runnerId,

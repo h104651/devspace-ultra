@@ -189,7 +189,8 @@ export class GatewayDurableObject {
         this.sqliteLargeReceiver,
         identity => this.largeArtifactSessionAllowed(identity),
         publisher,
-        this.artifactStore
+        this.artifactStore,
+        artifactId => this.storage.isArtifactR2CleanedSync(artifactId)
       );
     }
 

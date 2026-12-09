@@ -70,6 +70,12 @@ function normalizeStagedToolchainRules(input) {
         if (raw.requireFullSecuritySandbox === true && raw.requiredTier && raw.requiredTier !== 'strict_appcontainer') {
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         }
+        if (raw.allowCompatibility === true && raw.requiredTier !== 'compatibility_runner') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.requiredTier === 'compatibility_runner' && raw.allowCompatibility !== true) {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
         const request = parseStagedToolchainRequest({ targetDeviceId: raw.targetDeviceId, clientRequestId: 'config',
             projectId: raw.projectId, profileId: raw.profileId });
         const key = JSON.stringify([raw.actorId, request.targetDeviceId, request.projectId, request.profileId]);
@@ -83,8 +89,11 @@ function normalizeStagedToolchainRules(input) {
         if (raw.maxArtifactBytes !== undefined && raw.artifactMode !== 'large-v1') {
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         }
+        const normalizedRequiredTier = raw.requiredTier !== undefined
+            ? raw.requiredTier
+            : (raw.requireFullSecuritySandbox === true ? 'strict_appcontainer' : undefined);
         const runnerPolicyFields = {
-            ...(raw.requiredTier !== undefined ? { requiredTier: raw.requiredTier } : {}),
+            ...(normalizedRequiredTier !== undefined ? { requiredTier: normalizedRequiredTier } : {}),
             ...(raw.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: raw.requireFullSecuritySandbox } : {}),
             ...(raw.allowCompatibility !== undefined ? { allowCompatibility: raw.allowCompatibility } : {})
         };

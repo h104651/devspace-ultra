@@ -75,12 +75,22 @@ export class TaskRouter {
       if (typeof inv.policyRevision !== 'string' || inv.policyRevision !== agent.executionPolicyRevision || !Array.isArray(inv.runners)) {
           return false;
       }
+      const effectiveTier: RunnerIsolationTier = policy?.requiredTier ?? 'strict_appcontainer';
+      if (policy?.requireFullSecuritySandbox === true && effectiveTier !== 'strict_appcontainer') {
+          return false;
+      }
+      if (effectiveTier === 'compatibility_runner' && policy?.allowCompatibility !== true) {
+          return false;
+      }
+      if (policy?.allowCompatibility === true && effectiveTier !== 'compatibility_runner') {
+          return false;
+      }
       return inv.runners.some((r: any) => {
           if (!r || !Array.isArray(r.capabilities) || !r.capabilities.includes(capability)) return false;
-          if (policy?.requiredTier && r.tier !== policy.requiredTier) return false;
-          if (!policy?.requiredTier && r.tier === 'compatibility_runner' && policy?.allowCompatibility !== true) return false;
-          if (policy?.requireFullSecuritySandbox === true && r.isFullSecuritySandbox !== true) return false;
-          return r.securityStatus === 'ADMITTED';
+          if (r.tier !== effectiveTier) return false;
+          if (effectiveTier === 'strict_appcontainer' && (r.isFullSecuritySandbox !== true || typeof r.appContainerSid !== 'string')) return false;
+          if (effectiveTier === 'compatibility_runner' && r.compatibilityAuthorized !== true) return false;
+          return r.securityStatus === 'ADMITTED' && r.negativeSecurityAccepted === true && !!r.securityEvidence && r.jobObjectEnforced === true;
       });
   }
 
@@ -122,12 +132,19 @@ export class TaskRouter {
       }
       const expectedRunnerPolicy = (rule.requiredTier !== undefined || rule.requireFullSecuritySandbox !== undefined || rule.allowCompatibility !== undefined)
           ? {
-              ...(rule.requiredTier !== undefined ? { requiredTier: rule.requiredTier } : {}),
+              ...((rule.requiredTier ?? (rule.requireFullSecuritySandbox ? 'strict_appcontainer' : undefined)) !== undefined
+                  ? { requiredTier: rule.requiredTier ?? 'strict_appcontainer' }
+                  : {}),
               ...(rule.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: rule.requireFullSecuritySandbox } : {}),
               ...(rule.allowCompatibility !== undefined ? { allowCompatibility: rule.allowCompatibility } : {})
           }
           : undefined;
-      if (JSON.stringify(admission.runnerPolicy ?? null) !== JSON.stringify(expectedRunnerPolicy ?? null)) {
+      if (expectedRunnerPolicy) {
+          if (JSON.stringify(admission.runnerPolicy ?? null) !== JSON.stringify(expectedRunnerPolicy)) {
+              return false;
+          }
+      } else if (admission.runnerPolicy !== undefined &&
+          JSON.stringify(admission.runnerPolicy) !== JSON.stringify({ requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true })) {
           return false;
       }
       return task.backend === 'local' && task.capability === stagedToolchainCapability(rule.profileId) &&
@@ -183,13 +200,14 @@ export class TaskRouter {
           agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
           agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_write' &&
           typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
-          this.agentSatisfiesRunnerInventory(agent, 'local:git_write'));
+          this.agentSatisfiesRunnerInventory(agent, 'local:git_write', agent.runnerInventory ? { requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true } : undefined));
       if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_write') || eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
+      const gitWriteRunnerPolicy = agent.runnerInventory ? { requiredTier: 'strict_appcontainer' as const, requireFullSecuritySandbox: true } : undefined;
       const task = this.taskStore.createTask({ taskId, backend: 'local', capability: 'local:git_write', requiredScope: 'local:git:write',
           payload: request.intent, targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId,
-          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } }, { kind: 'git_write', actorId });
+          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision, ...(gitWriteRunnerPolicy ? { runnerPolicy: gitWriteRunnerPolicy } : {}) } } }, { kind: 'git_write', actorId });
       this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_GIT_WRITE_SUBMIT', taskId,
           resource: 'local:git_write', scopeUsed: 'local:git:write', result: 'SUCCESS' });
       return { taskId, status: task.status, task, isReplay: false };
@@ -242,13 +260,14 @@ export class TaskRouter {
           agent.supportsGitNetwork === true &&
           agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_network' &&
           typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
-          this.agentSatisfiesRunnerInventory(agent, 'local:git_network'));
+          this.agentSatisfiesRunnerInventory(agent, 'local:git_network', agent.runnerInventory ? { requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true } : undefined));
       if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_network') || eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
+      const gitNetRunnerPolicy = agent.runnerInventory ? { requiredTier: 'strict_appcontainer' as const, requireFullSecuritySandbox: true } : undefined;
       const task = this.taskStore.createTask({ taskId, backend: 'local', capability: 'local:git_network', requiredScope: 'local:git:network',
           payload: request.intent, targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId,
-          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } }, { kind: 'git_network', actorId });
+          maxRetries: 0, requeueOnStale: false, metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision, ...(gitNetRunnerPolicy ? { runnerPolicy: gitNetRunnerPolicy } : {}) } } }, { kind: 'git_network', actorId });
       this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_GIT_NETWORK_SUBMIT', taskId,
           resource: 'local:git_network', scopeUsed: 'local:git:network', result: 'SUCCESS' });
       return { taskId, status: task.status, task, isReplay: false };
@@ -281,7 +300,9 @@ export class TaskRouter {
       const maxLargeBytes = rule.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
       const runnerPolicy = (rule.requiredTier !== undefined || rule.requireFullSecuritySandbox !== undefined || rule.allowCompatibility !== undefined)
           ? {
-              ...(rule.requiredTier !== undefined ? { requiredTier: rule.requiredTier } : {}),
+              ...((rule.requiredTier ?? (rule.requireFullSecuritySandbox ? 'strict_appcontainer' : undefined)) !== undefined
+                  ? { requiredTier: rule.requiredTier ?? 'strict_appcontainer' }
+                  : {}),
               ...(rule.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: rule.requireFullSecuritySandbox } : {}),
               ...(rule.allowCompatibility !== undefined ? { allowCompatibility: rule.allowCompatibility } : {})
           }
@@ -293,13 +314,17 @@ export class TaskRouter {
       if (prior) {
           const priorTransfer = prior.metadata?.artifactTransfer;
           const priorIsLarge = priorTransfer?.mode === 'large-v1';
+          const priorPolicy = prior.metadata?.executionAdmission?.runnerPolicy;
+          const policyMatches = runnerPolicy
+              ? JSON.stringify(priorPolicy ?? null) === JSON.stringify(runnerPolicy)
+              : (priorPolicy === undefined || JSON.stringify(priorPolicy) === JSON.stringify({ requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true }));
           if (prior.metadata?.stagedAdmission?.actorId !== actorId || prior.targetDeviceId !== request.targetDeviceId ||
               prior.clientRequestId !== request.clientRequestId || prior.capability !== capability ||
               JSON.stringify(prior.payload) !== JSON.stringify(payload) ||
               JSON.stringify(priorTransfer?.approved) !== JSON.stringify(rule.approvedArtifacts) ||
               priorIsLarge !== isLarge ||
               (isLarge && (priorTransfer?.maxSizeBytes !== maxLargeBytes || Boolean(priorTransfer?.cloud) !== Boolean(this.cloudLargeArtifactOnly))) ||
-              JSON.stringify(prior.metadata?.executionAdmission?.runnerPolicy ?? null) !== JSON.stringify(runnerPolicy ?? null))
+              !policyMatches)
               throw new Error('IDEMPOTENCY_CONFLICT: Staged request differs from durable admission.');
           return { taskId, status: prior.status, task: prior, isReplay: true };
       }
@@ -314,9 +339,10 @@ export class TaskRouter {
       if (eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
+      const effectiveRunnerPolicy = runnerPolicy ?? (agent.runnerInventory ? { requiredTier: 'strict_appcontainer' as const, requireFullSecuritySandbox: true } : undefined);
       const task = this.taskStore.createTask({ taskId, backend: 'local', capability, requiredScope, payload,
           targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId, maxRetries: 0, requeueOnStale: false,
-          metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision, ...(runnerPolicy ? { runnerPolicy } : {}) } } },
+          metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision, ...(effectiveRunnerPolicy ? { runnerPolicy: effectiveRunnerPolicy } : {}) } } },
       { approved: rule.approvedArtifacts, actorId, artifactMode: rule.artifactMode, maxArtifactBytes: isLarge ? maxLargeBytes : undefined, cloud: isLarge ? this.cloudLargeArtifactOnly : undefined });
       this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_TOOLCHAIN_SUBMIT', taskId,
           resource: capability, scopeUsed: requiredScope, result: 'SUCCESS' });
@@ -506,13 +532,14 @@ export class TaskRouter {
       const agents = this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
       const eligible = agents.find((agent: any) => agent.deviceId === options.targetDeviceId && agent.capabilities?.includes(options.capability) &&
         typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
-        this.agentSatisfiesRunnerInventory(agent, options.capability));
+        this.agentSatisfiesRunnerInventory(agent, options.capability, agent.runnerInventory ? { requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true } : undefined));
       if (!eligible) {
         this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'TASK_SUBMIT_DENIED', result: 'DENY', details: { reason: 'EXECUTION_TARGET_NOT_ELIGIBLE', capability: options.capability, targetDeviceId: options.targetDeviceId } });
         throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE: Execution requires a healthy target advertising the requested capability.');
       }
+      const routeRunnerPolicy = eligible.runnerInventory ? { requiredTier: 'strict_appcontainer' as const, requireFullSecuritySandbox: true } : undefined;
       // Server-owned binding: caller metadata cannot select a session or generation.
-      options.metadata = { ...options.metadata, executionAdmission: { sessionId: eligible.sessionId, policyRevision: eligible.executionPolicyRevision } };
+      options.metadata = { ...options.metadata, executionAdmission: { sessionId: eligible.sessionId, policyRevision: eligible.executionPolicyRevision, ...(routeRunnerPolicy ? { runnerPolicy: routeRunnerPolicy } : {}) } };
     }
 
     const task = this.taskStore.createTask({ ...options, requiredScope });

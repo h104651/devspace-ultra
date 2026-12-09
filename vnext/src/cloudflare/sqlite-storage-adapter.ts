@@ -302,14 +302,25 @@ export class CloudflareSqliteStorageAdapter implements IStorageAdapter, IR2Usage
     return [];
   }
   hasExistingR2History(): boolean {
-    const hasRow = (table: string): boolean => {
-      try {
-        return this.sql.exec(`SELECT 1 AS present FROM ${table} LIMIT 1`).toArray().length > 0;
-      } catch {
-        return false;
+    const hasRow = (table: string): boolean =>
+      this.sql.exec(`SELECT 1 AS present FROM ${table} LIMIT 1`).toArray().length > 0;
+    if (hasRow('artifacts') || hasRow('tasks')) {
+      return true;
+    }
+    const optionalRows = this.sql.exec(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('large_v1_transfers', 'staged_artifact_transfers')"
+    ).toArray();
+    for (const row of optionalRows) {
+      const name = typeof row?.name === 'string' ? row.name : '';
+      if ((name === 'large_v1_transfers' || name === 'staged_artifact_transfers') && hasRow(name)) {
+        return true;
       }
-    };
-    return hasRow('artifacts') || hasRow('tasks') || hasRow('large_v1_transfers') || hasRow('staged_artifact_transfers');
+    }
+    return false;
+  }
+  isArtifactR2CleanedSync(id: string): boolean {
+    const row = this.getFirstRow('SELECT r2CleanedAt FROM artifacts WHERE id = ?', id);
+    return !!row && row.r2CleanedAt !== undefined && row.r2CleanedAt !== null;
   }
   listPendingRetentionArtifacts(cutoffMs: number, limit = 200): ArtifactMetadata[] {
     const rows = this.sql.exec(

@@ -75,8 +75,8 @@ async function handleLargeArtifactTransferMessage(coordinator, message, session,
         ack.ok = true;
     }
     catch (error) {
-        const code = error instanceof Error ? error.message : '';
-        if (!/^LARGE_(?:ARTIFACT|R2|TRANSFER)_[A-Z0-9_]{1,64}$/.test(code)) {
+        const code = (error instanceof Error ? error.message : '').split(':')[0].trim();
+        if (!/^(?:LARGE_(?:ARTIFACT|R2|TRANSFER)_[A-Z0-9_]{1,64}|R2_USAGE_LIMIT_EXCEEDED|R2_ACCOUNTING_UNAVAILABLE)$/.test(code)) {
             console.warn('[LARGE_ARTIFACT_PROTOCOL] Unexpected error:', code || error);
             ack.error = 'LARGE_ARTIFACT_TRANSFER_FAILED';
         }

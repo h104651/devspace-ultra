@@ -22,11 +22,12 @@ export interface LargeArtifactReservationStore {
 export class LargeArtifactTransferCoordinator {
     private readonly finishing = new Set<string>();
     constructor(private readonly tasks: Pick<TaskStore, 'bindLargeArtifactTransfer' | 'getBoundLargeArtifactManifest' | 'ownsBoundLargeArtifactTransfer'> &
-            Partial<Pick<TaskStore, 'completeVerifiedLargeArtifactTask' | 'getVerifiedLargeArtifactReceipt'>>,
+            Partial<Pick<TaskStore, 'completeVerifiedLargeArtifactTask' | 'getVerifiedLargeArtifactReceipt' | 'getVerifiedLargeArtifactManifest'>>,
         private readonly storage: LargeArtifactReservationStore,
         private readonly sessionAllowed: (identity: ArtifactAttemptIdentity) => boolean,
-        private readonly publisher?: Pick<R2LargeArtifactPublisher, 'publish'>,
-        private readonly artifacts?: Pick<ArtifactStore, 'publishVerifiedLargeArtifact' | 'getArtifactMetadata'> & Partial<Pick<ArtifactStore, 'verifyLocalVerifiedArtifact'>>) { }
+        private readonly publisher?: Pick<R2LargeArtifactPublisher, 'publish'> & Partial<Pick<R2LargeArtifactPublisher, 'verifyPublished'>>,
+        private readonly artifacts?: Pick<ArtifactStore, 'publishVerifiedLargeArtifact' | 'getArtifactMetadata'> & Partial<Pick<ArtifactStore, 'verifyLocalVerifiedArtifact'>>,
+        private readonly isArtifactR2Cleaned?: (artifactId: string) => boolean) { }
     public isKeyPublishing(key: string): boolean {
         return this.finishing.has(key);
     }
@@ -108,7 +109,34 @@ export class LargeArtifactTransferCoordinator {
         if (this.tasks.getVerifiedLargeArtifactReceipt) {
             const replay = this.tasks.getVerifiedLargeArtifactReceipt(identity, key);
             if (replay) {
-                this.artifacts?.verifyLocalVerifiedArtifact?.(replay.artifactIds[0]);
+                if (this.finishing.size > 0) throw new Error('LARGE_TRANSFER_BUSY');
+                const artifactId = replay.artifactIds[0];
+                if (this.artifacts) {
+                    const meta = this.artifacts.getArtifactMetadata(artifactId);
+                    if (!meta || meta.taskId !== identity.taskId || meta.sizeBytes !== replay.sizeBytes || meta.sha256 !== replay.sha256) {
+                        throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+                    }
+                }
+                if (this.publisher || typeof replay.r2Key === 'string') {
+                    if (!this.publisher?.verifyPublished) {
+                        throw new Error('LARGE_R2_PUBLICATION_UNAVAILABLE');
+                    }
+                    if (replay.r2Key !== `large-v1/${key}/payload`) {
+                        throw new Error('LARGE_R2_OBJECT_CONFLICT');
+                    }
+                    if (this.isArtifactR2Cleaned?.(artifactId)) {
+                        throw new Error('LARGE_R2_RETENTION_EXPIRED');
+                    }
+                    const m = this.tasks.getVerifiedLargeArtifactManifest?.(identity, key);
+                    if (!m || m.sizeBytes !== replay.sizeBytes || m.sha256 !== replay.sha256) {
+                        throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+                    }
+                    const replayAllowed = () => socketAllowed() && this.sessionAllowed(identity) &&
+                        !!this.tasks.getVerifiedLargeArtifactReceipt?.(identity, key);
+                    await this.publisher.verifyPublished(m, replayAllowed);
+                } else {
+                    this.artifacts?.verifyLocalVerifiedArtifact?.(artifactId);
+                }
                 let cleanupPending = false;
                 try {
                     if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {

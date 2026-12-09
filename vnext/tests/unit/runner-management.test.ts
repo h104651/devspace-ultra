@@ -18,6 +18,8 @@ import { EnvironmentProbe } from '../../src/local-agent/environment-probe';
 import { GatewayServer } from '../../src/gateway/server';
 import { LocalAgentClient } from '../../src/local-agent/client';
 
+import { normalizeStagedToolchainRules } from '../../src/gateway/staged-toolchain-admission';
+
 function writeMinimalPe(filePath: string, machine: number): void {
   const buf = Buffer.alloc(160);
   buf[0] = 0x4d; // 'M'
@@ -28,14 +30,60 @@ function writeMinimalPe(filePath: string, machine: number): void {
   fs.writeFileSync(filePath, buf);
 }
 
-function makeEvidence(filePath: string, tier: RunnerIsolationTier, policyFingerprint = 'f'.repeat(64)): RunnerSecurityEvidence {
+let evidenceCounter = 0;
+function makeEvidence(
+  filePath: string,
+  tier: RunnerIsolationTier,
+  options: {
+    policyFingerprint?: string;
+    appContainerSid?: string;
+    acceptedAt?: number;
+    expiresAt?: number;
+    overallStatus?: 'PASS' | 'FAIL' | 'BLOCKED';
+    negativeSecurityAccepted?: boolean;
+    isFullSecuritySandbox?: boolean;
+    arch?: string;
+    reportDir?: string;
+  } = {}
+): RunnerSecurityEvidence {
   const executableSha256 = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-  return {
-    reportSha256: 'e'.repeat(64),
+  const policyFingerprint = options.policyFingerprint ?? 'f'.repeat(64);
+  const acceptedAt = options.acceptedAt ?? Date.now();
+  const expiresAt = options.expiresAt ?? (acceptedAt + 24 * 60 * 60 * 1000);
+  const verifiedIsolation = expectedIsolationForTier(tier);
+  const reportDir = options.reportDir ?? path.dirname(filePath);
+  const reportPath = path.join(reportDir, `acceptance-report-${++evidenceCounter}.json`);
+  const reportBody: any = {
+    schemaVersion: 1,
+    tier,
+    verifiedIsolation,
     executableSha256,
     policyFingerprint,
-    acceptedAt: Date.now(),
-    verifiedIsolation: expectedIsolationForTier(tier)
+    acceptedAt,
+    expiresAt,
+    overallStatus: options.overallStatus ?? 'PASS',
+    negativeSecurityAccepted: options.negativeSecurityAccepted ?? true,
+    negativeSecurityTestsPassed: 3,
+    negativeSecurityTestsFailed: 0,
+    counts: { PASS: 3, FAIL: 0, BLOCKED: 0 },
+    items: [{ id: 'neg_sec_1', status: options.overallStatus ?? 'PASS' }],
+    ...(options.arch ? { arch: options.arch } : {}),
+    ...(options.appContainerSid ? { appContainerSid: options.appContainerSid } : {}),
+    ...(options.isFullSecuritySandbox !== undefined ? { isFullSecuritySandbox: options.isFullSecuritySandbox } : {})
+  };
+  fs.writeFileSync(reportPath, JSON.stringify(reportBody, null, 2));
+  const reportSha256 = crypto.createHash('sha256').update(fs.readFileSync(reportPath)).digest('hex');
+  return {
+    reportPath,
+    reportSha256,
+    executableSha256,
+    policyFingerprint,
+    acceptedAt,
+    expiresAt,
+    verifiedIsolation,
+    ...(options.appContainerSid ? { appContainerSid: options.appContainerSid } : {}),
+    overallStatus: 'PASS',
+    negativeSecurityVerified: true
   };
 }
 
@@ -85,7 +133,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       appContainerSid: validSid,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer'),
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid }),
       capabilities: ['local:build_project', 'local:run_tests']
     }, 'arm64');
     assert.strictEqual(strictOk.securityStatus, 'ADMITTED');
@@ -133,6 +181,131 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       capabilities: ['local:build_project']
     }, 'arm64');
     assert.strictEqual(badDigestEvidence.securityStatus, 'BLOCKED');
+
+    // S02: Format-only reportSha256 without a real verified report file MUST stay BLOCKED
+    const formatOnlyReport = classifyRunnerDescriptor({
+      runnerId: 'win-format-only-report',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: {
+        reportSha256: 'e'.repeat(64),
+        executableSha256: crypto.createHash('sha256').update(fs.readFileSync(arm64Pe)).digest('hex'),
+        policyFingerprint: 'f'.repeat(64),
+        acceptedAt: Date.now(),
+        verifiedIsolation: 'appcontainer_job',
+        appContainerSid: validSid
+      },
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(formatOnlyReport.securityStatus, 'BLOCKED');
+    assert.strictEqual(formatOnlyReport.blockReason, 'RUNNER_SECURITY_REPORT_MISSING');
+
+    // S02: Missing report file MUST stay BLOCKED
+    const missingReportEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid });
+    fs.unlinkSync(missingReportEv.reportPath!);
+    const missingReportRunner = classifyRunnerDescriptor({
+      runnerId: 'win-missing-report',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: missingReportEv,
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(missingReportRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(missingReportRunner.blockReason, 'RUNNER_SECURITY_REPORT_MISSING');
+
+    // S02: Tampered report file MUST stay BLOCKED
+    const tamperedEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid });
+    fs.appendFileSync(tamperedEv.reportPath!, ' ');
+    const tamperedRunner = classifyRunnerDescriptor({
+      runnerId: 'win-tampered-report',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: tamperedEv,
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(tamperedRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(tamperedRunner.blockReason, 'RUNNER_SECURITY_REPORT_TAMPERED');
+
+    // S02: Report with non-PASS overallStatus MUST stay BLOCKED
+    const failedReportRunner = classifyRunnerDescriptor({
+      runnerId: 'win-blocked-report',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, overallStatus: 'BLOCKED' }),
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(failedReportRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(failedReportRunner.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
+
+    // S02: Wrong policyFingerprint MUST stay BLOCKED
+    const wrongFpRunner = classifyRunnerDescriptor({
+      runnerId: 'win-wrong-fp',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, policyFingerprint: '1'.repeat(64) }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: '2'.repeat(64) });
+    assert.strictEqual(wrongFpRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(wrongFpRunner.blockReason, 'RUNNER_POLICY_FINGERPRINT_MISMATCH');
+
+    // S02: Expired evidence MUST stay BLOCKED
+    const expiredRunner = classifyRunnerDescriptor({
+      runnerId: 'win-expired-ev',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
+        appContainerSid: validSid,
+        acceptedAt: Date.now() - 10_000,
+        expiresAt: Date.now() - 1_000
+      }),
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(expiredRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(expiredRunner.blockReason, 'RUNNER_SECURITY_EVIDENCE_EXPIRED');
+
+    // S02: Wrong SID / inapplicable report (isolated report claiming full sandbox or strict mismatch) MUST stay BLOCKED
+    const wrongSidRunner = classifyRunnerDescriptor({
+      runnerId: 'win-wrong-sid',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: 'S-1-15-2-9-9-9-9-9-9-9' }),
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(wrongSidRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(wrongSidRunner.blockReason, 'RUNNER_SECURITY_SID_MISMATCH');
+
+    const inapplicableSandboxClaim = classifyRunnerDescriptor({
+      runnerId: 'win-job-fake-sandbox',
+      tier: 'isolated_build',
+      executablePath: arm64Pe,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { isFullSecuritySandbox: true }),
+      capabilities: ['local:build_project']
+    }, 'arm64');
+    assert.strictEqual(inapplicableSandboxClaim.securityStatus, 'BLOCKED');
+    assert.strictEqual(inapplicableSandboxClaim.blockReason, 'RUNNER_SECURITY_REPORT_INAPPLICABLE');
 
     // Job Object runner MUST never be marked as full security sandbox
     const isolatedBuild = classifyRunnerDescriptor({
@@ -339,17 +512,114 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
     assert.strictEqual(selectedBuild.runner.isFullSecuritySandbox, false);
     assert.strictEqual(selectedBuild.fallbackUsed, false);
 
-    // Compatibility runner refused unless allowCompatibility=true
+    // Compatibility runner refused unless BOTH requiredTier='compatibility_runner' AND allowCompatibility=true
     assert.throws(() => manager.selectRunner({
       capability: 'local:run_tests',
       expectedPolicyRevision: rev
     }), /RUNNER_NOT_ELIGIBLE/);
+    assert.throws(() => manager.selectRunner({
+      capability: 'local:run_tests',
+      requiredTier: 'compatibility_runner',
+      expectedPolicyRevision: rev
+    }), /RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED/);
+    assert.throws(() => manager.selectRunner({
+      capability: 'local:run_tests',
+      expectedPolicyRevision: rev,
+      allowCompatibility: true
+    }), /RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED/);
     const selectedCompat = manager.selectRunner({
       capability: 'local:run_tests',
+      requiredTier: 'compatibility_runner',
       expectedPolicyRevision: rev,
       allowCompatibility: true
     });
     assert.strictEqual(selectedCompat.runner.tier, 'compatibility_runner');
+
+    // S01: Strict BLOCKED + Isolated Build ADMITTED -> omitted requiredTier MUST NOT fall back to isolated_build!
+    const strictBlockedIsoAdmitted = new RunnerManager({
+      hostArchitecture: 'arm64',
+      runners: [
+        {
+          runnerId: 'strict-blocked-1',
+          tier: 'strict_appcontainer',
+          executablePath: arm64Pe,
+          appContainerSid: validSid,
+          jobObjectEnforced: true,
+          negativeSecurityAccepted: false,
+          capabilities: ['local:build_project']
+        },
+        {
+          runnerId: 'iso-admitted-1',
+          tier: 'isolated_build',
+          executablePath: arm64Pe,
+          jobObjectEnforced: true,
+          negativeSecurityAccepted: true,
+          securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+          capabilities: ['local:build_project']
+        }
+      ]
+    });
+    const sbRev = strictBlockedIsoAdmitted.getPolicyRevision();
+    assert.throws(() => strictBlockedIsoAdmitted.selectRunner({
+      capability: 'local:build_project',
+      expectedPolicyRevision: sbRev
+    }), /RUNNER_SECURITY_GATE_BLOCKED/);
+    assert.throws(() => strictBlockedIsoAdmitted.selectRunner({
+      capability: 'local:build_project',
+      requiredTier: 'strict_appcontainer',
+      expectedPolicyRevision: sbRev
+    }), /RUNNER_SECURITY_GATE_BLOCKED/);
+    const explicitIso = strictBlockedIsoAdmitted.selectRunner({
+      capability: 'local:build_project',
+      requiredTier: 'isolated_build',
+      expectedPolicyRevision: sbRev
+    });
+    assert.strictEqual(explicitIso.runner.runnerId, 'iso-admitted-1');
+
+    // S01: StagedToolchainRule rejects unauthorized compatibility combinations
+    assert.throws(() => normalizeStagedToolchainRules([{
+      actorId: 'a1', targetDeviceId: 'dev_1', projectId: 'p1', profileId: 'npm_build',
+      approvedArtifacts: ['out.bin'], requiredTier: 'compatibility_runner'
+    }]), /STAGED_TOOLCHAIN_CONFIGURATION_DENIED/);
+    assert.throws(() => normalizeStagedToolchainRules([{
+      actorId: 'a1', targetDeviceId: 'dev_1', projectId: 'p1', profileId: 'npm_build',
+      approvedArtifacts: ['out.bin'], allowCompatibility: true
+    }]), /STAGED_TOOLCHAIN_CONFIGURATION_DENIED/);
+
+    // S02: Evidence expiring after startup MUST be rejected by selectRunner
+    let clockNow = Date.now();
+    const expiringManager = new RunnerManager({
+      hostArchitecture: 'arm64',
+      now: () => clockNow,
+      runners: [
+        {
+          runnerId: 'strict-expiring',
+          tier: 'strict_appcontainer',
+          executablePath: arm64Pe,
+          appContainerSid: validSid,
+          jobObjectEnforced: true,
+          negativeSecurityAccepted: true,
+          securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
+            appContainerSid: validSid,
+            acceptedAt: clockNow,
+            expiresAt: clockNow + 5_000
+          }),
+          capabilities: ['local:build_project']
+        }
+      ]
+    });
+    const expRev = expiringManager.getPolicyRevision();
+    assert.strictEqual(expiringManager.selectRunner({
+      capability: 'local:build_project',
+      requiredTier: 'strict_appcontainer',
+      expectedPolicyRevision: expRev
+    }).runner.runnerId, 'strict-expiring');
+    clockNow += 10_000;
+    assert.throws(() => expiringManager.selectRunner({
+      capability: 'local:build_project',
+      requiredTier: 'strict_appcontainer',
+      expectedPolicyRevision: expRev
+    }), /RUNNER_SECURITY_EVIDENCE_EXPIRED/);
 
     // Unaccepted runner keeps BLOCKED, zero host fallback
     assert.throws(() => manager.selectRunner({
@@ -495,6 +765,13 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           profileId: 'npm_build',
           approvedArtifacts: ['out.bin'],
           requireFullSecuritySandbox: true
+        },
+        {
+          actorId,
+          targetDeviceId: devDispatchId,
+          projectId: 'p-default-tier',
+          profileId: 'npm_build',
+          approvedArtifacts: ['out.bin']
         }
       ]
     });
@@ -519,6 +796,13 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
         },
         {
           projectId: 'p-strict-req',
+          root: dispatchProj,
+          enabled: true,
+          permissions: { read: true, write: false, test: true, build: true, hostExecution: true },
+          commands: { build: { npm_build: { executable: process.execPath, args: ['-v'] } } }
+        },
+        {
+          projectId: 'p-default-tier',
           root: dispatchProj,
           enabled: true,
           permissions: { read: true, write: false, test: true, build: true, hostExecution: true },
@@ -562,6 +846,39 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
         profileId: 'npm_build'
       }, ['tasks:submit', 'local:execute:build'], actorId), /EXECUTION_TARGET_NOT_ELIGIBLE/);
 
+      // (a2) S01 Negative E2E: Strict BLOCKED + Isolated Build ADMITTED with rule omitting requiredTier -> MUST NOT switch to isolated_build!
+      assert.throws(() => gw2.taskRouter.submitStagedToolchain({
+        targetDeviceId: devDispatchId,
+        clientRequestId: 'req-default-no-downgrade',
+        projectId: 'p-default-tier',
+        profileId: 'npm_build'
+      }, ['tasks:submit', 'local:execute:build'], actorId), /EXECUTION_TARGET_NOT_ELIGIBLE/);
+
+      // Direct TaskStore injection WITHOUT runnerPolicy (omitted requiredTier) when Strict is BLOCKED and Isolated is ADMITTED -> Agent MUST reject!
+      const injectedNoTier = gw2.taskStore.createTask({
+        taskId: 'task-staged-' + 'b'.repeat(64),
+        backend: 'local',
+        capability: 'local:build_project',
+        requiredScope: 'local:execute:build',
+        targetDeviceId: devDispatchId,
+        payload: { projectId: 'p-default-tier', profileId: 'npm_build' },
+        maxRetries: 0,
+        requeueOnStale: false,
+        metadata: {
+          executionAdmission: {
+            sessionId: connected2.sessionId,
+            policyRevision: dispatchRev
+          }
+        }
+      }, { approved: ['out.bin'], actorId });
+      for (let i = 0; i < 50; i++) {
+        const t = gw2.taskStore.getTask(injectedNoTier.taskId);
+        if (t && (t.status === 'failed' || t.status === 'succeeded')) break;
+        await new Promise(r => setTimeout(r, 40));
+      }
+      assert.strictEqual(gw2.taskStore.getTask(injectedNoTier.taskId)!.status, 'failed');
+      assert.strictEqual(executedCount, 0, 'Must NEVER execute isolated_build when requiredTier is unspecified and strict_appcontainer is BLOCKED');
+
       // (b) Direct TaskStore injection of a strict-required task -> Agent's RunnerManager.selectRunner MUST reject and NEVER execute!
       const injectedId = 'task-staged-' + 'a'.repeat(64);
       const strictDeniedTask = gw2.taskStore.createTask({
@@ -577,7 +894,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           executionAdmission: {
             sessionId: connected2.sessionId,
             policyRevision: dispatchRev,
-            runnerPolicy: { requireFullSecuritySandbox: true }
+            runnerPolicy: { requiredTier: 'strict_appcontainer', requireFullSecuritySandbox: true }
           }
         }
       }, { approved: ['out.bin'], actorId });
@@ -623,7 +940,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
             appContainerSid: validSid,
             jobObjectEnforced: true,
             negativeSecurityAccepted: true,
-            securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer'),
+            securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid }),
             capabilities: ['local:build_project']
           },
           {
@@ -680,6 +997,64 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       const failMsg = sentMsgs.find(m => m.type === 'TASK_FAIL');
       assert.ok(failMsg, 'Strict AppContainer launch failure on dummy PE must fail closed without falling back to isolated_build or host');
       assert.ok(!sentMsgs.some(m => m.type === 'TASK_COMPLETE'), 'Must never emit TASK_COMPLETE on strict launch failure');
+
+      // (e) S01: Native binding SID / executable mismatch on LocalAgentClient MUST fail closed!
+      const otherExe = path.join(tmpRoot, 'other-WindowsJobRunner.exe');
+      writeMinimalPe(otherExe, 0xaa64);
+      const agentMismatchSid = new LocalAgentClient({
+        gatewayUrl: `ws://127.0.0.1:${port2}/ws/agent`,
+        deviceId: 'dev_sid_mismatch',
+        token: 'unused',
+        runnerManager: strictAdmittedManager,
+        windowsJobRunnerPath: arm64Pe,
+        windowsAppContainerSid: 'S-1-15-2-9-8-7-6-5-4-3',
+        projects: [{
+          projectId: 'p-strict-req',
+          root: dispatchProj,
+          enabled: true,
+          permissions: { read: true, write: false, test: true, build: true, hostExecution: true },
+          commands: { build: { npm_build: { executable: process.execPath, args: ['-v'] } } }
+        }]
+      }) as any;
+      agentMismatchSid.registeredSessionId = 'sess-strict';
+      agentMismatchSid.executionPolicyFingerprint = agentMismatchSid.computeExecutionPolicyFingerprint();
+      agentMismatchSid.executionPolicyRevision = strictRev;
+      const sidMsgs: any[] = [];
+      agentMismatchSid.send = (m: any) => sidMsgs.push(m);
+      const sidTask: any = { ...fakeTask, taskId: 'task-sid-mismatch', targetDeviceId: 'dev_sid_mismatch' };
+      agentMismatchSid.activeTasks.set(sidTask.taskId, sidTask);
+      agentMismatchSid.taskSockets.set(sidTask.taskId, fakeSocket);
+      await agentMismatchSid.runAssignedTask(sidTask, fakeSocket);
+      const sidFail = sidMsgs.find(m => m.type === 'TASK_FAIL');
+      assert.ok(sidFail && /RUNNER_NATIVE_BINDING_MISMATCH/.test(sidFail.error?.code || sidFail.error?.message || ''), 'Mismatched AppContainer SID must fail closed');
+
+      const agentMismatchExe = new LocalAgentClient({
+        gatewayUrl: `ws://127.0.0.1:${port2}/ws/agent`,
+        deviceId: 'dev_exe_mismatch',
+        token: 'unused',
+        runnerManager: strictAdmittedManager,
+        windowsJobRunnerPath: otherExe,
+        windowsAppContainerSid: validSid,
+        projects: [{
+          projectId: 'p-strict-req',
+          root: dispatchProj,
+          enabled: true,
+          permissions: { read: true, write: false, test: true, build: true, hostExecution: true },
+          commands: { build: { npm_build: { executable: process.execPath, args: ['-v'] } } }
+        }]
+      }) as any;
+      agentMismatchExe.registeredSessionId = 'sess-strict';
+      agentMismatchExe.executionPolicyFingerprint = agentMismatchExe.computeExecutionPolicyFingerprint();
+      agentMismatchExe.executionPolicyRevision = strictRev;
+      const exeMsgs: any[] = [];
+      agentMismatchExe.send = (m: any) => exeMsgs.push(m);
+      const exeTask: any = { ...fakeTask, taskId: 'task-exe-mismatch', targetDeviceId: 'dev_exe_mismatch' };
+      agentMismatchExe.activeTasks.set(exeTask.taskId, exeTask);
+      agentMismatchExe.taskSockets.set(exeTask.taskId, fakeSocket);
+      await agentMismatchExe.runAssignedTask(exeTask, fakeSocket);
+      const exeFail = exeMsgs.find(m => m.type === 'TASK_FAIL');
+      assert.ok(exeFail && /RUNNER_NATIVE_BINDING_MISMATCH/.test(exeFail.error?.code || exeFail.error?.message || ''), 'Mismatched runner executable path must fail closed');
+
       passed += 2;
     } finally {
       await agent2.stop({ timeoutMs: 1000 });

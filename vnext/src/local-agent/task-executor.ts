@@ -96,6 +96,22 @@ export class TaskExecutor {
     };
   }
 
+  private verifyExpectedRunnerExecutable(): void {
+    if (!this.expectedRunnerExecutableSha256) return;
+    if (!this.windowsJobRunnerPath || !path.isAbsolute(this.windowsJobRunnerPath)) {
+      throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Runner executable SHA-256 verification requires an absolute runner path.');
+    }
+    const stat = fs.lstatSync(this.windowsJobRunnerPath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Runner executable must be a regular non-symlink file.');
+    }
+    const host = fs.realpathSync(this.windowsJobRunnerPath);
+    const hostSha = crypto.createHash('sha256').update(fs.readFileSync(host)).digest('hex');
+    if (hostSha !== this.expectedRunnerExecutableSha256) {
+      throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Runner executable SHA-256 mismatch.');
+    }
+  }
+
   public isHostExecutionBlocked(): boolean {
     return this.hostExecutionBlocked || this.executionQuarantined;
   }
@@ -168,9 +184,11 @@ export class TaskExecutor {
       case 'local:git_write': {
         const binding = this.stagedGitWriteBinding;
         if (!binding || this.isHostExecutionBlocked() || this.allowRawShell || process.platform !== 'win32' ||
-            !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+            !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '') ||
+            (this.requiredRunnerTier !== undefined && this.requiredRunnerTier !== 'strict_appcontainer')) {
           throw new Error('LOCAL_GIT_ACTIVATION_HELD: Dedicated staged Git identity and local binding required.');
         }
+        this.verifyExpectedRunnerExecutable();
         if (task.backend !== 'local' || task.requiredScope !== 'local:git:write' ||
             !task.payload || task.payload.projectId !== binding.projectId) {
           throw new Error('LOCAL_GIT_WRITE_ADMISSION_DENIED');
@@ -186,9 +204,11 @@ export class TaskExecutor {
       case 'local:git_network': {
         const binding = this.stagedGitNetworkBinding;
         if (!binding || this.isHostExecutionBlocked() || this.allowRawShell || process.platform !== 'win32' ||
-            !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+            !this.windowsJobRunnerPath || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '') ||
+            (this.requiredRunnerTier !== undefined && this.requiredRunnerTier !== 'strict_appcontainer')) {
           throw new Error('LOCAL_GIT_ACTIVATION_HELD: Dedicated staged Git identity and network binding required.');
         }
+        this.verifyExpectedRunnerExecutable();
         if (task.backend !== 'local' || task.requiredScope !== 'local:git:network' ||
             !task.payload || task.payload.projectId !== binding.projectId) {
           throw new Error('LOCAL_GIT_NETWORK_ADMISSION_DENIED');
@@ -883,7 +903,8 @@ export class TaskExecutor {
   /** Local staged Git adapter only; intentionally not routed by executeTask. */
   public async runStagedGitCandidate(executable: string, args: readonly string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
     if (this.isHostExecutionBlocked() || process.platform !== 'win32' || !this.windowsJobRunnerPath ||
-        !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+        !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '') ||
+        (this.requiredRunnerTier !== undefined && this.requiredRunnerTier !== 'strict_appcontainer')) {
       throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged Git identity required.');
     }
     if (!path.isAbsolute(executable) || !path.isAbsolute(cwd) ||
@@ -900,7 +921,10 @@ export class TaskExecutor {
   public async runStagedToolchainCandidate(executable: string, args: readonly string[], cwd: string, timeoutMs: number,
       context: { root: string; toolDirectories: readonly string[] }, signal?: AbortSignal): Promise<{stdout: string; exitCode: number; outputTruncated: boolean}> {
     if (this.isHostExecutionBlocked() || process.platform !== 'win32' || !this.windowsJobRunnerPath ||
-        !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || '')) {
+        (this.requiredRunnerTier !== undefined && this.requiredRunnerTier !== 'strict_appcontainer' &&
+         this.requiredRunnerTier !== 'isolated_build' && this.requiredRunnerTier !== 'compatibility_runner') ||
+        ((this.requiredRunnerTier === undefined || this.requiredRunnerTier === 'strict_appcontainer') &&
+         !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid || ''))) {
       throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged toolchain identity required.');
     }
     if (!context || !path.isAbsolute(context.root) || !Array.isArray(context.toolDirectories) ||

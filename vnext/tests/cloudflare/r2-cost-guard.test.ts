@@ -665,11 +665,12 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
             [Symbol.iterator]: function* () {}
           };
         }
+        const normalized = bindings.map(v => v instanceof ArrayBuffer ? new Uint8Array(v) : v);
         const stmt = db.prepare(query);
         const rows = /^\s*(SELECT|PRAGMA|WITH|RETURNING)/i.test(trimmed) || /\bRETURNING\b/i.test(trimmed)
-          ? stmt.all(...bindings)
+          ? stmt.all(...normalized)
           : (() => {
-              stmt.run(...bindings);
+              stmt.run(...normalized);
               return [];
             })();
         return {
@@ -683,39 +684,74 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
     };
   }
 
-  function makeDoHarness(options: { failNextDelete?: boolean } = {}) {
+  function makeDoHarness(options: { failNextDelete?: boolean; maxClassBOperationsMonth?: number; stagedRules?: any[] } = {}) {
     const db = new DatabaseSync(':memory:');
-    const sql = makeSqlWrapper(db);
+    const baseSql = makeSqlWrapper(db);
+    let sqlErrorTable: string | undefined;
+    const sql = {
+      exec(query: string, ...bindings: any[]) {
+        if (sqlErrorTable && query.includes(sqlErrorTable)) {
+          throw new Error(`SIMULATED_SQL_FAILURE:${sqlErrorTable}`);
+        }
+        return baseSql.exec(query, ...bindings);
+      }
+    };
     const kv = new Map<string, any>();
     let currentAlarm: number | null = null;
-    const objects = new Map<string, { body: Uint8Array; customMetadata?: Record<string, string> }>();
+    let etagSeq = 0;
+    const objects = new Map<string, { body: Uint8Array; etag: string; customMetadata?: Record<string, string> }>();
     const r2Calls = { head: 0, get: 0, put: 0, delete: 0 };
     let failDelete = !!options.failNextDelete;
+    const mockWebSockets: any[] = [];
 
     const r2Bucket = {
       async head(key: string) {
         r2Calls.head++;
         const entry = objects.get(key);
-        return entry ? { key, size: entry.body.byteLength, customMetadata: entry.customMetadata } : null;
+        return entry ? { key, size: entry.body.byteLength, etag: entry.etag, customMetadata: entry.customMetadata } : null;
       },
-      async get(key: string) {
+      async get(key: string, opts?: any) {
         r2Calls.get++;
         const entry = objects.get(key);
         if (!entry) return null;
+        if (opts?.onlyIf?.etagMatches && opts.onlyIf.etagMatches !== entry.etag) {
+          return null;
+        }
+        const offset = opts?.range?.offset ?? 0;
+        const length = opts?.range?.length ?? (entry.body.byteLength - offset);
+        const slice = entry.body.subarray(offset, offset + length);
         return {
           key,
           size: entry.body.byteLength,
+          etag: entry.etag,
+          ...(opts?.range ? { range: { offset, length: slice.byteLength } } : {}),
           customMetadata: entry.customMetadata,
           async arrayBuffer() {
-            return entry.body.buffer.slice(entry.body.byteOffset, entry.body.byteOffset + entry.body.byteLength);
+            return slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength);
           }
         };
       },
-      async put(key: string, value: ArrayBuffer | Uint8Array, opts?: any) {
+      async put(key: string, value: any, opts?: any) {
         r2Calls.put++;
-        const buf = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
-        objects.set(key, { body: buf, customMetadata: opts?.customMetadata });
-        return { key, size: buf.byteLength };
+        if (opts?.onlyIf?.etagDoesNotMatch === '*' && objects.has(key)) {
+          return null;
+        }
+        let buf: Uint8Array;
+        if (value && typeof value.getReader === 'function') {
+          const reader = value.getReader();
+          const chunks: Uint8Array[] = [];
+          while (true) {
+            const { value: v, done } = await reader.read();
+            if (done) break;
+            chunks.push(v instanceof Uint8Array ? v : new Uint8Array(v));
+          }
+          buf = new Uint8Array(Buffer.concat(chunks.map(c => Buffer.from(c))));
+        } else {
+          buf = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+        }
+        const etag = `etag-${++etagSeq}`;
+        objects.set(key, { body: buf, etag, customMetadata: opts?.customMetadata });
+        return { key, size: buf.byteLength, etag };
       },
       async delete(key: string) {
         r2Calls.delete++;
@@ -752,13 +788,19 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
       blockConcurrencyWhile(fn: () => Promise<any>) {
         return fn();
       },
-      acceptWebSocket() {}
+      acceptWebSocket() {},
+      getWebSockets() {
+        return mockWebSockets;
+      }
     };
 
     const env: any = {
       MASTER_SECRET: 'r04-master-secret-at-least-32-chars-long',
       ARTIFACTS_R2: r2Bucket,
-      R2_RETENTION_DAYS: '1'
+      R2_RETENTION_DAYS: '1',
+      STAGED_ARTIFACT_TRANSFER_ENABLED: 'true',
+      ...(options.stagedRules ? { STAGED_TOOLCHAIN_RULES_JSON: JSON.stringify(options.stagedRules) } : {}),
+      ...(options.maxClassBOperationsMonth !== undefined ? { R2_MAX_CLASS_B_MONTH: String(options.maxClassBOperationsMonth) } : {})
     };
 
     return {
@@ -767,8 +809,26 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
       kv,
       objects,
       r2Calls,
+      setSqlErrorTable: (t?: string) => {
+        sqlErrorTable = t;
+      },
       setFailNextDelete: (v: boolean) => {
         failDelete = v;
+      },
+      registerMockSession: (doInst: any, deviceId: string, sessionId: string, policyRevision: string, protocolVersion: string) => {
+        doInst.sessionAuthority.set(deviceId, sessionId);
+        mockWebSockets.push({
+          readyState: 1,
+          deserializeAttachment: () => ({
+            deviceId,
+            sessionId,
+            executionPolicyRevision: policyRevision,
+            supportsLargeArtifactTransfer: true,
+            largeArtifactProtocolVersion: protocolVersion,
+            capabilities: ['local:build_project'],
+            lastHeartbeatAt: Date.now()
+          })
+        });
       },
       getAlarm: () => currentAlarm,
       ctx,
@@ -924,6 +984,237 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
     passed++;
   } catch (err) {
     console.error('R04-C failed:', err);
+    failed++;
+  }
+
+  // S03: hasExistingR2History() SQL failure fail-closed + unconfirmed R2 write conservative accounting across restart
+  try {
+    const hErr = makeDoHarness();
+    const adapterErr = new CloudflareSqliteStorageAdapter(hErr.sql);
+    hErr.setSqlErrorTable('artifacts');
+    assertMod.throws(() => adapterErr.hasExistingR2History(), /SIMULATED_SQL_FAILURE/);
+    // When SQLite query fails during DO initialization, DO MUST NOT initialize a fresh zero ledger!
+    hErr.setSqlErrorTable(undefined);
+    hErr.db.exec('DELETE FROM r2_usage_accounting');
+    const throwingSql = {
+      exec(query: string, ...bindings: any[]) {
+        if (/SELECT\s+1\s+AS\s+present\s+FROM\s+artifacts/i.test(query)) {
+          throw new Error('SIMULATED_SQL_HISTORY_PROBE_FAIL');
+        }
+        return hErr.sql.exec(query, ...bindings);
+      }
+    };
+    const doSqlFail: any = new GatewayDurableObject({ ...hErr.ctx, storage: { ...hErr.ctx.storage, sql: throwingSql } }, hErr.env);
+    await doSqlFail.ready;
+    assertMod.strictEqual(doSqlFail.r2Storage.getGuard().isPersistenceUncertain(), true, 'SQL failure must mark R2 guard fail-closed');
+    assertMod.strictEqual(await hErr.sql.exec('SELECT COUNT(*) AS cnt FROM r2_usage_accounting').toArray()[0].cnt, 0, 'Must NOT create fresh ledger on SQL query failure');
+    await assertMod.rejects(() => doSqlFail.r2Storage.headArtifact('r2/any'), /R2_ACCOUNTING_UNAVAILABLE/);
+
+    // Unconfirmed R2 write (reservePut succeeds, R2.put throws) -> conservative accounting survives restart
+    const hCons = makeDoHarness();
+    const doCons: any = hCons.createDo();
+    await doCons.ready;
+    const origPut = hCons.env.ARTIFACTS_R2.put;
+    hCons.env.ARTIFACTS_R2.put = async () => { throw new Error('R2_UNCONFIRMED_PUT'); };
+    await assertMod.rejects(() => doCons.r2Storage.saveArtifactPayload({
+      id: 'art-unconfirmed',
+      taskId: 't-unconfirmed',
+      name: 'u.bin',
+      type: 'binary',
+      sizeBytes: 12345,
+      sha256: 'd'.repeat(64),
+      createdAt: Date.now()
+    }, new Uint8Array(12345)), /R2_UNCONFIRMED_PUT/);
+    hCons.env.ARTIFACTS_R2.put = origPut;
+    const doConsRestart: any = hCons.createDo();
+    await doConsRestart.ready;
+    assertMod.strictEqual(doConsRestart.r2Storage.getGuard().getState().storedBytes, 12345, 'Conservative accounting preserved across DO restart');
+    assertMod.strictEqual(doConsRestart.r2Storage.getGuard().getState().objectCount, 1);
+    passed++;
+  } catch (err) {
+    console.error('S03 failed:', err);
+    failed++;
+  }
+
+  // S04: Cloudflare Lost-ACK Integrity (normal replay, R2 missing, tamper, retention expiry, quota failure)
+  try {
+    const cryptoMod = require('node:crypto');
+    const fsMod = require('node:fs');
+    const osMod = require('node:os');
+    const pathMod = require('node:path');
+    const { LARGE_ARTIFACT_PART_BYTES, LARGE_ARTIFACT_PROTOCOL_VERSION } = require('../../src/storage/large-artifact-manifest');
+    const { handleLargeArtifactTransferMessage } = require('../../src/gateway/large-artifact-protocol');
+    const { uploadLargeArtifactBatch } = require('../../src/local-agent/artifact-uploader');
+
+    const s04Dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'devspace-s04-'));
+    try {
+      const s04RuleFor = (suffix: string) => ([{
+        actorId: 'actor-s04',
+        targetDeviceId: `dev-s04-${suffix}`,
+        projectId: 'proj-s04',
+        profileId: 'npm_build',
+        approvedArtifacts: ['out.bin'],
+        artifactMode: 'large-v1',
+        maxArtifactBytes: 20 * 1024 * 1024
+      }]);
+      const makePayloadAndUpload = async (h: ReturnType<typeof makeDoHarness>, doInst: any, suffix: string, sizeBytes = 17 * LARGE_ARTIFACT_PART_BYTES + 123) => {
+        const payload = cryptoMod.randomBytes(sizeBytes);
+        const sha256 = cryptoMod.createHash('sha256').update(payload).digest('hex');
+        const parts: Uint8Array[] = [];
+        const partsSha: string[] = [];
+        for (let off = 0; off < sizeBytes; off += LARGE_ARTIFACT_PART_BYTES) {
+          const part = payload.subarray(off, Math.min(off + LARGE_ARTIFACT_PART_BYTES, sizeBytes));
+          parts.push(part);
+          partsSha.push(cryptoMod.createHash('sha256').update(part).digest('hex'));
+        }
+        const deviceId = `dev-s04-${suffix}`;
+        const sessionId = `sess-s04-${suffix}`;
+        const policyRevision = 'a'.repeat(32);
+        const taskId = 'task-staged-' + cryptoMod.createHash('sha256').update(`s04-${suffix}`).digest('hex');
+        const spoolFile = pathMod.join(s04Dir, `spool-${suffix}.bin`);
+        fsMod.writeFileSync(spoolFile, payload);
+
+        doInst.authManager.registerDevice('S04 Worker', 'windows', ['local:build_project'], deviceId);
+        h.registerMockSession(doInst, deviceId, sessionId, policyRevision, LARGE_ARTIFACT_PROTOCOL_VERSION);
+        const task = doInst.taskStore.createTask({
+          taskId,
+          backend: 'local',
+          capability: 'local:build_project',
+          requiredScope: 'local:execute:build',
+          targetDeviceId: deviceId,
+          payload: { projectId: 'proj-s04', profileId: 'npm_build' },
+          metadata: { executionAdmission: { sessionId, policyRevision } }
+        }, { approved: ['out.bin'], actorId: 'actor-s04', artifactMode: 'large-v1', maxArtifactBytes: 20 * 1024 * 1024, cloud: true });
+        const claimed = doInst.taskStore.claimTaskById(task.taskId, deviceId, 60_000, sessionId, policyRevision, false, true);
+        assertMod.ok(claimed && claimed.activeAttemptId);
+        const attemptId = claimed.activeAttemptId!;
+        assertMod.strictEqual(doInst.taskStore.startTask(task.taskId, deviceId, sessionId), true);
+        const liveTask = doInst.taskStore.getTask(task.taskId)!;
+        const session = { deviceId, sessionId, policyRevision };
+        const batch = {
+          batchId: 'large-' + cryptoMod.createHash('sha256').update(`batch-${suffix}`).digest('hex').slice(0, 32),
+          name: 'out.bin',
+          sizeBytes,
+          sha256,
+          partsSha,
+          readPart: async (idx: number) => parts[idx],
+          onCommitted: () => {
+            if (fsMod.existsSync(spoolFile)) fsMod.unlinkSync(spoolFile);
+          }
+        };
+        const exchange = (req: any) => handleLargeArtifactTransferMessage(doInst.largeArtifactTransfer, req, session, () => true);
+        const replayFinish = async (key: string) => {
+          const ack = await exchange({
+            type: 'LARGE_ARTIFACT_FINISH',
+            messageId: cryptoMod.randomUUID(),
+            taskId: liveTask.taskId,
+            attemptId,
+            key
+          });
+          if (!ack.ok) {
+            throw new Error(ack.error || 'LARGE_ARTIFACT_ACK_DENIED');
+          }
+          await batch.onCommitted();
+          return ack;
+        };
+        return { payload, taskId, attemptId, liveTask, session, batch, spoolFile, exchange, replayFinish };
+      };
+
+      // 1. Normal upload + intact lost-ACK replay (verifies R2 object + accounts Class B ops + cleans spool)
+      const h1 = makeDoHarness({ stagedRules: s04RuleFor('ok') });
+      const do1: any = h1.createDo();
+      await do1.ready;
+      const u1 = await makePayloadAndUpload(h1, do1, 'ok');
+      const ack1 = await uploadLargeArtifactBatch(u1.liveTask, 'a'.repeat(32), u1.batch, u1.exchange, () => true);
+      assertMod.strictEqual(ack1.ok, true);
+      assertMod.strictEqual(fsMod.existsSync(u1.spoolFile), false, 'Normal commit cleans spool');
+      // Recreate spool to simulate lost ACK before Agent deleted spool, then replay LARGE_ARTIFACT_FINISH
+      fsMod.writeFileSync(u1.spoolFile, u1.payload);
+      const classBBeforeReplay = do1.r2Storage.getGuard().getState().classBOperations;
+      const headBeforeReplay = h1.r2Calls.head;
+      const getBeforeReplay = h1.r2Calls.get;
+      const replayAck = await u1.replayFinish(ack1.key!);
+      assertMod.strictEqual(replayAck.ok, true);
+      assertMod.strictEqual(replayAck.receipt.key, ack1.receipt.key);
+      assertMod.strictEqual(fsMod.existsSync(u1.spoolFile), false, 'Verified R2 lost-ACK replay cleans spool');
+      assertMod.ok(h1.r2Calls.head > headBeforeReplay && h1.r2Calls.get > getBeforeReplay, 'Replay must verify R2 object via head + ranged get');
+      assertMod.strictEqual(
+        do1.r2Storage.getGuard().getState().classBOperations - classBBeforeReplay,
+        (h1.r2Calls.head - headBeforeReplay) + (h1.r2Calls.get - getBeforeReplay),
+        'All R2 operations during replay must be accounted in R2UsageGuard'
+      );
+
+      // 2. R2 missing -> lost-ACK replay MUST fail & preserve Agent spool
+      const h2 = makeDoHarness({ stagedRules: s04RuleFor('missing') });
+      const do2: any = h2.createDo();
+      await do2.ready;
+      const u2 = await makePayloadAndUpload(h2, do2, 'missing');
+      const ack2 = await uploadLargeArtifactBatch(u2.liveTask, 'a'.repeat(32), u2.batch, u2.exchange, () => true);
+      fsMod.writeFileSync(u2.spoolFile, u2.payload);
+      h2.objects.delete(ack2.receipt.r2Key);
+      const classBBeforeMiss = do2.r2Storage.getGuard().getState().classBOperations;
+      await assertMod.rejects(
+        () => u2.replayFinish(ack2.key!),
+        /LARGE_R2_OBJECT_MISSING/
+      );
+      assertMod.ok(do2.r2Storage.getGuard().getState().classBOperations > classBBeforeMiss, 'Head attempt on missing R2 object must be accounted');
+      assertMod.strictEqual(fsMod.existsSync(u2.spoolFile), true, 'Agent spool MUST NOT be cleaned when R2 object is missing');
+
+      // 3. R2 tamper -> lost-ACK replay MUST fail & preserve Agent spool
+      const h3 = makeDoHarness({ stagedRules: s04RuleFor('tamper') });
+      const do3: any = h3.createDo();
+      await do3.ready;
+      const u3 = await makePayloadAndUpload(h3, do3, 'tamper');
+      const ack3 = await uploadLargeArtifactBatch(u3.liveTask, 'a'.repeat(32), u3.batch, u3.exchange, () => true);
+      fsMod.writeFileSync(u3.spoolFile, u3.payload);
+      const entry3 = h3.objects.get(ack3.receipt.r2Key)!;
+      entry3.body[0] ^= 0xff;
+      await assertMod.rejects(
+        () => u3.replayFinish(ack3.key!),
+        /LARGE_R2_READBACK_INTEGRITY/
+      );
+      assertMod.strictEqual(fsMod.existsSync(u3.spoolFile), true, 'Agent spool MUST NOT be cleaned when R2 object is tampered');
+
+      // 4. Retention expiry -> lost-ACK replay MUST fail & preserve Agent spool
+      const h4 = makeDoHarness({ stagedRules: s04RuleFor('retention') });
+      const do4: any = h4.createDo();
+      await do4.ready;
+      const u4 = await makePayloadAndUpload(h4, do4, 'retention');
+      const ack4 = await uploadLargeArtifactBatch(u4.liveTask, 'a'.repeat(32), u4.batch, u4.exchange, () => true);
+      fsMod.writeFileSync(u4.spoolFile, u4.payload);
+      h4.db.prepare('UPDATE artifacts SET createdAt = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, ack4.artifactIds![0]);
+      const cleanedCount = await do4.cleanupExpiredArtifacts(Date.now());
+      assertMod.strictEqual(cleanedCount, 1);
+      await assertMod.rejects(
+        () => u4.replayFinish(ack4.key!),
+        /LARGE_R2_RETENTION_EXPIRED/
+      );
+      assertMod.strictEqual(fsMod.existsSync(u4.spoolFile), true, 'Agent spool MUST NOT be cleaned after retention expiry');
+
+      // 5. Quota failure -> lost-ACK replay MUST fail BEFORE R2 calls & preserve Agent spool
+      // Initial upload consumes: 2 head + 18 get = 20 Class B ops. Set limit = 20 so replay fails immediately!
+      const h5 = makeDoHarness({ maxClassBOperationsMonth: 20, stagedRules: s04RuleFor('quota') });
+      const do5: any = h5.createDo();
+      await do5.ready;
+      const u5 = await makePayloadAndUpload(h5, do5, 'quota');
+      const ack5 = await uploadLargeArtifactBatch(u5.liveTask, 'a'.repeat(32), u5.batch, u5.exchange, () => true);
+      fsMod.writeFileSync(u5.spoolFile, u5.payload);
+      const headsAtLimit = h5.r2Calls.head;
+      const getsAtLimit = h5.r2Calls.get;
+      await assertMod.rejects(
+        () => u5.replayFinish(ack5.key!),
+        /R2_USAGE_LIMIT_EXCEEDED/
+      );
+      assertMod.strictEqual(h5.r2Calls.head, headsAtLimit, 'Quota failure must block R2.head');
+      assertMod.strictEqual(h5.r2Calls.get, getsAtLimit, 'Quota failure must block R2.get');
+      assertMod.strictEqual(fsMod.existsSync(u5.spoolFile), true, 'Agent spool MUST NOT be cleaned on R2 quota failure');
+
+      passed++;
+    } finally {
+      try { fsMod.rmSync(s04Dir, { recursive: true, force: true }); } catch {}
+    }
+  } catch (err) {
+    console.error('S04 failed:', err);
     failed++;
   }
 
