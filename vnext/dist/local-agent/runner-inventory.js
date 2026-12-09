@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_MAX_EVIDENCE_AGE_MS = void 0;
+exports.REQUIRED_NEGATIVE_SECURITY_IDS_BY_TIER = exports.DEFAULT_MAX_EVIDENCE_AGE_MS = void 0;
 exports.expectedIsolationForTier = expectedIsolationForTier;
 exports.normalizeCpuArchitecture = normalizeCpuArchitecture;
 exports.inspectPeMachineArchitecture = inspectPeMachineArchitecture;
@@ -52,6 +52,23 @@ const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 exports.DEFAULT_MAX_EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_EVIDENCE_CLOCK_SKEW_MS = 60_000;
 const MAX_REPORT_FILE_BYTES = 512 * 1024;
+exports.REQUIRED_NEGATIVE_SECURITY_IDS_BY_TIER = Object.freeze({
+    strict_appcontainer: Object.freeze([
+        'ac_dotnet_root_non_leakage',
+        'ac_core_boundary',
+        'ac_ipc_boundary'
+    ]),
+    isolated_build: Object.freeze([
+        'job_dotnet_root_non_leakage',
+        'job_process_tree_drain',
+        'job_host_fallback_denied'
+    ]),
+    compatibility_runner: Object.freeze([
+        'compat_job_object_boundary',
+        'compat_dotnet_root_non_leakage',
+        'compat_host_fallback_denied'
+    ])
+});
 function expectedIsolationForTier(tier) {
     if (tier === 'strict_appcontainer')
         return 'appcontainer_job';
@@ -153,12 +170,33 @@ function isRunnerSecurityEvidenceFresh(evidence, now = Date.now(), maxEvidenceAg
     }
     return true;
 }
+function isTrustedProtectedDir(dir) {
+    if (typeof dir !== 'string' || !path.isAbsolute(dir))
+        return undefined;
+    try {
+        const stat = fs.lstatSync(dir);
+        if (!stat.isDirectory() || stat.isSymbolicLink())
+            return undefined;
+        const realDir = fs.realpathSync(dir);
+        if (path.relative(path.resolve(dir), realDir) !== '')
+            return undefined;
+        const realTmp = fs.realpathSync(os.tmpdir());
+        if (path.relative(realTmp, realDir) === '')
+            return undefined;
+        if (process.platform !== 'win32' && (stat.mode & 0o022) !== 0)
+            return undefined;
+        return realDir;
+    }
+    catch {
+        return undefined;
+    }
+}
 function isWithinTrustedDirs(realFilePath, trustedReportDirs) {
     return trustedReportDirs.some(dir => {
-        if (typeof dir !== 'string' || !path.isAbsolute(dir))
+        const realDir = isTrustedProtectedDir(dir);
+        if (!realDir)
             return false;
         try {
-            const realDir = fs.realpathSync(dir);
             const rel = path.relative(realDir, realFilePath);
             return rel !== '' && !rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel);
         }
@@ -184,7 +222,13 @@ function isValidSecurityEvidence(evidence, tier, executableSha256, expectedPolic
     if (typeof ev.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(ev.policyFingerprint)) {
         return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_REQUIRED' };
     }
-    if (expectedPolicyFingerprint !== undefined && ev.policyFingerprint !== expectedPolicyFingerprint) {
+    if (options?.requireLocalReport) {
+        if (!expectedPolicyFingerprint || !SHA256_HEX_RE.test(expectedPolicyFingerprint) ||
+            ev.policyFingerprint !== expectedPolicyFingerprint) {
+            return { valid: false, reason: 'RUNNER_POLICY_FINGERPRINT_MISMATCH' };
+        }
+    }
+    else if (expectedPolicyFingerprint !== undefined && ev.policyFingerprint !== expectedPolicyFingerprint) {
         return { valid: false, reason: 'RUNNER_POLICY_FINGERPRINT_MISMATCH' };
     }
     if (ev.verifiedIsolation !== expectedIsolationForTier(tier)) {
@@ -220,7 +264,7 @@ function isValidSecurityEvidence(evidence, tier, executableSha256, expectedPolic
             if (path.relative(path.resolve(ev.reportPath), realReportPath) !== '') {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INVALID' };
             }
-            if (options.trustedReportDirs && options.trustedReportDirs.length > 0 &&
+            if (!options.trustedReportDirs || options.trustedReportDirs.length === 0 ||
                 !isWithinTrustedDirs(realReportPath, options.trustedReportDirs)) {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_UNTRUSTED' };
             }
@@ -249,51 +293,56 @@ function isValidSecurityEvidence(evidence, tier, executableSha256, expectedPolic
         if (report.overallStatus !== 'PASS') {
             return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
         }
-        if (report.counts !== undefined) {
-            if (!report.counts || typeof report.counts !== 'object' || Array.isArray(report.counts) ||
-                report.counts.FAIL !== 0 || report.counts.BLOCKED !== 0 ||
-                typeof report.counts.PASS !== 'number' || report.counts.PASS <= 0) {
+        if (!report.counts || typeof report.counts !== 'object' || Array.isArray(report.counts) ||
+            report.counts.FAIL !== 0 || report.counts.BLOCKED !== 0 ||
+            !Number.isSafeInteger(report.counts.PASS) || report.counts.PASS <= 0) {
+            return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+        }
+        if (!Array.isArray(report.items) || report.items.length === 0 ||
+            report.counts.PASS !== report.items.length) {
+            return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+        }
+        const itemStatusById = new Map();
+        for (const item of report.items) {
+            if (!item || typeof item !== 'object' || Array.isArray(item) ||
+                typeof item.id !== 'string' || item.id.length === 0 ||
+                item.status !== 'PASS' || itemStatusById.has(item.id)) {
+                return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
+            }
+            itemStatusById.set(item.id, item.status);
+        }
+        const requiredSecurityIds = exports.REQUIRED_NEGATIVE_SECURITY_IDS_BY_TIER[tier];
+        for (const reqId of requiredSecurityIds) {
+            if (itemStatusById.get(reqId) !== 'PASS') {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
             }
         }
-        if (report.items !== undefined) {
-            if (!Array.isArray(report.items) || report.items.length === 0 ||
-                !report.items.every((item) => item && typeof item === 'object' && item.status === 'PASS')) {
-                return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
-            }
-        }
-        if (report.negativeSecurityAccepted !== true) {
-            return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
-        }
-        if (report.negativeSecurityTestsFailed !== undefined && report.negativeSecurityTestsFailed !== 0) {
-            return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
-        }
-        if (report.negativeSecurityTestsPassed !== undefined &&
-            (!Number.isSafeInteger(report.negativeSecurityTestsPassed) || report.negativeSecurityTestsPassed < 1)) {
+        if (report.negativeSecurityAccepted !== true ||
+            report.negativeSecurityTestsFailed !== 0 ||
+            !Number.isSafeInteger(report.negativeSecurityTestsPassed) ||
+            report.negativeSecurityTestsPassed < requiredSecurityIds.length) {
             return { valid: false, reason: 'RUNNER_SECURITY_REPORT_NOT_PASSED' };
         }
         if (report.executableSha256 !== executableSha256) {
             return { valid: false, reason: 'RUNNER_SECURITY_EVIDENCE_DIGEST_MISMATCH' };
         }
-        if (report.executablePath !== undefined) {
-            try {
-                if (typeof report.executablePath !== 'string' || !options.executablePath ||
-                    path.relative(fs.realpathSync(report.executablePath), fs.realpathSync(options.executablePath)) !== '') {
-                    return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
-                }
-            }
-            catch {
+        try {
+            if (typeof report.executablePath !== 'string' || !options.executablePath ||
+                path.relative(fs.realpathSync(report.executablePath), fs.realpathSync(options.executablePath)) !== '') {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
             }
+        }
+        catch {
+            return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
         }
         if (report.verifiedIsolation !== expectedIsolationForTier(tier)) {
             return { valid: false, reason: 'RUNNER_SECURITY_ISOLATION_MISMATCH' };
         }
-        if (report.tier !== undefined && report.tier !== tier) {
+        if (report.tier !== tier) {
             return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
         }
         const reportArch = report.cpuArchitecture ?? report.arch;
-        if (reportArch !== undefined && normalizeCpuArchitecture(String(reportArch)) !== options.cpuArchitecture) {
+        if (reportArch === undefined || normalizeCpuArchitecture(String(reportArch)) !== options.cpuArchitecture) {
             return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
         }
         if (typeof report.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(report.policyFingerprint) ||
@@ -313,12 +362,12 @@ function isValidSecurityEvidence(evidence, tier, executableSha256, expectedPolic
             if (typeof report.appContainerSid !== 'string' || report.appContainerSid !== options.appContainerSid) {
                 return { valid: false, reason: 'RUNNER_SECURITY_SID_MISMATCH' };
             }
-            if (report.isFullSecuritySandbox !== undefined && report.isFullSecuritySandbox !== true) {
+            if (report.isFullSecuritySandbox !== true) {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
             }
         }
         else {
-            if (report.appContainerSid !== undefined || report.isFullSecuritySandbox === true) {
+            if (report.appContainerSid !== undefined || report.isFullSecuritySandbox !== false) {
                 return { valid: false, reason: 'RUNNER_SECURITY_REPORT_INAPPLICABLE' };
             }
         }

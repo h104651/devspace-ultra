@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { AddressInfo } from 'net';
 import {
+  REQUIRED_NEGATIVE_SECURITY_IDS_BY_TIER,
   RunnerIsolationTier,
   RunnerSecurityEvidence,
   buildRunnerInventory,
@@ -31,6 +32,7 @@ function writeMinimalPe(filePath: string, machine: number): void {
 }
 
 let evidenceCounter = 0;
+const TEST_POLICY_FP = 'f'.repeat(64);
 function makeEvidence(
   filePath: string,
   tier: RunnerIsolationTier,
@@ -41,36 +43,55 @@ function makeEvidence(
     expiresAt?: number;
     overallStatus?: 'PASS' | 'FAIL' | 'BLOCKED';
     negativeSecurityAccepted?: boolean;
+    negativeSecurityTestsPassed?: number;
+    negativeSecurityTestsFailed?: number;
     isFullSecuritySandbox?: boolean;
     arch?: string;
     reportDir?: string;
+    items?: Array<{ id: string; status: string }>;
+    counts?: { PASS: number; FAIL: number; BLOCKED: number };
+    omitFields?: string[];
   } = {}
 ): RunnerSecurityEvidence {
   const executableSha256 = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-  const policyFingerprint = options.policyFingerprint ?? 'f'.repeat(64);
+  const policyFingerprint = options.policyFingerprint ?? TEST_POLICY_FP;
   const acceptedAt = options.acceptedAt ?? Date.now();
   const expiresAt = options.expiresAt ?? (acceptedAt + 24 * 60 * 60 * 1000);
   const verifiedIsolation = expectedIsolationForTier(tier);
   const reportDir = options.reportDir ?? path.dirname(filePath);
+  fs.mkdirSync(reportDir, { recursive: true });
   const reportPath = path.join(reportDir, `acceptance-report-${++evidenceCounter}.json`);
+  const status = options.overallStatus ?? 'PASS';
+  const defaultItems = REQUIRED_NEGATIVE_SECURITY_IDS_BY_TIER[tier].map(id => ({ id, status }));
+  const items = options.items ?? defaultItems;
+  const counts = options.counts ?? {
+    PASS: items.filter(i => i.status === 'PASS').length,
+    FAIL: items.filter(i => i.status === 'FAIL').length,
+    BLOCKED: items.filter(i => i.status === 'BLOCKED').length
+  };
+  const detectedArch = options.arch ?? inspectPeMachineArchitecture(filePath);
   const reportBody: any = {
     schemaVersion: 1,
     tier,
     verifiedIsolation,
+    executablePath: filePath,
     executableSha256,
     policyFingerprint,
     acceptedAt,
     expiresAt,
-    overallStatus: options.overallStatus ?? 'PASS',
+    overallStatus: status,
     negativeSecurityAccepted: options.negativeSecurityAccepted ?? true,
-    negativeSecurityTestsPassed: 3,
-    negativeSecurityTestsFailed: 0,
-    counts: { PASS: 3, FAIL: 0, BLOCKED: 0 },
-    items: [{ id: 'neg_sec_1', status: options.overallStatus ?? 'PASS' }],
-    ...(options.arch ? { arch: options.arch } : {}),
+    negativeSecurityTestsPassed: options.negativeSecurityTestsPassed ?? items.length,
+    negativeSecurityTestsFailed: options.negativeSecurityTestsFailed ?? 0,
+    counts,
+    items,
+    arch: detectedArch,
     ...(options.appContainerSid ? { appContainerSid: options.appContainerSid } : {}),
-    ...(options.isFullSecuritySandbox !== undefined ? { isFullSecuritySandbox: options.isFullSecuritySandbox } : {})
+    isFullSecuritySandbox: options.isFullSecuritySandbox ?? (tier === 'strict_appcontainer')
   };
+  for (const field of options.omitFields ?? []) {
+    delete reportBody[field];
+  }
   fs.writeFileSync(reportPath, JSON.stringify(reportBody, null, 2));
   const reportSha256 = crypto.createHash('sha256').update(fs.readFileSync(reportPath)).digest('hex');
   return {
@@ -91,6 +112,10 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
   let passed = 0;
   let failed = 0;
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devspace-runner-mgmt-'));
+  const trustedReportsDir = path.join(tmpRoot, 'trusted-reports');
+  const untrustedReportsDir = path.join(tmpRoot, 'untrusted-reports');
+  fs.mkdirSync(trustedReportsDir, { recursive: true });
+  fs.mkdirSync(untrustedReportsDir, { recursive: true });
 
   try {
     // 1. PE architecture detection (host Node + synthetic arm64/x64/x86/invalid)
@@ -133,9 +158,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       appContainerSid: validSid,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid }),
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir }),
       capabilities: ['local:build_project', 'local:run_tests']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(strictOk.securityStatus, 'ADMITTED');
     assert.strictEqual(strictOk.isFullSecuritySandbox, true);
     assert.strictEqual(strictOk.isArm64Native, true);
@@ -148,9 +173,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       executablePath: unknownPe,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(unknownPe, 'isolated_build'),
+      securityEvidence: makeEvidence(unknownPe, 'isolated_build', { reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(unknownArchRunner.cpuArchitecture, 'unknown', 'Unknown PE architecture must NOT be replaced with hostArchitecture');
     assert.strictEqual(unknownArchRunner.isArm64Native, false);
     assert.strictEqual(unknownArchRunner.securityStatus, 'BLOCKED');
@@ -177,9 +202,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       executablePath: arm64Pe,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: { ...makeEvidence(arm64Pe, 'isolated_build'), executableSha256: '0'.repeat(64) },
+      securityEvidence: { ...makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }), executableSha256: '0'.repeat(64) },
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(badDigestEvidence.securityStatus, 'BLOCKED');
 
     // S02: Format-only reportSha256 without a real verified report file MUST stay BLOCKED
@@ -193,18 +218,18 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       securityEvidence: {
         reportSha256: 'e'.repeat(64),
         executableSha256: crypto.createHash('sha256').update(fs.readFileSync(arm64Pe)).digest('hex'),
-        policyFingerprint: 'f'.repeat(64),
+        policyFingerprint: TEST_POLICY_FP,
         acceptedAt: Date.now(),
         verifiedIsolation: 'appcontainer_job',
         appContainerSid: validSid
       },
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(formatOnlyReport.securityStatus, 'BLOCKED');
     assert.strictEqual(formatOnlyReport.blockReason, 'RUNNER_SECURITY_REPORT_MISSING');
 
     // S02: Missing report file MUST stay BLOCKED
-    const missingReportEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid });
+    const missingReportEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir });
     fs.unlinkSync(missingReportEv.reportPath!);
     const missingReportRunner = classifyRunnerDescriptor({
       runnerId: 'win-missing-report',
@@ -215,12 +240,12 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       negativeSecurityAccepted: true,
       securityEvidence: missingReportEv,
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(missingReportRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(missingReportRunner.blockReason, 'RUNNER_SECURITY_REPORT_MISSING');
 
     // S02: Tampered report file MUST stay BLOCKED
-    const tamperedEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid });
+    const tamperedEv = makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir });
     fs.appendFileSync(tamperedEv.reportPath!, ' ');
     const tamperedRunner = classifyRunnerDescriptor({
       runnerId: 'win-tampered-report',
@@ -231,7 +256,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       negativeSecurityAccepted: true,
       securityEvidence: tamperedEv,
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(tamperedRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(tamperedRunner.blockReason, 'RUNNER_SECURITY_REPORT_TAMPERED');
 
@@ -243,9 +268,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       appContainerSid: validSid,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, overallStatus: 'BLOCKED' }),
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, overallStatus: 'BLOCKED', reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(failedReportRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(failedReportRunner.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
 
@@ -257,11 +282,130 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       appContainerSid: validSid,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, policyFingerprint: '1'.repeat(64) }),
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, policyFingerprint: '1'.repeat(64), reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64', { expectedPolicyFingerprint: '2'.repeat(64) });
+    }, 'arm64', { expectedPolicyFingerprint: '2'.repeat(64), trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(wrongFpRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(wrongFpRunner.blockReason, 'RUNNER_POLICY_FINGERPRINT_MISMATCH');
+
+    // Phase 7 P1: Omitted expectedPolicyFingerprint MUST stay BLOCKED
+    const missingFpRunner = classifyRunnerDescriptor({
+      runnerId: 'win-missing-fp',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(missingFpRunner.securityStatus, 'BLOCKED');
+    assert.strictEqual(missingFpRunner.blockReason, 'RUNNER_POLICY_FINGERPRINT_MISMATCH');
+
+    // Phase 7 P1: Minimal JSON report (overallStatus=PASS only, omitting counts/items/executablePath/tier/arch) MUST stay BLOCKED
+    const minimalPassReport = classifyRunnerDescriptor({
+      runnerId: 'win-minimal-pass',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
+        appContainerSid: validSid,
+        reportDir: trustedReportsDir,
+        omitFields: ['counts', 'items', 'executablePath', 'tier', 'arch', 'isFullSecuritySandbox', 'negativeSecurityTestsPassed', 'negativeSecurityTestsFailed']
+      }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(minimalPassReport.securityStatus, 'BLOCKED');
+    assert.strictEqual(minimalPassReport.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
+
+    // Phase 7 P1: Omitting counts or items individually MUST stay BLOCKED
+    const omittedCounts = classifyRunnerDescriptor({
+      runnerId: 'win-omit-counts',
+      tier: 'isolated_build',
+      executablePath: arm64Pe,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir, omitFields: ['counts'] }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(omittedCounts.securityStatus, 'BLOCKED');
+    assert.strictEqual(omittedCounts.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
+
+    const omittedItems = classifyRunnerDescriptor({
+      runnerId: 'win-omit-items',
+      tier: 'isolated_build',
+      executablePath: arm64Pe,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir, omitFields: ['items'] }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(omittedItems.securityStatus, 'BLOCKED');
+    assert.strictEqual(omittedItems.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
+
+    // Phase 7 P1: Incomplete negative security ID set MUST stay BLOCKED
+    const incompleteNegSec = classifyRunnerDescriptor({
+      runnerId: 'win-incomplete-negsec',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
+        appContainerSid: validSid,
+        reportDir: trustedReportsDir,
+        items: [
+          { id: 'ac_dotnet_root_non_leakage', status: 'PASS' },
+          { id: 'ac_core_boundary', status: 'PASS' }
+          // missing ac_ipc_boundary
+        ]
+      }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(incompleteNegSec.securityStatus, 'BLOCKED');
+    assert.strictEqual(incompleteNegSec.blockReason, 'RUNNER_SECURITY_REPORT_NOT_PASSED');
+
+    // Phase 7 P1: Untrusted report directory (outside trustedReportDirs, omitted trustedReportDirs, or os.tmpdir()) MUST stay BLOCKED
+    const outsideTrustedDir = classifyRunnerDescriptor({
+      runnerId: 'win-untrusted-dir',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: untrustedReportsDir }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
+    assert.strictEqual(outsideTrustedDir.securityStatus, 'BLOCKED');
+    assert.strictEqual(outsideTrustedDir.blockReason, 'RUNNER_SECURITY_REPORT_UNTRUSTED');
+
+    const omittedTrustedDirs = classifyRunnerDescriptor({
+      runnerId: 'win-no-trusted-dirs',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP });
+    assert.strictEqual(omittedTrustedDirs.securityStatus, 'BLOCKED');
+    assert.strictEqual(omittedTrustedDirs.blockReason, 'RUNNER_SECURITY_REPORT_UNTRUSTED');
+
+    const tmpRootTrusted = classifyRunnerDescriptor({
+      runnerId: 'win-tmproot-trusted',
+      tier: 'strict_appcontainer',
+      executablePath: arm64Pe,
+      appContainerSid: validSid,
+      jobObjectEnforced: true,
+      negativeSecurityAccepted: true,
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir }),
+      capabilities: ['local:build_project']
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [os.tmpdir()] });
+    assert.strictEqual(tmpRootTrusted.securityStatus, 'BLOCKED');
+    assert.strictEqual(tmpRootTrusted.blockReason, 'RUNNER_SECURITY_REPORT_UNTRUSTED');
 
     // S02: Expired evidence MUST stay BLOCKED
     const expiredRunner = classifyRunnerDescriptor({
@@ -274,10 +418,11 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
         appContainerSid: validSid,
         acceptedAt: Date.now() - 10_000,
-        expiresAt: Date.now() - 1_000
+        expiresAt: Date.now() - 1_000,
+        reportDir: trustedReportsDir
       }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(expiredRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(expiredRunner.blockReason, 'RUNNER_SECURITY_EVIDENCE_EXPIRED');
 
@@ -289,9 +434,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       appContainerSid: validSid,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: 'S-1-15-2-9-9-9-9-9-9-9' }),
+      securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: 'S-1-15-2-9-9-9-9-9-9-9', reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(wrongSidRunner.securityStatus, 'BLOCKED');
     assert.strictEqual(wrongSidRunner.blockReason, 'RUNNER_SECURITY_SID_MISMATCH');
 
@@ -301,9 +446,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       executablePath: arm64Pe,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { isFullSecuritySandbox: true }),
+      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { isFullSecuritySandbox: true, reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(inapplicableSandboxClaim.securityStatus, 'BLOCKED');
     assert.strictEqual(inapplicableSandboxClaim.blockReason, 'RUNNER_SECURITY_REPORT_INAPPLICABLE');
 
@@ -314,9 +459,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       executablePath: arm64Pe,
       jobObjectEnforced: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+      securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }),
       capabilities: ['local:build_project']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(isolatedBuild.securityStatus, 'ADMITTED');
     assert.strictEqual(isolatedBuild.isFullSecuritySandbox, false, 'Job Object must NEVER claim full security sandbox');
 
@@ -328,9 +473,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       jobObjectEnforced: true,
       compatibilityAuthorized: false,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner'),
+      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner', { reportDir: trustedReportsDir }),
       capabilities: ['local:run_tests']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(unauthCompat.securityStatus, 'BLOCKED');
     assert.strictEqual(unauthCompat.blockReason, 'RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED');
 
@@ -341,9 +486,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       jobObjectEnforced: false,
       compatibilityAuthorized: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner'),
+      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner', { reportDir: trustedReportsDir }),
       capabilities: ['local:run_tests']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(unisolatedCompat.securityStatus, 'BLOCKED');
     assert.strictEqual(unisolatedCompat.blockReason, 'RUNNER_JOB_OBJECT_REQUIRED');
 
@@ -355,9 +500,9 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       jobObjectEnforced: true,
       compatibilityAuthorized: true,
       negativeSecurityAccepted: true,
-      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner'),
+      securityEvidence: makeEvidence(x64Pe, 'compatibility_runner', { reportDir: trustedReportsDir }),
       capabilities: ['local:run_tests']
-    }, 'arm64');
+    }, 'arm64', { expectedPolicyFingerprint: TEST_POLICY_FP, trustedReportDirs: [trustedReportsDir] });
     assert.strictEqual(compatRunner.securityStatus, 'ADMITTED');
     assert.strictEqual(compatRunner.isArm64Native, false);
     assert.strictEqual(compatRunner.isFullSecuritySandbox, false);
@@ -452,6 +597,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
     // 5. RunnerManager: policyRevision binding + blocked negative security gate + no host fallback
     const manager = new RunnerManager({
       hostArchitecture: 'arm64',
+      externalPolicyFingerprint: TEST_POLICY_FP,
+      trustedReportDirs: [trustedReportsDir],
       runners: [
         {
           runnerId: 'job-only-build',
@@ -459,7 +606,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           executablePath: arm64Pe,
           jobObjectEnforced: true,
           negativeSecurityAccepted: true,
-          securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+          securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }),
           capabilities: ['local:build_project']
         },
         {
@@ -469,7 +616,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           jobObjectEnforced: true,
           compatibilityAuthorized: true,
           negativeSecurityAccepted: true,
-          securityEvidence: makeEvidence(x64Pe, 'compatibility_runner'),
+          securityEvidence: makeEvidence(x64Pe, 'compatibility_runner', { reportDir: trustedReportsDir }),
           capabilities: ['local:run_tests']
         },
         {
@@ -538,6 +685,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
     // S01: Strict BLOCKED + Isolated Build ADMITTED -> omitted requiredTier MUST NOT fall back to isolated_build!
     const strictBlockedIsoAdmitted = new RunnerManager({
       hostArchitecture: 'arm64',
+      externalPolicyFingerprint: TEST_POLICY_FP,
+      trustedReportDirs: [trustedReportsDir],
       runners: [
         {
           runnerId: 'strict-blocked-1',
@@ -554,7 +703,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           executablePath: arm64Pe,
           jobObjectEnforced: true,
           negativeSecurityAccepted: true,
-          securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+          securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }),
           capabilities: ['local:build_project']
         }
       ]
@@ -590,6 +739,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
     let clockNow = Date.now();
     const expiringManager = new RunnerManager({
       hostArchitecture: 'arm64',
+      externalPolicyFingerprint: TEST_POLICY_FP,
+      trustedReportDirs: [trustedReportsDir],
       now: () => clockNow,
       runners: [
         {
@@ -602,7 +753,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', {
             appContainerSid: validSid,
             acceptedAt: clockNow,
-            expiresAt: clockNow + 5_000
+            expiresAt: clockNow + 5_000,
+            reportDir: trustedReportsDir
           }),
           capabilities: ['local:build_project']
         }
@@ -711,6 +863,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
 
     const dispatchManager = new RunnerManager({
       hostArchitecture: 'arm64',
+      externalPolicyFingerprint: TEST_POLICY_FP,
+      trustedReportDirs: [trustedReportsDir],
       runners: [
         {
           runnerId: 'strict-blocked',
@@ -727,7 +881,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
           executablePath: arm64Pe,
           jobObjectEnforced: true,
           negativeSecurityAccepted: true,
-          securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+          securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }),
           capabilities: ['local:build_project']
         },
         {
@@ -932,6 +1086,8 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       // (d) Strict AppContainer runner whose native JobRunner fails -> TaskExecutor fails closed with ZERO fallback to Job Object or host!
       const strictAdmittedManager = new RunnerManager({
         hostArchitecture: 'arm64',
+        externalPolicyFingerprint: TEST_POLICY_FP,
+        trustedReportDirs: [trustedReportsDir],
         runners: [
           {
             runnerId: 'strict-admitted',
@@ -940,7 +1096,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
             appContainerSid: validSid,
             jobObjectEnforced: true,
             negativeSecurityAccepted: true,
-            securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid }),
+            securityEvidence: makeEvidence(arm64Pe, 'strict_appcontainer', { appContainerSid: validSid, reportDir: trustedReportsDir }),
             capabilities: ['local:build_project']
           },
           {
@@ -949,7 +1105,7 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
             executablePath: arm64Pe,
             jobObjectEnforced: true,
             negativeSecurityAccepted: true,
-            securityEvidence: makeEvidence(arm64Pe, 'isolated_build'),
+            securityEvidence: makeEvidence(arm64Pe, 'isolated_build', { reportDir: trustedReportsDir }),
             capabilities: ['local:build_project']
           }
         ]
@@ -1054,6 +1210,55 @@ export async function runRunnerManagementUnitTests(): Promise<{ passed: number; 
       await agentMismatchExe.runAssignedTask(exeTask, fakeSocket);
       const exeFail = exeMsgs.find(m => m.type === 'TASK_FAIL');
       assert.ok(exeFail && /RUNNER_NATIVE_BINDING_MISMATCH/.test(exeFail.error?.code || exeFail.error?.message || ''), 'Mismatched runner executable path must fail closed');
+
+      // (f) Phase 7 P1: LocalAgentClient configured directly with runners[] requires trustedReportDirs + actual policyFingerprint
+      const clientProjects = [{
+        projectId: 'p-client-fp',
+        root: dispatchProj,
+        enabled: true,
+        permissions: { read: true, write: false, test: false, build: true, hostExecution: true },
+        commands: { build: { npm_build: { executable: process.execPath, args: ['-v'] } } }
+      }];
+      const probeClient = new LocalAgentClient({
+        gatewayUrl: `ws://127.0.0.1:${port2}/ws/agent`,
+        deviceId: 'dev_probe_fp',
+        token: 'unused',
+        projects: clientProjects
+      }) as any;
+      const actualClientFp = probeClient.computeExecutionPolicyFingerprint();
+      assert.match(actualClientFp, /^[a-f0-9]{64}$/);
+      const runnerWithActualFp = {
+        runnerId: 'iso-client-fp',
+        tier: 'isolated_build' as const,
+        executablePath: arm64Pe,
+        jobObjectEnforced: true,
+        negativeSecurityAccepted: true,
+        securityEvidence: makeEvidence(arm64Pe, 'isolated_build', {
+          policyFingerprint: actualClientFp,
+          reportDir: trustedReportsDir
+        }),
+        capabilities: ['local:build_project']
+      };
+      const untrustedClient = new LocalAgentClient({
+        gatewayUrl: `ws://127.0.0.1:${port2}/ws/agent`,
+        deviceId: 'dev_untrusted_reports',
+        token: 'unused',
+        projects: clientProjects,
+        runners: [runnerWithActualFp]
+      }) as any;
+      assert.strictEqual(untrustedClient.runnerManager.getInventory().runners[0].securityStatus, 'BLOCKED');
+      assert.strictEqual(untrustedClient.runnerManager.getInventory().runners[0].blockReason, 'RUNNER_SECURITY_REPORT_UNTRUSTED');
+
+      const trustedClient = new LocalAgentClient({
+        gatewayUrl: `ws://127.0.0.1:${port2}/ws/agent`,
+        deviceId: 'dev_trusted_reports',
+        token: 'unused',
+        projects: clientProjects,
+        runners: [runnerWithActualFp],
+        trustedReportDirs: [trustedReportsDir]
+      }) as any;
+      assert.strictEqual(trustedClient.runnerManager.getInventory().runners[0].securityStatus, 'ADMITTED');
+      assert.strictEqual(trustedClient.runnerManager.getInventory().runners[0].isFullSecuritySandbox, false);
 
       passed += 2;
     } finally {

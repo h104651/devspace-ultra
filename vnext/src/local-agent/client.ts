@@ -58,6 +58,7 @@ export interface LocalAgentClientConfig {
   windowsAppContainerSid?: string;
   runners?: readonly RunnerRegistrationInput[];
   runnerManager?: RunnerManager;
+  trustedReportDirs?: readonly string[];
   heartbeatIntervalMs?: number;
   pollIntervalMs?: number;
   onPolicyRejected?: (reason: string) => void;
@@ -143,7 +144,8 @@ export class LocalAgentClient {
     } else if (Array.isArray(config.runners) && config.runners.length > 0) {
       this.runnerManager = new RunnerManager({
         runners: config.runners,
-        externalPolicyFingerprint: this.computeExecutionPolicyFingerprint()
+        externalPolicyFingerprint: this.computeExecutionPolicyFingerprint(),
+        trustedReportDirs: config.trustedReportDirs
       });
     }
   }
@@ -623,7 +625,8 @@ export class LocalAgentClient {
       hostArchitecture: probe.hostArchitecture,
       runners: this.config.runners,
       toolchains,
-      externalPolicyFingerprint: this.executionPolicyFingerprint
+      externalPolicyFingerprint: this.executionPolicyFingerprint,
+      trustedReportDirs: this.config.trustedReportDirs
     });
   }
 

@@ -121,7 +121,8 @@ class LocalAgentClient {
         else if (Array.isArray(config.runners) && config.runners.length > 0) {
             this.runnerManager = new runner_manager_1.RunnerManager({
                 runners: config.runners,
-                externalPolicyFingerprint: this.computeExecutionPolicyFingerprint()
+                externalPolicyFingerprint: this.computeExecutionPolicyFingerprint(),
+                trustedReportDirs: config.trustedReportDirs
             });
         }
     }
@@ -606,7 +607,8 @@ class LocalAgentClient {
             hostArchitecture: probe.hostArchitecture,
             runners: this.config.runners,
             toolchains,
-            externalPolicyFingerprint: this.executionPolicyFingerprint
+            externalPolicyFingerprint: this.executionPolicyFingerprint,
+            trustedReportDirs: this.config.trustedReportDirs
         });
     }
     startHeartbeat() {

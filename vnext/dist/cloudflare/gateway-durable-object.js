@@ -102,6 +102,7 @@ class GatewayDurableObject {
     deviceGates = new Map();
     authorityPersistQueue = Promise.resolve();
     cleanupInFlight;
+    retentionDeletingArtifactIds = new Set();
     watchdogDueAt;
     ready;
     baseUrl;
@@ -165,7 +166,7 @@ class GatewayDurableObject {
             const publisher = typeof env.ARTIFACTS_R2.head === 'function'
                 ? new large_artifact_publication_1.R2LargeArtifactPublisher(env.ARTIFACTS_R2, r2Guard, fixedLengthStream)
                 : undefined;
-            this.largeArtifactTransfer = new large_artifact_coordinator_1.LargeArtifactTransferCoordinator(this.taskStore, this.sqliteLargeReceiver, identity => this.largeArtifactSessionAllowed(identity), publisher, this.artifactStore, artifactId => this.storage.isArtifactR2CleanedSync(artifactId));
+            this.largeArtifactTransfer = new large_artifact_coordinator_1.LargeArtifactTransferCoordinator(this.taskStore, this.sqliteLargeReceiver, identity => this.largeArtifactSessionAllowed(identity), publisher, this.artifactStore, artifactId => this.storage.isArtifactR2CleanedSync(artifactId), artifactId => this.retentionDeletingArtifactIds.has(artifactId));
         }
         this.kaggleBackend = new backend_1.KaggleBackend(this.taskStore, this.artifactStore, this.kaggleHttpClient, undefined, DEFAULT_KAGGLE_POLL_MS, { schedule: (taskId, kernelSlug, delayMs) => this.scheduleKagglePoll(taskId, kernelSlug, delayMs) });
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
@@ -583,6 +584,7 @@ class GatewayDurableObject {
                 continue;
             }
             const r2Key = this.r2Storage.objectKey(meta);
+            this.retentionDeletingArtifactIds.add(meta.id);
             try {
                 const existing = await this.r2Storage.headArtifact(r2Key);
                 if (existing) {
@@ -600,6 +602,9 @@ class GatewayDurableObject {
                 if (this.r2Storage.getGuard()?.isPersistenceUncertain()) {
                     break;
                 }
+            }
+            finally {
+                this.retentionDeletingArtifactIds.delete(meta.id);
             }
         }
         return cleaned;

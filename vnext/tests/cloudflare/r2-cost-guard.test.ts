@@ -1209,6 +1209,120 @@ async function runR04ClosureTests(): Promise<{ passed: number; failed: number }>
       assertMod.strictEqual(h5.r2Calls.get, getsAtLimit, 'Quota failure must block R2.get');
       assertMod.strictEqual(fsMod.existsSync(u5.spoolFile), true, 'Agent spool MUST NOT be cleaned on R2 quota failure');
 
+      // 6. Phase 7 P1: Deterministic Replay / Retention Concurrency Tests
+      const deferred = <T = void>() => {
+        let resolve!: (v: T | PromiseLike<T>) => void;
+        let reject!: (err: unknown) => void;
+        const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+        return { promise, resolve, reject };
+      };
+
+      // 6a. Replay in progress MUST NOT be deleted by concurrent retention cleanup
+      const h6a = makeDoHarness({ stagedRules: s04RuleFor('conc-replay') });
+      const do6a: any = h6a.createDo();
+      await do6a.ready;
+      const u6a = await makePayloadAndUpload(h6a, do6a, 'conc-replay');
+      const ack6a = await uploadLargeArtifactBatch(u6a.liveTask, 'a'.repeat(32), u6a.batch, u6a.exchange, () => true);
+      fsMod.writeFileSync(u6a.spoolFile, u6a.payload);
+      h6a.db.prepare('UPDATE artifacts SET createdAt = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, ack6a.artifactIds![0]);
+
+      const origGet6a = h6a.env.ARTIFACTS_R2.get.bind(h6a.env.ARTIFACTS_R2);
+      const getEntered6a = deferred();
+      const releaseGet6a = deferred();
+      let pausedOnce6a = false;
+      h6a.env.ARTIFACTS_R2.get = async (...args: any[]) => {
+        if (!pausedOnce6a) {
+          pausedOnce6a = true;
+          getEntered6a.resolve();
+          await releaseGet6a.promise;
+        }
+        return origGet6a(...args);
+      };
+
+      const replayPromise6a = u6a.replayFinish(ack6a.key!);
+      await getEntered6a.promise;
+      assertMod.strictEqual(do6a.largeArtifactTransfer.isKeyPublishing(ack6a.key!), true, 'Replay must hold publishing lock while verifying R2');
+      const deletesBefore6a = h6a.r2Calls.delete;
+      const cleanedDuringReplay6a = await do6a.cleanupExpiredArtifacts(Date.now());
+      assertMod.strictEqual(cleanedDuringReplay6a, 0, 'Retention cleanup MUST skip artifact while terminal ACK replay is in progress');
+      assertMod.strictEqual(h6a.r2Calls.delete, deletesBefore6a, 'R2.delete MUST NOT be called while replay is in progress');
+      assertMod.strictEqual(h6a.objects.has(ack6a.receipt.r2Key), true);
+      assertMod.strictEqual(do6a.storage.isArtifactR2CleanedSync(ack6a.artifactIds![0]), false);
+      releaseGet6a.resolve();
+      const replayAck6a = await replayPromise6a;
+      assertMod.strictEqual(replayAck6a.ok, true);
+      assertMod.strictEqual(do6a.largeArtifactTransfer.isKeyPublishing(ack6a.key!), false);
+      assertMod.strictEqual(fsMod.existsSync(u6a.spoolFile), false);
+
+      // 6b. Retention already deleting MUST block replay from returning success ACK and preserve Agent spool
+      const h6b = makeDoHarness({ stagedRules: s04RuleFor('conc-ret') });
+      const do6b: any = h6b.createDo();
+      await do6b.ready;
+      const u6b = await makePayloadAndUpload(h6b, do6b, 'conc-ret');
+      const ack6b = await uploadLargeArtifactBatch(u6b.liveTask, 'a'.repeat(32), u6b.batch, u6b.exchange, () => true);
+      fsMod.writeFileSync(u6b.spoolFile, u6b.payload);
+      h6b.db.prepare('UPDATE artifacts SET createdAt = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, ack6b.artifactIds![0]);
+
+      const origDel6b = h6b.env.ARTIFACTS_R2.delete.bind(h6b.env.ARTIFACTS_R2);
+      const delEntered6b = deferred();
+      const releaseDel6b = deferred();
+      h6b.env.ARTIFACTS_R2.delete = async (k: string) => {
+        delEntered6b.resolve();
+        await releaseDel6b.promise;
+        return origDel6b(k);
+      };
+
+      const cleanupPromise6b = do6b.cleanupExpiredArtifacts(Date.now());
+      await delEntered6b.promise;
+      await assertMod.rejects(
+        () => u6b.replayFinish(ack6b.key!),
+        /LARGE_TRANSFER_BUSY/
+      );
+      assertMod.strictEqual(fsMod.existsSync(u6b.spoolFile), true, 'Agent spool MUST be preserved while retention delete is in flight');
+      releaseDel6b.resolve();
+      const cleaned6b = await cleanupPromise6b;
+      assertMod.strictEqual(cleaned6b, 1);
+      await assertMod.rejects(
+        () => u6b.replayFinish(ack6b.key!),
+        /LARGE_R2_RETENTION_EXPIRED/
+      );
+      assertMod.strictEqual(fsMod.existsSync(u6b.spoolFile), true, 'Agent spool MUST remain preserved after retention cleanup completes');
+
+      // 6c. Uncertain retention/replay state MUST preserve Agent spool and release locks cleanly
+      const h6c = makeDoHarness({ stagedRules: s04RuleFor('conc-uncertain') });
+      const do6c: any = h6c.createDo();
+      await do6c.ready;
+      const u6c = await makePayloadAndUpload(h6c, do6c, 'conc-uncertain');
+      const ack6c = await uploadLargeArtifactBatch(u6c.liveTask, 'a'.repeat(32), u6c.batch, u6c.exchange, () => true);
+      fsMod.writeFileSync(u6c.spoolFile, u6c.payload);
+      h6c.db.prepare('UPDATE artifacts SET createdAt = ? WHERE id = ?').run(Date.now() - 3 * 86_400_000, ack6c.artifactIds![0]);
+
+      const delEntered6c = deferred();
+      const releaseDel6c = deferred();
+      h6c.env.ARTIFACTS_R2.delete = async () => {
+        delEntered6c.resolve();
+        await releaseDel6c.promise;
+      };
+      const cleanupPromise6c = do6c.cleanupExpiredArtifacts(Date.now());
+      await delEntered6c.promise;
+      await assertMod.rejects(
+        () => u6c.replayFinish(ack6c.key!),
+        /LARGE_TRANSFER_BUSY/
+      );
+      assertMod.strictEqual(fsMod.existsSync(u6c.spoolFile), true);
+      releaseDel6c.reject(new Error('SIMULATED_R2_DELETE_UNCERTAIN'));
+      const cleaned6c = await cleanupPromise6c;
+      assertMod.strictEqual(cleaned6c, 0);
+      assertMod.strictEqual(do6c.storage.isArtifactR2CleanedSync(ack6c.artifactIds![0]), false);
+
+      h6c.env.ARTIFACTS_R2.get = async () => { throw new Error('SIMULATED_R2_GET_UNCERTAIN'); };
+      await assertMod.rejects(
+        () => u6c.replayFinish(ack6c.key!),
+        /LARGE_ARTIFACT_TRANSFER_FAILED/
+      );
+      assertMod.strictEqual(do6c.largeArtifactTransfer.isKeyPublishing(ack6c.key!), false);
+      assertMod.strictEqual(fsMod.existsSync(u6c.spoolFile), true, 'Agent spool MUST be preserved on uncertain R2 state');
+
       passed++;
     } finally {
       try { fsMod.rmSync(s04Dir, { recursive: true, force: true }); } catch {}

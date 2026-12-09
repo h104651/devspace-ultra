@@ -120,6 +120,7 @@ export class GatewayDurableObject {
   private deviceGates = new Map<string, Promise<void>>();
   private authorityPersistQueue: Promise<void> = Promise.resolve();
   private cleanupInFlight?: Promise<number>;
+  private readonly retentionDeletingArtifactIds = new Set<string>();
   private watchdogDueAt?: number;
   private ready: Promise<void>;
   private baseUrl: string;
@@ -190,7 +191,8 @@ export class GatewayDurableObject {
         identity => this.largeArtifactSessionAllowed(identity),
         publisher,
         this.artifactStore,
-        artifactId => this.storage.isArtifactR2CleanedSync(artifactId)
+        artifactId => this.storage.isArtifactR2CleanedSync(artifactId),
+        artifactId => this.retentionDeletingArtifactIds.has(artifactId)
       );
     }
 
@@ -608,6 +610,7 @@ export class GatewayDurableObject {
         continue;
       }
       const r2Key = this.r2Storage.objectKey(meta);
+      this.retentionDeletingArtifactIds.add(meta.id);
       try {
         const existing = await this.r2Storage.headArtifact(r2Key);
         if (existing) {
@@ -623,6 +626,8 @@ export class GatewayDurableObject {
         if (this.r2Storage.getGuard()?.isPersistenceUncertain()) {
           break;
         }
+      } finally {
+        this.retentionDeletingArtifactIds.delete(meta.id);
       }
     }
     return cleaned;

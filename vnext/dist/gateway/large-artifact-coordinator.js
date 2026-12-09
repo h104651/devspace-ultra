@@ -9,14 +9,16 @@ class LargeArtifactTransferCoordinator {
     publisher;
     artifacts;
     isArtifactR2Cleaned;
+    isArtifactR2CleanupInFlight;
     finishing = new Set();
-    constructor(tasks, storage, sessionAllowed, publisher, artifacts, isArtifactR2Cleaned) {
+    constructor(tasks, storage, sessionAllowed, publisher, artifacts, isArtifactR2Cleaned, isArtifactR2CleanupInFlight) {
         this.tasks = tasks;
         this.storage = storage;
         this.sessionAllowed = sessionAllowed;
         this.publisher = publisher;
         this.artifacts = artifacts;
         this.isArtifactR2Cleaned = isArtifactR2Cleaned;
+        this.isArtifactR2CleanupInFlight = isArtifactR2CleanupInFlight;
     }
     isKeyPublishing(key) {
         return this.finishing.has(key);
@@ -116,43 +118,60 @@ class LargeArtifactTransferCoordinator {
                 if (this.finishing.size > 0)
                     throw new Error('LARGE_TRANSFER_BUSY');
                 const artifactId = replay.artifactIds[0];
-                if (this.artifacts) {
-                    const meta = this.artifacts.getArtifactMetadata(artifactId);
-                    if (!meta || meta.taskId !== identity.taskId || meta.sizeBytes !== replay.sizeBytes || meta.sha256 !== replay.sha256) {
-                        throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
-                    }
+                if (this.isArtifactR2CleanupInFlight?.(artifactId)) {
+                    throw new Error('LARGE_TRANSFER_BUSY');
                 }
-                if (this.publisher || typeof replay.r2Key === 'string') {
-                    if (!this.publisher?.verifyPublished) {
-                        throw new Error('LARGE_R2_PUBLICATION_UNAVAILABLE');
-                    }
-                    if (replay.r2Key !== `large-v1/${key}/payload`) {
-                        throw new Error('LARGE_R2_OBJECT_CONFLICT');
-                    }
-                    if (this.isArtifactR2Cleaned?.(artifactId)) {
-                        throw new Error('LARGE_R2_RETENTION_EXPIRED');
-                    }
-                    const m = this.tasks.getVerifiedLargeArtifactManifest?.(identity, key);
-                    if (!m || m.sizeBytes !== replay.sizeBytes || m.sha256 !== replay.sha256) {
-                        throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
-                    }
-                    const replayAllowed = () => socketAllowed() && this.sessionAllowed(identity) &&
-                        !!this.tasks.getVerifiedLargeArtifactReceipt?.(identity, key);
-                    await this.publisher.verifyPublished(m, replayAllowed);
-                }
-                else {
-                    this.artifacts?.verifyLocalVerifiedArtifact?.(artifactId);
-                }
-                let cleanupPending = false;
+                this.finishing.add(key);
                 try {
-                    if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {
-                        await this.storage.release(key);
+                    if (this.artifacts) {
+                        const meta = this.artifacts.getArtifactMetadata(artifactId);
+                        if (!meta || meta.taskId !== identity.taskId || meta.sizeBytes !== replay.sizeBytes || meta.sha256 !== replay.sha256) {
+                            throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+                        }
                     }
+                    if (this.publisher || typeof replay.r2Key === 'string') {
+                        if (!this.publisher?.verifyPublished) {
+                            throw new Error('LARGE_R2_PUBLICATION_UNAVAILABLE');
+                        }
+                        if (replay.r2Key !== `large-v1/${key}/payload`) {
+                            throw new Error('LARGE_R2_OBJECT_CONFLICT');
+                        }
+                        if (this.isArtifactR2Cleaned?.(artifactId)) {
+                            throw new Error('LARGE_R2_RETENTION_EXPIRED');
+                        }
+                        if (this.isArtifactR2CleanupInFlight?.(artifactId)) {
+                            throw new Error('LARGE_TRANSFER_BUSY');
+                        }
+                        const m = this.tasks.getVerifiedLargeArtifactManifest?.(identity, key);
+                        if (!m || m.sizeBytes !== replay.sizeBytes || m.sha256 !== replay.sha256) {
+                            throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+                        }
+                        const replayAllowed = () => socketAllowed() && this.sessionAllowed(identity) &&
+                            !!this.tasks.getVerifiedLargeArtifactReceipt?.(identity, key) &&
+                            !this.isArtifactR2Cleaned?.(artifactId) &&
+                            !this.isArtifactR2CleanupInFlight?.(artifactId);
+                        await this.publisher.verifyPublished(m, replayAllowed);
+                        if (!replayAllowed()) {
+                            throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+                        }
+                    }
+                    else {
+                        this.artifacts?.verifyLocalVerifiedArtifact?.(artifactId);
+                    }
+                    let cleanupPending = false;
+                    try {
+                        if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {
+                            await this.storage.release(key);
+                        }
+                    }
+                    catch {
+                        cleanupPending = true;
+                    }
+                    return { receipt: replay, cleanupPending };
                 }
-                catch {
-                    cleanupPending = true;
+                finally {
+                    this.finishing.delete(key);
                 }
-                return { receipt: replay, cleanupPending };
             }
         }
         if (!this.tasks.completeVerifiedLargeArtifactTask || !this.artifacts?.publishVerifiedLargeArtifact || !this.storage.readVerifiedPart) {
@@ -162,6 +181,9 @@ class LargeArtifactTransferCoordinator {
         const authority = this.authority(identity, key, socketAllowed);
         if (this.finishing.size > 0)
             throw new Error('LARGE_TRANSFER_BUSY');
+        if (this.isArtifactR2CleanupInFlight?.((0, large_artifact_manifest_1.largeArtifactId)(key))) {
+            throw new Error('LARGE_TRANSFER_BUSY');
+        }
         this.finishing.add(key);
         try {
             let r2Key;
