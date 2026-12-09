@@ -122,6 +122,61 @@ export function verifiedArtifactPath(baseDir: string, metadata: ArtifactMetadata
     const root = path.resolve(baseDir);
     return path.join(root, metadata.taskId, metadata.id + '_' + metadata.name);
 }
+export function verifyExistingVerifiedArtifactFile(baseDir: string, metadata: ArtifactMetadata): void {
+    directDirectory(path.resolve(baseDir));
+    const file = verifiedArtifactPath(baseDir, metadata);
+    if (metadata.storedPath && path.resolve(metadata.storedPath) !== path.resolve(file)) {
+        throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    const dir = path.dirname(file);
+    try {
+        directDirectory(dir);
+    } catch {
+        throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    let exists = false;
+    try {
+        exists = existingRegular(file);
+    } catch {
+        throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    if (!exists) {
+        throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    const lstat = fs.lstatSync(file);
+    const fd = fs.openSync(file, 'r');
+    try {
+        const fstat = fs.fstatSync(fd);
+        if (fstat.dev !== lstat.dev || fstat.ino !== lstat.ino || fstat.nlink !== 1 || fstat.size !== metadata.sizeBytes) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+        const hash = crypto.createHash('sha256');
+        const chunk = Buffer.allocUnsafe(Math.min(1024 * 1024, Math.max(1, metadata.sizeBytes)));
+        let offset = 0;
+        while (offset < metadata.sizeBytes) {
+            const toRead = Math.min(chunk.length, metadata.sizeBytes - offset);
+            const read = fs.readSync(fd, chunk, 0, toRead, offset);
+            if (read <= 0) {
+                throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+            }
+            hash.update(chunk.subarray(0, read));
+            offset += read;
+        }
+        const extra = Buffer.alloc(1);
+        if (fs.readSync(fd, extra, 0, 1, offset) !== 0) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+        const endStat = fs.fstatSync(fd);
+        if (endStat.size !== metadata.sizeBytes || endStat.mtimeMs !== fstat.mtimeMs || endStat.nlink !== 1) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+        if (hash.digest('hex') !== metadata.sha256) {
+            throw new Error('ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+    } finally {
+        fs.closeSync(fd);
+    }
+}
 export function persistVerifiedArtifactFile(baseDir: string, metadata: ArtifactMetadata, bytes: Buffer): void {
     directDirectory(path.resolve(baseDir));
     const file = verifiedArtifactPath(baseDir, metadata);

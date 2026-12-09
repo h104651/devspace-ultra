@@ -1,0 +1,7 @@
+# Command: node.exe C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_independent_review_closure\vnext\node_modules\ts-node\dist\bin.js --project vnext/tsconfig.json -e const { runLargeArtifactE2ETests } = require('./vnext/tests/integration/large-artifact-e2e.test'); runLargeArtifactE2ETests().then(r => { console.log(JSON.stringify(r)); if (r.failed) process.exit(1); });
+# Cwd: .
+# Started: 2026-12-09T03:13:42.090Z
+# Finished: 2026-12-09T03:13:57.415Z
+# ExitCode: 0
+--- STDOUT ---
+{"passed":12,"failed":0}

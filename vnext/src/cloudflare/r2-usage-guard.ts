@@ -104,10 +104,23 @@ export class R2UsageGuard {
       throw new Error('R2_ACCOUNTING_UNAVAILABLE');
   }
 
+  public isPersistenceUncertain(): boolean {
+    return this.persistenceUncertain;
+  }
+
+  public markPersistenceUncertain(): void {
+    this.durableReady = false;
+    this.persistenceUncertain = true;
+  }
+
   private async persistState(): Promise<void> {
     if (!this.storage) return;
     try { await this.storage.saveR2UsageAccounting({ ...this.state }); }
-    catch (err) { this.persistenceUncertain = true; throw err; }
+    catch (err) {
+      this.durableReady = false;
+      this.persistenceUncertain = true;
+      throw err;
+    }
   }
 
   public async hydrate(): Promise<void> {

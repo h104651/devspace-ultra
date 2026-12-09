@@ -473,7 +473,28 @@ class TaskStore {
             if ('kind' in staged) {
                 metadata.stagedAdmission = { actorId: staged.actorId, kind: staged.kind };
             }
+            else if (staged.artifactMode === 'large-v1') {
+                const approved = approvedArtifactNames(staged.approved);
+                const maxSizeBytes = staged.maxArtifactBytes ?? large_artifact_manifest_1.LARGE_ARTIFACT_CLOUD_MAX_BYTES;
+                if (staged.cloud === true && typeof maxSizeBytes === 'number' && maxSizeBytes > large_artifact_manifest_1.LARGE_ARTIFACT_CLOUD_MAX_BYTES) {
+                    throw new Error('LARGE_R2_LOGICAL_LIMIT');
+                }
+                if (approved.length !== 1 || !(0, large_artifact_manifest_1.validLargeArtifactName)(approved[0]) || !(0, large_artifact_manifest_1.validLargeArtifactLimit)(maxSizeBytes) ||
+                    (staged.cloud === true && !(0, large_artifact_manifest_1.validLargeArtifactCloudLimit)(maxSizeBytes))) {
+                    throw new Error('LARGE_ARTIFACT_ADMISSION_DENIED');
+                }
+                metadata.artifactTransfer = {
+                    mode: 'large-v1',
+                    approved: [approved[0]],
+                    maxSizeBytes,
+                    ...(staged.cloud ? { cloud: true } : {})
+                };
+                metadata.stagedAdmission = { actorId: staged.actorId };
+            }
             else {
+                if (staged.artifactMode !== undefined && staged.artifactMode !== 'staged-v1') {
+                    throw new Error('ARTIFACT_ADMISSION_DENIED');
+                }
                 metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
                 metadata.stagedAdmission = { actorId: staged.actorId };
             }
@@ -504,7 +525,13 @@ class TaskStore {
             metadata
         };
         this.tasks.set(taskId, task);
-        this.saveTask(task);
+        try {
+            this.saveTask(task);
+        }
+        catch (err) {
+            this.tasks.delete(taskId);
+            throw err;
+        }
         return task;
     }
     getTask(taskId) {

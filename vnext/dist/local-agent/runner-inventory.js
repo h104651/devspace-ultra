@@ -33,8 +33,10 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.expectedIsolationForTier = expectedIsolationForTier;
 exports.normalizeCpuArchitecture = normalizeCpuArchitecture;
 exports.inspectPeMachineArchitecture = inspectPeMachineArchitecture;
+exports.inspectRunnerExecutable = inspectRunnerExecutable;
 exports.classifyRunnerDescriptor = classifyRunnerDescriptor;
 exports.computeRunnerInventoryRevision = computeRunnerInventoryRevision;
 exports.buildRunnerInventory = buildRunnerInventory;
@@ -44,6 +46,14 @@ const fs = __importStar(require("fs"));
 const os = __importStar(require("os"));
 const path = __importStar(require("path"));
 const APP_CONTAINER_SID_RE = /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+function expectedIsolationForTier(tier) {
+    if (tier === 'strict_appcontainer')
+        return 'appcontainer_job';
+    if (tier === 'isolated_build')
+        return 'job_object';
+    return 'compat_job_object';
+}
 function normalizeCpuArchitecture(arch) {
     if (!arch)
         return 'unknown';
@@ -61,8 +71,8 @@ function inspectPeMachineArchitecture(filePath) {
         return 'unknown';
     let fd;
     try {
-        const stat = fs.statSync(filePath);
-        if (!stat.isFile() || stat.size < 64)
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.size < 64)
             return 'unknown';
         fd = fs.openSync(filePath, 'r');
         const dos = Buffer.alloc(64);
@@ -97,18 +107,73 @@ function inspectPeMachineArchitecture(filePath) {
         }
     }
 }
-function classifyRunnerDescriptor(input, hostArch = normalizeCpuArchitecture(os.arch())) {
+function inspectRunnerExecutable(filePath) {
+    if (!filePath || typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
+        return { valid: false, peArch: 'unknown' };
+    }
+    try {
+        const stat = fs.lstatSync(filePath);
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 ||
+            path.relative(path.resolve(filePath), fs.realpathSync(filePath)) !== '') {
+            return { valid: false, peArch: 'unknown' };
+        }
+        const peArch = inspectPeMachineArchitecture(filePath);
+        const bytes = fs.readFileSync(filePath);
+        if (bytes.byteLength !== stat.size) {
+            return { valid: false, peArch: 'unknown' };
+        }
+        const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+        return { valid: true, sha256, peArch };
+    }
+    catch {
+        return { valid: false, peArch: 'unknown' };
+    }
+}
+function isValidSecurityEvidence(evidence, tier, executableSha256, expectedPolicyFingerprint) {
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence))
+        return false;
+    const ev = evidence;
+    if (typeof ev.reportSha256 !== 'string' || !SHA256_HEX_RE.test(ev.reportSha256))
+        return false;
+    if (typeof ev.executableSha256 !== 'string' || !SHA256_HEX_RE.test(ev.executableSha256))
+        return false;
+    if (executableSha256 && ev.executableSha256 !== executableSha256)
+        return false;
+    if (typeof ev.policyFingerprint !== 'string' || !SHA256_HEX_RE.test(ev.policyFingerprint))
+        return false;
+    if (expectedPolicyFingerprint && ev.policyFingerprint !== expectedPolicyFingerprint)
+        return false;
+    if (typeof ev.acceptedAt !== 'number' || !Number.isSafeInteger(ev.acceptedAt) || ev.acceptedAt <= 0)
+        return false;
+    if (ev.verifiedIsolation !== expectedIsolationForTier(tier))
+        return false;
+    return true;
+}
+function classifyRunnerDescriptor(input, hostArch = normalizeCpuArchitecture(os.arch()), options) {
     if (!input || typeof input.runnerId !== 'string' || !/^[A-Za-z0-9_.:-]{1,64}$/.test(input.runnerId)) {
         throw new Error('RUNNER_DESCRIPTOR_INVALID');
     }
-    const detectedArch = input.cpuArchitecture
-        ? normalizeCpuArchitecture(input.cpuArchitecture)
-        : (input.executablePath ? inspectPeMachineArchitecture(input.executablePath) : hostArch);
-    const cpuArchitecture = detectedArch === 'unknown' ? hostArch : detectedArch;
+    if (!['strict_appcontainer', 'isolated_build', 'compatibility_runner'].includes(input.tier)) {
+        throw new Error('RUNNER_TIER_INVALID');
+    }
+    const execProbe = inspectRunnerExecutable(input.executablePath);
+    const declaredArch = input.cpuArchitecture ? normalizeCpuArchitecture(input.cpuArchitecture) : undefined;
+    // Never replace an unknown PE architecture with hostArch.
+    const cpuArchitecture = input.executablePath
+        ? execProbe.peArch
+        : (declaredArch ?? 'unknown');
+    const archMismatch = Boolean(input.executablePath &&
+        declaredArch &&
+        declaredArch !== 'unknown' &&
+        execProbe.peArch !== 'unknown' &&
+        declaredArch !== execProbe.peArch);
     const isArm64Native = cpuArchitecture === 'arm64';
     const capabilities = Object.freeze(Array.from(new Set(input.capabilities.filter(c => typeof c === 'string' && c.length > 0))));
     const jobObjectEnforced = input.jobObjectEnforced === true;
+    const compatibilityAuthorized = input.compatibilityAuthorized === true;
     const negativeSecurityAccepted = input.negativeSecurityAccepted === true;
+    const validSid = typeof input.appContainerSid === 'string' && APP_CONTAINER_SID_RE.test(input.appContainerSid);
+    const evidenceValid = isValidSecurityEvidence(input.securityEvidence, input.tier, execProbe.sha256, options?.expectedPolicyFingerprint);
     let securityStatus = 'ADMITTED';
     let blockReason = input.blockReason;
     let isFullSecuritySandbox = false;
@@ -116,12 +181,19 @@ function classifyRunnerDescriptor(input, hostArch = normalizeCpuArchitecture(os.
         securityStatus = 'BLOCKED';
         blockReason = blockReason || 'RUNNER_NO_CAPABILITIES';
     }
-    else if (!negativeSecurityAccepted) {
+    else if (!execProbe.valid) {
         securityStatus = 'BLOCKED';
-        blockReason = blockReason || 'RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED';
+        blockReason = blockReason || 'RUNNER_EXECUTABLE_UNVERIFIED';
+    }
+    else if (archMismatch) {
+        securityStatus = 'BLOCKED';
+        blockReason = blockReason || 'RUNNER_ARCHITECTURE_MISMATCH';
+    }
+    else if (cpuArchitecture === 'unknown') {
+        securityStatus = 'BLOCKED';
+        blockReason = blockReason || 'RUNNER_ARCHITECTURE_UNKNOWN';
     }
     if (input.tier === 'strict_appcontainer') {
-        const validSid = typeof input.appContainerSid === 'string' && APP_CONTAINER_SID_RE.test(input.appContainerSid);
         if (!validSid) {
             securityStatus = 'BLOCKED';
             blockReason = blockReason || 'RUNNER_APPCONTAINER_SID_MISSING';
@@ -134,25 +206,54 @@ function classifyRunnerDescriptor(input, hostArch = normalizeCpuArchitecture(os.
             securityStatus = 'BLOCKED';
             blockReason = blockReason || 'RUNNER_STRICT_APPCONTAINER_REQUIRES_ARM64_NATIVE';
         }
-        else if (securityStatus === 'ADMITTED') {
-            isFullSecuritySandbox = true;
-        }
     }
     else if (input.tier === 'isolated_build') {
         // Explicit hard guarantee: Job Object / restricted token containment is NEVER a complete security sandbox.
         isFullSecuritySandbox = false;
-        if (!jobObjectEnforced && securityStatus === 'ADMITTED') {
+        if (!jobObjectEnforced) {
             securityStatus = 'BLOCKED';
             blockReason = blockReason || 'RUNNER_JOB_OBJECT_REQUIRED';
         }
     }
     else if (input.tier === 'compatibility_runner') {
-        // Compatibility (e.g. x64/x86 emulation on ARM64) is never a complete security sandbox.
+        // Compatibility (e.g. x64/x86 emulation on ARM64) is never a complete security sandbox,
+        // and still requires explicit Job Object isolation + explicit compatibility authorization.
         isFullSecuritySandbox = false;
+        if (!jobObjectEnforced) {
+            securityStatus = 'BLOCKED';
+            blockReason = blockReason || 'RUNNER_JOB_OBJECT_REQUIRED';
+        }
+        else if (!compatibilityAuthorized) {
+            securityStatus = 'BLOCKED';
+            blockReason = blockReason || 'RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED';
+        }
+    }
+    if (!negativeSecurityAccepted) {
+        securityStatus = 'BLOCKED';
+        blockReason = blockReason || 'RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED';
+    }
+    else if (!evidenceValid) {
+        securityStatus = 'BLOCKED';
+        blockReason = blockReason || 'RUNNER_SECURITY_EVIDENCE_REQUIRED';
+    }
+    if (blockReason && securityStatus === 'ADMITTED') {
+        securityStatus = 'BLOCKED';
+    }
+    if (securityStatus === 'ADMITTED' && input.tier === 'strict_appcontainer') {
+        isFullSecuritySandbox = true;
     }
     else {
-        throw new Error('RUNNER_TIER_INVALID');
+        isFullSecuritySandbox = false;
     }
+    const sanitizedEvidence = evidenceValid
+        ? Object.freeze({
+            reportSha256: input.securityEvidence.reportSha256,
+            executableSha256: input.securityEvidence.executableSha256,
+            policyFingerprint: input.securityEvidence.policyFingerprint,
+            acceptedAt: input.securityEvidence.acceptedAt,
+            verifiedIsolation: input.securityEvidence.verifiedIsolation
+        })
+        : undefined;
     return Object.freeze({
         runnerId: input.runnerId,
         tier: input.tier,
@@ -160,10 +261,14 @@ function classifyRunnerDescriptor(input, hostArch = normalizeCpuArchitecture(os.
         cpuArchitecture,
         isArm64Native,
         isFullSecuritySandbox,
+        ...(execProbe.sha256 ? { executableSha256: execProbe.sha256 } : {}),
+        ...(input.tier === 'strict_appcontainer' && validSid ? { appContainerSid: input.appContainerSid } : {}),
         jobObjectEnforced,
+        ...(input.tier === 'compatibility_runner' ? { compatibilityAuthorized } : {}),
         negativeSecurityAccepted,
+        ...(sanitizedEvidence ? { securityEvidence: sanitizedEvidence } : {}),
         securityStatus,
-        ...(blockReason ? { blockReason } : {}),
+        ...(securityStatus === 'BLOCKED' && blockReason ? { blockReason } : {}),
         capabilities
     });
 }
@@ -189,7 +294,10 @@ function computeRunnerInventoryRevision(input) {
 }
 function buildRunnerInventory(options) {
     const hostArchitecture = options.hostArchitecture || normalizeCpuArchitecture(os.arch());
-    const runners = Object.freeze(options.runners.map(r => classifyRunnerDescriptor(r, hostArchitecture)));
+    const expectedPolicyFingerprint = options.externalPolicyFingerprint && SHA256_HEX_RE.test(options.externalPolicyFingerprint)
+        ? options.externalPolicyFingerprint
+        : undefined;
+    const runners = Object.freeze(options.runners.map(r => classifyRunnerDescriptor(r, hostArchitecture, { expectedPolicyFingerprint })));
     const toolchains = {};
     for (const [k, v] of Object.entries(options.toolchains || {})) {
         toolchains[k] = Object.freeze({
@@ -229,11 +337,68 @@ function sanitizeRunnerInventory(input) {
             return undefined;
         }
         const cpuArch = normalizeCpuArchitecture(r.cpuArchitecture);
-        // Re-enforce hard invariant: only verified strict_appcontainer may ever claim full security sandbox;
-        // Job Object / compatibility runners are ALWAYS false, and unaccepted runners remain BLOCKED.
+        const caps = Object.freeze(r.capabilities.filter((c) => typeof c === 'string' && c.length > 0 && c.length <= 64).slice(0, 32));
+        const executableSha256 = typeof r.executableSha256 === 'string' && SHA256_HEX_RE.test(r.executableSha256)
+            ? r.executableSha256
+            : undefined;
+        const validSid = typeof r.appContainerSid === 'string' && APP_CONTAINER_SID_RE.test(r.appContainerSid);
+        const jobObjectEnforced = r.jobObjectEnforced === true;
+        const compatibilityAuthorized = r.compatibilityAuthorized === true;
         const accepted = r.negativeSecurityAccepted === true;
-        const isFullSandbox = r.tier === 'strict_appcontainer' && r.isFullSecuritySandbox === true && accepted && r.securityStatus === 'ADMITTED';
-        const status = accepted ? r.securityStatus : 'BLOCKED';
+        const evidenceValid = !!executableSha256 && isValidSecurityEvidence(r.securityEvidence, r.tier, executableSha256);
+        // Gateway Inventory defense: prevent contradictory or incomplete ADMITTED / isFullSecuritySandbox claims.
+        let status = r.securityStatus;
+        let blockReason = typeof r.blockReason === 'string' && r.blockReason.length > 0 && r.blockReason.length <= 128
+            ? r.blockReason
+            : undefined;
+        let isFullSandbox = false;
+        const claimContradictions = [];
+        if (caps.length === 0)
+            claimContradictions.push('RUNNER_NO_CAPABILITIES');
+        if (cpuArch === 'unknown')
+            claimContradictions.push('RUNNER_ARCHITECTURE_UNKNOWN');
+        if (!executableSha256)
+            claimContradictions.push('RUNNER_EXECUTABLE_UNVERIFIED');
+        if (!jobObjectEnforced)
+            claimContradictions.push('RUNNER_JOB_OBJECT_REQUIRED');
+        if (!accepted)
+            claimContradictions.push('RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED');
+        if (!evidenceValid)
+            claimContradictions.push('RUNNER_SECURITY_EVIDENCE_REQUIRED');
+        if (r.tier === 'strict_appcontainer') {
+            if (!validSid)
+                claimContradictions.push('RUNNER_APPCONTAINER_SID_MISSING');
+            if (hostArchitecture === 'arm64' && cpuArch !== 'arm64')
+                claimContradictions.push('RUNNER_STRICT_APPCONTAINER_REQUIRES_ARM64_NATIVE');
+            if (status === 'ADMITTED' && r.isFullSecuritySandbox !== true)
+                claimContradictions.push('RUNNER_SANDBOX_CLAIM_CONTRADICTORY');
+        }
+        else {
+            if (r.isFullSecuritySandbox === true)
+                claimContradictions.push('RUNNER_SANDBOX_CLAIM_CONTRADICTORY');
+            if (r.tier === 'compatibility_runner' && !compatibilityAuthorized) {
+                claimContradictions.push('RUNNER_COMPATIBILITY_AUTHORIZATION_REQUIRED');
+            }
+        }
+        if (status === 'ADMITTED' && blockReason) {
+            claimContradictions.push('RUNNER_BLOCK_REASON_CONTRADICTORY');
+        }
+        if (claimContradictions.length > 0) {
+            status = 'BLOCKED';
+            blockReason = blockReason || claimContradictions[0];
+        }
+        if (status === 'ADMITTED' && r.tier === 'strict_appcontainer') {
+            isFullSandbox = true;
+        }
+        const sanitizedEvidence = evidenceValid
+            ? Object.freeze({
+                reportSha256: r.securityEvidence.reportSha256,
+                executableSha256: r.securityEvidence.executableSha256,
+                policyFingerprint: r.securityEvidence.policyFingerprint,
+                acceptedAt: r.securityEvidence.acceptedAt,
+                verifiedIsolation: r.securityEvidence.verifiedIsolation
+            })
+            : undefined;
         runners.push(Object.freeze({
             runnerId: r.runnerId,
             tier: r.tier,
@@ -241,11 +406,15 @@ function sanitizeRunnerInventory(input) {
             cpuArchitecture: cpuArch,
             isArm64Native: cpuArch === 'arm64',
             isFullSecuritySandbox: isFullSandbox,
-            jobObjectEnforced: r.jobObjectEnforced === true,
+            ...(executableSha256 ? { executableSha256 } : {}),
+            ...(r.tier === 'strict_appcontainer' && validSid ? { appContainerSid: r.appContainerSid } : {}),
+            jobObjectEnforced,
+            ...(r.tier === 'compatibility_runner' ? { compatibilityAuthorized } : {}),
             negativeSecurityAccepted: accepted,
+            ...(sanitizedEvidence ? { securityEvidence: sanitizedEvidence } : {}),
             securityStatus: status,
-            ...(status === 'BLOCKED' && typeof r.blockReason === 'string' && r.blockReason.length <= 128 ? { blockReason: r.blockReason } : {}),
-            capabilities: Object.freeze(r.capabilities.filter((c) => typeof c === 'string' && c.length <= 64).slice(0, 32))
+            ...(status === 'BLOCKED' && blockReason ? { blockReason } : {}),
+            capabilities: caps
         }));
     }
     const toolchains = {};

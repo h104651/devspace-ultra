@@ -26,7 +26,10 @@ export class LargeArtifactTransferCoordinator {
         private readonly storage: LargeArtifactReservationStore,
         private readonly sessionAllowed: (identity: ArtifactAttemptIdentity) => boolean,
         private readonly publisher?: Pick<R2LargeArtifactPublisher, 'publish'>,
-        private readonly artifacts?: Pick<ArtifactStore, 'publishVerifiedLargeArtifact' | 'getArtifactMetadata'>) { }
+        private readonly artifacts?: Pick<ArtifactStore, 'publishVerifiedLargeArtifact' | 'getArtifactMetadata'> & Partial<Pick<ArtifactStore, 'verifyLocalVerifiedArtifact'>>) { }
+    public isKeyPublishing(key: string): boolean {
+        return this.finishing.has(key);
+    }
     private allowed(identity: ArtifactAttemptIdentity, socketAllowed: () => boolean) {
         if (!socketAllowed() || !this.sessionAllowed(identity)) throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
     }
@@ -105,6 +108,7 @@ export class LargeArtifactTransferCoordinator {
         if (this.tasks.getVerifiedLargeArtifactReceipt) {
             const replay = this.tasks.getVerifiedLargeArtifactReceipt(identity, key);
             if (replay) {
+                this.artifacts?.verifyLocalVerifiedArtifact?.(replay.artifactIds[0]);
                 let cleanupPending = false;
                 try {
                     if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {

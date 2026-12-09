@@ -122,6 +122,17 @@ export class CloudflareR2ArtifactStorage {
       if (!(await this.getArtifact(metadata)))
           throw new Error('VERIFIED_ARTIFACT_READBACK_MISSING');
   }
+  public async headArtifact(r2Key: string): Promise<any | null> {
+    if (!this.r2 || typeof this.r2.head !== 'function') return null;
+
+    // Reservation-first: HEAD is a Class B operation in R2; reserve BEFORE calling R2.head
+    if (this.guard) {
+      await this.guard.reserveGet();
+    }
+
+    return await this.r2.head(r2Key);
+  }
+
   public async getArtifactContent(r2Key: string): Promise<ArrayBuffer | null> {
     if (!this.r2) return null;
 

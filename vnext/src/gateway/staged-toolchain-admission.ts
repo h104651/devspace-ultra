@@ -1,5 +1,6 @@
 import { approvedArtifactNames } from '../storage/task-store';
 import { LARGE_ARTIFACT_CLOUD_MAX_BYTES, validLargeArtifactLimit, validLargeArtifactName } from '../storage/large-artifact-manifest';
+import type { RunnerIsolationTier } from '../local-agent/runner-inventory';
 
 export interface StagedToolchainRule {
     actorId: string;
@@ -9,6 +10,9 @@ export interface StagedToolchainRule {
     approvedArtifacts: readonly string[];
     artifactMode?: 'staged-v1' | 'large-v1';
     maxArtifactBytes?: number;
+    requiredTier?: RunnerIsolationTier;
+    requireFullSecuritySandbox?: boolean;
+    allowCompatibility?: boolean;
 }
 const crypto: typeof import('crypto') = require('crypto');
 // Explicit trusted configuration only. Never accept paths, executables,
@@ -51,7 +55,10 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
         if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         }
-        const allowedKeys = new Set(['actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts', 'artifactMode', 'maxArtifactBytes']);
+        const allowedKeys = new Set([
+            'actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts',
+            'artifactMode', 'maxArtifactBytes', 'requiredTier', 'requireFullSecuritySandbox', 'allowCompatibility'
+        ]);
         const requiredKeys = ['actorId', 'targetDeviceId', 'projectId', 'profileId', 'approvedArtifacts'];
         const ruleKeys = Object.keys(rule);
         if (!requiredKeys.every(k => Object.prototype.hasOwnProperty.call(rule, k)) ||
@@ -59,6 +66,18 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
             typeof (rule as any).actorId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test((rule as any).actorId))
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         const raw = rule as any;
+        if (raw.requiredTier !== undefined && !['strict_appcontainer', 'isolated_build', 'compatibility_runner'].includes(raw.requiredTier)) {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.requireFullSecuritySandbox !== undefined && typeof raw.requireFullSecuritySandbox !== 'boolean') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.allowCompatibility !== undefined && typeof raw.allowCompatibility !== 'boolean') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
+        if (raw.requireFullSecuritySandbox === true && raw.requiredTier && raw.requiredTier !== 'strict_appcontainer') {
+            throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
+        }
         const request = parseStagedToolchainRequest({ targetDeviceId: raw.targetDeviceId, clientRequestId: 'config',
             projectId: raw.projectId, profileId: raw.profileId });
         const key = JSON.stringify([raw.actorId, request.targetDeviceId, request.projectId, request.profileId]);
@@ -72,6 +91,11 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
         if (raw.maxArtifactBytes !== undefined && raw.artifactMode !== 'large-v1') {
             throw new Error('STAGED_TOOLCHAIN_CONFIGURATION_DENIED');
         }
+        const runnerPolicyFields = {
+            ...(raw.requiredTier !== undefined ? { requiredTier: raw.requiredTier as RunnerIsolationTier } : {}),
+            ...(raw.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: raw.requireFullSecuritySandbox as boolean } : {}),
+            ...(raw.allowCompatibility !== undefined ? { allowCompatibility: raw.allowCompatibility as boolean } : {})
+        };
         if (raw.artifactMode === 'large-v1') {
             const maxBytes = raw.maxArtifactBytes === undefined ? LARGE_ARTIFACT_CLOUD_MAX_BYTES : raw.maxArtifactBytes;
             if (approved.length !== 1 || !validLargeArtifactName(approved[0]) || !validLargeArtifactLimit(maxBytes)) {
@@ -84,7 +108,8 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
                 profileId: request.profileId,
                 approvedArtifacts: approved,
                 artifactMode: 'large-v1' as const,
-                maxArtifactBytes: maxBytes
+                maxArtifactBytes: maxBytes,
+                ...runnerPolicyFields
             });
         }
         return Object.freeze({
@@ -93,7 +118,8 @@ export function normalizeStagedToolchainRules(input: unknown): StagedToolchainRu
             projectId: request.projectId,
             profileId: request.profileId,
             approvedArtifacts: approved,
-            ...(raw.artifactMode ? { artifactMode: raw.artifactMode } : {})
+            ...(raw.artifactMode ? { artifactMode: raw.artifactMode } : {}),
+            ...runnerPolicyFields
         });
     });
 }

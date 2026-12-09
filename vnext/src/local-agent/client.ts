@@ -23,7 +23,7 @@ import {
   RunnerToolchainEntry,
   buildRunnerInventory
 } from './runner-inventory';
-import type { RunnerManager } from './runner-manager';
+import { RunnerManager } from './runner-manager';
 
 export interface RecoveryAuthorization {
   recoveryTicket: string;
@@ -85,6 +85,7 @@ export class LocalAgentClient {
   private legacyRetryAvailable = false;
   private registeredSocket?: WebSocket;
   private registeredSessionId?: string;
+  private runnerManager?: RunnerManager;
   private stagedArtifactBinding?: StagedArtifactAgentBinding;
   private stagedLargeArtifactBinding?: LargeArtifactAgentBinding;
   private artifactTransferNegotiated = false;
@@ -134,6 +135,14 @@ export class LocalAgentClient {
     this.executor = new TaskExecutor(this.executorConfig);
     this.executorConfigRevision = this.computeExecutorConfigRevision();
     if (revisionBeforeLoad !== this.executorConfigRevision) this.executorConfigRevision = undefined;
+    if (config.runnerManager) {
+      this.runnerManager = config.runnerManager;
+    } else if (Array.isArray(config.runners) && config.runners.length > 0) {
+      this.runnerManager = new RunnerManager({
+        runners: config.runners,
+        externalPolicyFingerprint: this.computeExecutionPolicyFingerprint()
+      });
+    }
   }
 
   public hasInFlightTasks(): boolean {
@@ -289,6 +298,12 @@ export class LocalAgentClient {
     }
   }
 
+  private capabilityAllowedByRunners(cap: string): boolean {
+    if (!this.runnerManager) return true;
+    const runners = this.runnerManager.getInventory().runners;
+    return runners.some(r => r.securityStatus === 'ADMITTED' && r.capabilities.includes(cap));
+  }
+
   private currentExecutionCapabilities(capabilities: string[]): string[] {
     const executionPolicyReadable = !this.executorConfig.projectsConfigFile || !!this.executorConfig.projectRegistry ||
       (!!this.executorConfigRevision && this.computeExecutorConfigRevision() === this.executorConfigRevision);
@@ -296,7 +311,7 @@ export class LocalAgentClient {
     const writer = this.executorConfig.stagedGitWriteBinding;
     if (writer) {
         const project = projects.length === 1 && projects[0].projectId === writer.projectId ? this.executor.getRegistry().getProject(writer.projectId) : undefined;
-        return capabilities.includes('local:git_write') && !!project && project.permissions.read && project.permissions.hostExecution &&
+        return capabilities.includes('local:git_write') && this.capabilityAllowedByRunners('local:git_write') && !!project && project.permissions.read && project.permissions.hostExecution &&
             !project.permissions.write && !project.permissions.test && !project.permissions.build && !this.executorConfig.allowRawShell &&
             process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
             /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
@@ -305,7 +320,7 @@ export class LocalAgentClient {
     const networker = this.executorConfig.stagedGitNetworkBinding;
     if (networker) {
         const project = projects.length === 1 && projects[0].projectId === networker.projectId ? this.executor.getRegistry().getProject(networker.projectId) : undefined;
-        return capabilities.includes('local:git_network') && !!project && project.permissions.read && project.permissions.hostExecution &&
+        return capabilities.includes('local:git_network') && this.capabilityAllowedByRunners('local:git_network') && !!project && project.permissions.read && project.permissions.hostExecution &&
             !project.permissions.write && !project.permissions.test && !project.permissions.build && !this.executorConfig.allowRawShell &&
             process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
             /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
@@ -313,13 +328,13 @@ export class LocalAgentClient {
     }
     return capabilities.filter(cap => {
       if (cap === 'local:git_read') {
-        return process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
+        return this.capabilityAllowedByRunners(cap) && process.platform === 'win32' && !!this.executorConfig.windowsJobRunnerPath &&
           /^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.executorConfig.windowsAppContainerSid || '') &&
           projects.some(project => project.permissions.read && project.availableCapabilities.includes('local:run_tests') &&
             project.configuredTestRunners?.some(id => id === 'git_log' || id === 'git_diff_commits'));
       }
       if (cap !== 'local:run_tests' && cap !== 'local:build_project') return true;
-      return projects.some(project => project.availableCapabilities.includes(cap));
+      return this.capabilityAllowedByRunners(cap) && projects.some(project => project.availableCapabilities.includes(cap));
     });
   }
 
@@ -335,6 +350,7 @@ export class LocalAgentClient {
       return crypto.createHash('sha256').update(JSON.stringify({
         sourceRevision: this.executorConfigRevision,
         appContainerSid: this.executorConfig.windowsAppContainerSid,
+        runnerPolicyRevision: this.runnerManager?.getPolicyRevision() || null,
         projects
       })).digest('hex');
     } catch { return undefined; }
@@ -534,7 +550,10 @@ export class LocalAgentClient {
     this.gitWriteNegotiated = false;
     this.gitNetworkNegotiated = false;
     this.executionPolicyFingerprint = this.computeExecutionPolicyFingerprint();
-    this.executionPolicyRevision = this.executionPolicyFingerprint ? crypto.randomBytes(16).toString('hex') : undefined;
+    const runnerInventory = this.buildRegistrationRunnerInventory(probe);
+    this.executionPolicyRevision = this.executionPolicyFingerprint
+      ? (runnerInventory ? runnerInventory.policyRevision : crypto.randomBytes(16).toString('hex'))
+      : undefined;
     const recoveryAuth = (!this.recoveryCommitted && this.config.recoveryAuthorization)
       ? this.config.recoveryAuthorization
       : undefined;
@@ -560,7 +579,7 @@ export class LocalAgentClient {
       ...(this.stagedLargeArtifactBinding ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
       supportsGitWrite: !!this.executorConfig.stagedGitWriteBinding && !!this.executionPolicyRevision,
       supportsGitNetwork: !!this.executorConfig.stagedGitNetworkBinding && !!this.executionPolicyRevision,
-      runnerInventory: this.buildRegistrationRunnerInventory(probe),
+      ...(runnerInventory ? { runnerInventory } : {}),
       supportsExecutionCancellation: !this.executorConfig.stagedGitWriteBinding && !this.executorConfig.stagedGitNetworkBinding && process.platform === 'win32' && !!this.config.windowsJobRunnerPath && !!this.executionPolicyRevision,
       reconnectProof: this.reconnectProof,
       reconnectSequence: ++this.reconnectSequence,
@@ -576,9 +595,12 @@ export class LocalAgentClient {
     });
   }
 
-  private buildRegistrationRunnerInventory(probe: ReturnType<typeof EnvironmentProbe.probe>): RunnerInventorySummary {
-    if (this.config.runnerManager) {
-      return this.config.runnerManager.getInventory();
+  private buildRegistrationRunnerInventory(probe: ReturnType<typeof EnvironmentProbe.probe>): RunnerInventorySummary | undefined {
+    if (this.runnerManager) {
+      return this.runnerManager.getInventory();
+    }
+    if (!Array.isArray(this.config.runners)) {
+      return undefined;
     }
     const toolchains: Record<string, RunnerToolchainEntry> = {};
     for (const [k, v] of Object.entries(probe.tools || {})) {
@@ -590,7 +612,7 @@ export class LocalAgentClient {
     }
     return buildRunnerInventory({
       hostArchitecture: probe.hostArchitecture,
-      runners: this.config.runners || [],
+      runners: this.config.runners,
       toolchains,
       externalPolicyFingerprint: this.executionPolicyFingerprint
     });
@@ -815,13 +837,45 @@ export class LocalAgentClient {
         }
       };
 
-      if (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read' || task.capability === 'local:git_write') {
+      let activeExecutor: TaskExecutor = this.executor;
+      if (task.capability === 'local:run_tests' || task.capability === 'local:build_project' || task.capability === 'local:git_read' || task.capability === 'local:git_write' || task.capability === 'local:git_network') {
         // Policy may have changed since the claim poll. Never execute with stale config.
         const admission = task.metadata?.executionAdmission;
         const revision = this.currentExecutionPolicyRevision();
         if (!revision || !this.registeredSessionId || admission?.sessionId !== this.registeredSessionId ||
             admission?.policyRevision !== revision || !this.currentExecutionCapabilities([task.capability]).includes(task.capability)) {
           throw new Error('EXECUTION_POLICY_CHANGED: Local execution policy is unavailable or no longer permits this capability.');
+        }
+        const runnerPolicy = admission?.runnerPolicy;
+        if (this.runnerManager || runnerPolicy) {
+          if (!this.runnerManager) {
+            throw new Error('RUNNER_SECURITY_GATE_BLOCKED: RunnerManager required for runner-gated execution.');
+          }
+          const selected = this.runnerManager.selectRunner({
+            capability: task.capability,
+            expectedPolicyRevision: revision,
+            ...(runnerPolicy?.requiredTier ? { requiredTier: runnerPolicy.requiredTier } : {}),
+            ...(runnerPolicy?.requireFullSecuritySandbox === true ? { requireFullSecuritySandbox: true } : {}),
+            ...(runnerPolicy?.allowCompatibility === true ? { allowCompatibility: true } : {})
+          });
+          if (selected.runner.securityStatus !== 'ADMITTED' || selected.policyRevision !== revision || selected.fallbackUsed !== false) {
+            throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Selected runner is not admitted for this policy revision.');
+          }
+          const selectedJobRunnerPath = selected.executablePath || this.executorConfig.windowsJobRunnerPath;
+          const selectedAppContainerSid = selected.runner.tier === 'strict_appcontainer'
+            ? (selected.runner.appContainerSid || this.executorConfig.windowsAppContainerSid)
+            : undefined;
+          if (selected.runner.tier === 'strict_appcontainer' && !selectedAppContainerSid) {
+            throw new Error('RUNNER_SECURITY_GATE_BLOCKED: Strict AppContainer runner requires verified AppContainer SID.');
+          }
+          activeExecutor = new TaskExecutor({
+            ...this.executorConfig,
+            projectRegistry: this.executor.getRegistry(),
+            windowsJobRunnerPath: selectedJobRunnerPath,
+            windowsAppContainerSid: selectedAppContainerSid,
+            requiredRunnerTier: selected.runner.tier,
+            expectedRunnerExecutableSha256: selected.runner.executableSha256
+          });
         }
       }
       if (task.capability === 'local:git_write') {
@@ -832,7 +886,7 @@ export class LocalAgentClient {
               task.metadata?.executionAdmission?.policyRevision === this.currentExecutionPolicyRevision();
           if (!allowed() || task.metadata?.stagedAdmission?.kind !== 'git_write' || !task.activeAttemptId)
               throw new Error('STAGED_GIT_WRITE_AGENT_ADMISSION_DENIED');
-          const result = await this.executor.executeTask(task, () => { });
+          const result = await activeExecutor.executeTask(task, () => { });
           await exchangeGitWriteCompletion(socket, { type: 'GIT_WRITE_COMPLETE',
               messageId: crypto.randomUUID(), taskId: task.taskId, attemptId: task.activeAttemptId, result }, allowed);
           return;
@@ -845,7 +899,7 @@ export class LocalAgentClient {
               task.metadata?.executionAdmission?.policyRevision === this.currentExecutionPolicyRevision();
           if (!allowed() || task.metadata?.stagedAdmission?.kind !== 'git_network' || !task.activeAttemptId)
               throw new Error('STAGED_GIT_NETWORK_AGENT_ADMISSION_DENIED');
-          const result = await this.executor.executeTask(task, () => { }, control?.controller.signal);
+          const result = await activeExecutor.executeTask(task, () => { }, control?.controller.signal);
           await exchangeGitNetworkCompletion(socket, { type: 'GIT_NETWORK_COMPLETE',
               messageId: crypto.randomUUID(), taskId: task.taskId, attemptId: task.activeAttemptId, result }, allowed);
           return;
@@ -861,7 +915,7 @@ export class LocalAgentClient {
               !control?.controller.signal.aborted;
           if (!binding || !allowed() || !['local:build_project', 'local:run_tests'].includes(task.capability))
               throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
-          const batch = await binding.execute(this.executor, task, control?.controller.signal);
+          const batch = await binding.execute(activeExecutor, task, control?.controller.signal);
           await uploadLargeArtifactBatch(task, policyRevision!, batch, request => exchangeLargeArtifactRequest(socket, request, allowed, control?.controller.signal), allowed);
           return;
       }
@@ -875,13 +929,13 @@ export class LocalAgentClient {
               !control?.controller.signal.aborted;
           if (!binding || !allowed() || !['local:build_project', 'local:run_tests'].includes(task.capability))
               throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
-          const batch = await binding.execute(this.executor, task, control?.controller.signal);
+          const batch = await binding.execute(activeExecutor, task, control?.controller.signal);
           await uploadStagedArtifactBatch(task, batch, request => exchangeArtifactRequest(socket, request, allowed, control?.controller.signal), allowed);
           return;
       }
       if ((this.stagedArtifactBinding || this.stagedLargeArtifactBinding) && ['local:build_project', 'local:run_tests'].includes(task.capability))
           throw new Error('STAGED_ARTIFACT_AGENT_ADMISSION_DENIED');
-      const result = await this.executor.executeTask(task, (line) => {
+      const result = await activeExecutor.executeTask(task, (line) => {
         logBuffer.push(line);
         if (logBuffer.length >= 5) {
           flushLogs();

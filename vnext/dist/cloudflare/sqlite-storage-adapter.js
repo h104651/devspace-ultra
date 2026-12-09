@@ -39,7 +39,8 @@ class CloudflareSqliteStorageAdapter {
       CREATE TABLE IF NOT EXISTS revoked_tokens (tokenId TEXT PRIMARY KEY, revokedAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS artifacts (
         id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
-        sizeBytes INTEGER NOT NULL, sha256 TEXT NOT NULL, mimeType TEXT, preview TEXT, createdAt INTEGER NOT NULL
+        sizeBytes INTEGER NOT NULL, sha256 TEXT NOT NULL, mimeType TEXT, preview TEXT, createdAt INTEGER NOT NULL,
+        r2CleanedAt INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(taskId);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task_created ON artifacts(taskId, createdAt ASC);
@@ -101,6 +102,10 @@ class CloudflareSqliteStorageAdapter {
         catch { }
         try {
             this.sql.exec('ALTER TABLE device_admission ADD COLUMN generation INTEGER NOT NULL DEFAULT 0');
+        }
+        catch { }
+        try {
+            this.sql.exec('ALTER TABLE artifacts ADD COLUMN r2CleanedAt INTEGER');
         }
         catch { }
     }
@@ -299,6 +304,37 @@ class CloudflareSqliteStorageAdapter {
         // Gateway startup intentionally requests a lazy hydration snapshot here.
         // Full historical metadata remains authoritative in SQLite and is fetched by id/taskId on demand.
         return [];
+    }
+    hasExistingR2History() {
+        const hasRow = (table) => {
+            try {
+                return this.sql.exec(`SELECT 1 AS present FROM ${table} LIMIT 1`).toArray().length > 0;
+            }
+            catch {
+                return false;
+            }
+        };
+        return hasRow('artifacts') || hasRow('tasks') || hasRow('large_v1_transfers') || hasRow('staged_artifact_transfers');
+    }
+    listPendingRetentionArtifacts(cutoffMs, limit = 200) {
+        const rows = this.sql.exec("SELECT * FROM artifacts WHERE r2CleanedAt IS NULL AND createdAt <= ? AND (id LIKE 'art-large-%' OR id LIKE 'art-staged-%' OR sizeBytes >= 262144 OR type IN ('binary', 'image', 'archive', 'notebook')) ORDER BY createdAt ASC LIMIT ?", cutoffMs, limit).toArray();
+        return rows
+            .filter((r) => (r.r2CleanedAt === undefined || r.r2CleanedAt === null) &&
+            typeof r.createdAt === 'number' && r.createdAt <= cutoffMs &&
+            (String(r.id).startsWith('art-large-') || String(r.id).startsWith('art-staged-') ||
+                Number(r.sizeBytes) >= 262144 || ['binary', 'image', 'archive', 'notebook'].includes(String(r.type))))
+            .slice(0, limit)
+            .map((r) => this.rowToArtifact(r));
+    }
+    getEarliestPendingRetentionCreatedAt() {
+        const row = this.getFirstRow("SELECT MIN(createdAt) AS minCreated FROM artifacts WHERE r2CleanedAt IS NULL AND (id LIKE 'art-large-%' OR id LIKE 'art-staged-%' OR sizeBytes >= 262144 OR type IN ('binary', 'image', 'archive', 'notebook'))");
+        if (!row || typeof row.minCreated !== 'number' || !Number.isSafeInteger(row.minCreated) || row.minCreated <= 0) {
+            return undefined;
+        }
+        return row.minCreated;
+    }
+    markArtifactR2Cleaned(id, cleanedAt = Date.now()) {
+        this.sql.exec('UPDATE artifacts SET r2CleanedAt = ? WHERE id = ? AND r2CleanedAt IS NULL', cleanedAt, id);
     }
     rowToArtifact(row) {
         return { id: row.id, taskId: row.taskId, name: row.name, type: row.type, sizeBytes: row.sizeBytes, sha256: row.sha256, mimeType: row.mimeType || undefined, preview: row.preview || undefined, createdAt: row.createdAt };

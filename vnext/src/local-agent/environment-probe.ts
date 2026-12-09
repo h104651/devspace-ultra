@@ -24,8 +24,7 @@ export interface ProbeOptions {
 function resolveExecutableArch(name: string, platform: 'windows' | 'linux' | 'darwin', hostArch: CpuArchitecture): CpuArchitecture {
   if (name === 'node') {
     if (platform === 'windows') {
-      const detected = inspectPeMachineArchitecture(process.execPath);
-      if (detected !== 'unknown') return detected;
+      return inspectPeMachineArchitecture(process.execPath);
     }
     return normalizeCpuArchitecture(process.arch);
   }
@@ -35,11 +34,11 @@ function resolveExecutableArch(name: string, platform: 'windows' | 'linux' | 'da
       if (res.status === 0 && res.stdout) {
         const first = res.stdout.split(/\r?\n/).map(s => s.trim()).find(s => /\.exe$/i.test(s));
         if (first) {
-          const detected = inspectPeMachineArchitecture(first);
-          if (detected !== 'unknown') return detected;
+          return inspectPeMachineArchitecture(first);
         }
       }
     } catch {}
+    return 'unknown';
   }
   return hostArch;
 }

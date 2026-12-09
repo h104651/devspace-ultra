@@ -40,9 +40,7 @@ const runner_inventory_1 = require("./runner-inventory");
 function resolveExecutableArch(name, platform, hostArch) {
     if (name === 'node') {
         if (platform === 'windows') {
-            const detected = (0, runner_inventory_1.inspectPeMachineArchitecture)(process.execPath);
-            if (detected !== 'unknown')
-                return detected;
+            return (0, runner_inventory_1.inspectPeMachineArchitecture)(process.execPath);
         }
         return (0, runner_inventory_1.normalizeCpuArchitecture)(process.arch);
     }
@@ -52,13 +50,12 @@ function resolveExecutableArch(name, platform, hostArch) {
             if (res.status === 0 && res.stdout) {
                 const first = res.stdout.split(/\r?\n/).map(s => s.trim()).find(s => /\.exe$/i.test(s));
                 if (first) {
-                    const detected = (0, runner_inventory_1.inspectPeMachineArchitecture)(first);
-                    if (detected !== 'unknown')
-                        return detected;
+                    return (0, runner_inventory_1.inspectPeMachineArchitecture)(first);
                 }
             }
         }
         catch { }
+        return 'unknown';
     }
     return hostArch;
 }

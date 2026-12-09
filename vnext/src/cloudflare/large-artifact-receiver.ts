@@ -72,6 +72,7 @@ export class SqliteLargeArtifactReceiver {
         check(!verified, 'LARGE_SQL_VERIFIED_PART_MISSING');
         this.authority(m, allowed);
         this.sql.exec('INSERT INTO large_v1_parts (transferKey, partIndex, payload) VALUES (?, ?, ?)', key, index, copy.buffer);
+        this.sql.exec('UPDATE large_v1_transfers SET updatedAt = ? WHERE transferKey = ?', Date.now(), key);
         const readback = this.read(key, m, index);
         check(readback && Buffer.from(readback).equals(Buffer.from(copy)), 'LARGE_SQL_PART_INTEGRITY');
         this.authority(m, allowed);
@@ -96,7 +97,7 @@ export class SqliteLargeArtifactReceiver {
         }
         check(hash.digest('hex') === m.sha256, 'LARGE_SQL_PAYLOAD_INTEGRITY');
         this.authority(m, allowed);
-        this.sql.exec('UPDATE large_v1_transfers SET verified = 1 WHERE transferKey = ?', key);
+        this.sql.exec('UPDATE large_v1_transfers SET verified = 1, updatedAt = ? WHERE transferKey = ?', Date.now(), key);
         check(this.load(key).verified, 'LARGE_SQL_VERIFICATION_UNCONFIRMED');
         this.authority(m, allowed);
         return { key, sizeBytes: m.sizeBytes, sha256: m.sha256, status: 'verified-local-only' };
@@ -163,6 +164,13 @@ export class SqliteLargeArtifactReceiver {
         this.sql.exec('DELETE FROM large_v1_part_slices WHERE transferKey = ?', key);
         this.sql.exec('DELETE FROM large_v1_parts WHERE transferKey = ?', key);
         this.sql.exec('DELETE FROM large_v1_transfers WHERE transferKey = ?', key);
+    }
+    getEarliestTransferTimestamp(): number | undefined {
+        const row = this.sql.exec('SELECT MIN(CASE WHEN updatedAt > createdAt THEN updatedAt ELSE createdAt END) AS minTs FROM large_v1_transfers WHERE createdAt > 0 OR updatedAt > 0').toArray()[0];
+        if (!row || typeof row.minTs !== 'number' || !Number.isSafeInteger(row.minTs) || row.minTs <= 0) {
+            return undefined;
+        }
+        return row.minTs;
     }
     reconcileExpired(cutoffMs: number, shouldRetain: (manifest: LargeArtifactManifest) => boolean): number {
         const rows = this.sql.exec('SELECT transferKey, manifestJson, createdAt, updatedAt FROM large_v1_transfers').toArray();

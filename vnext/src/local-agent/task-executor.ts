@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import { spawn } from 'child_process';
 import { DurableTask } from '../types/task';
 import { validateGitReadProfile, parseGitReadTask } from './git-read-plan';
+import type { RunnerIsolationTier } from './runner-inventory';
 import {
   ProjectRegistry,
   ProjectPathSecurity,
@@ -29,6 +30,8 @@ export interface TaskExecutorConfig {
   windowsJobRunnerPath?: string;
   /** Locally provisioned package identity; never taken from a task payload. */
   windowsAppContainerSid?: string;
+  requiredRunnerTier?: RunnerIsolationTier;
+  expectedRunnerExecutableSha256?: string;
   /** Trusted in-process provisioning only; never loaded from a task or projects.json. */
   stagedGitWriteBinding?: StagedGitWriteBinding;
   /** Separate trusted provisioning for network; no inheritance from write. */
@@ -51,6 +54,8 @@ export class TaskExecutor {
   private readonly hostExecutionBlocked: boolean;
   private readonly windowsJobRunnerPath?: string;
   private readonly windowsAppContainerSid?: string;
+  private readonly requiredRunnerTier?: RunnerIsolationTier;
+  private readonly expectedRunnerExecutableSha256?: string;
   private readonly stagedGitWriteBinding?: StagedGitWriteBinding;
   private readonly stagedGitNetworkBinding?: StagedGitNetworkBinding;
   private executionQuarantined = false;
@@ -61,6 +66,8 @@ export class TaskExecutor {
     this.hostExecutionBlocked = config.hostExecutionBlocked === true;
     this.windowsJobRunnerPath = config.windowsJobRunnerPath;
     this.windowsAppContainerSid = config.windowsAppContainerSid;
+    this.requiredRunnerTier = config.requiredRunnerTier;
+    this.expectedRunnerExecutableSha256 = config.expectedRunnerExecutableSha256;
     this.stagedGitWriteBinding = config.stagedGitWriteBinding ? Object.freeze({ ...config.stagedGitWriteBinding }) : undefined;
     this.stagedGitNetworkBinding = config.stagedGitNetworkBinding ? Object.freeze({ ...config.stagedGitNetworkBinding }) : undefined;
     if (this.stagedGitWriteBinding && this.stagedGitNetworkBinding) throw new Error('LOCAL_STAGED_GIT_BINDING_CONFLICT');
@@ -73,6 +80,20 @@ export class TaskExecutor {
         initialLegacyWorkspaces: config.allowedWorkspaces
       });
     }
+  }
+
+  public getRunnerContainmentConfig(): {
+    requiredRunnerTier?: RunnerIsolationTier;
+    windowsJobRunnerPath?: string;
+    windowsAppContainerSid?: string;
+    expectedRunnerExecutableSha256?: string;
+  } {
+    return {
+      requiredRunnerTier: this.requiredRunnerTier,
+      windowsJobRunnerPath: this.windowsJobRunnerPath,
+      windowsAppContainerSid: this.windowsAppContainerSid,
+      expectedRunnerExecutableSha256: this.expectedRunnerExecutableSha256
+    };
   }
 
   public isHostExecutionBlocked(): boolean {
@@ -960,6 +981,15 @@ export class TaskExecutor {
     }
     if (signal?.aborted) throw new Error('LOCAL_PROCESS_CANCELLED: Cancelled before launch.');
     const useJobRunner = process.platform === 'win32' && !!this.windowsJobRunnerPath;
+    if (this.requiredRunnerTier === 'strict_appcontainer') {
+      if (!useJobRunner || !this.windowsAppContainerSid || !/^S-1-15-2-(?:[0-9]+-){6,14}[0-9]+$/.test(this.windowsAppContainerSid)) {
+        throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Strict AppContainer runner tier requires verified Job Runner and AppContainer SID; refusing downgrade.');
+      }
+    } else if (this.requiredRunnerTier === 'isolated_build' || this.requiredRunnerTier === 'compatibility_runner') {
+      if (!useJobRunner || this.windowsAppContainerSid !== undefined) {
+        throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Selected runner tier requires Windows Job Runner without host fallback.');
+      }
+    }
     if (this.windowsAppContainerSid !== undefined && Object.keys(extraEnv || {}).length) {
       throw new Error('LOCAL_RUNNER_ENV_DENIED: Offline identity uses its own minimal environment; overrides are not supported.');
     }
@@ -973,6 +1003,12 @@ export class TaskExecutor {
       const host = fs.realpathSync(this.windowsJobRunnerPath!);
       if (path.basename(host).toLowerCase() !== 'windowsjobrunner.exe' || !fs.statSync(host).isFile()) {
         throw new Error('LOCAL_RUNNER_INVALID: Invalid native Job Runner path.');
+      }
+      if (this.expectedRunnerExecutableSha256) {
+        const hostSha = crypto.createHash('sha256').update(fs.readFileSync(host)).digest('hex');
+        if (hostSha !== this.expectedRunnerExecutableSha256) {
+          throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Runner executable SHA-256 mismatch.');
+        }
       }
       plan = JSON.stringify({ executable: launchExecutable, args: launchArgs, cwd, verbatim, timeoutMs, appContainerSid: this.windowsAppContainerSid, stagedContext });
       if (plan.length >= 65536) throw new Error('LOCAL_RUNNER_INVALID: Job Runner plan exceeds size limit.');

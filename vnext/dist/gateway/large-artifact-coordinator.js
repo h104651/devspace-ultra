@@ -16,6 +16,9 @@ class LargeArtifactTransferCoordinator {
         this.publisher = publisher;
         this.artifacts = artifacts;
     }
+    isKeyPublishing(key) {
+        return this.finishing.has(key);
+    }
     allowed(identity, socketAllowed) {
         if (!socketAllowed() || !this.sessionAllowed(identity))
             throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
@@ -108,6 +111,7 @@ class LargeArtifactTransferCoordinator {
         if (this.tasks.getVerifiedLargeArtifactReceipt) {
             const replay = this.tasks.getVerifiedLargeArtifactReceipt(identity, key);
             if (replay) {
+                this.artifacts?.verifyLocalVerifiedArtifact?.(replay.artifactIds[0]);
                 let cleanupPending = false;
                 try {
                     if (this.storage.release && (!this.storage.has || await this.storage.has(key))) {

@@ -410,7 +410,18 @@ export class TaskStore {
     }
   }
 
-  public createTask<TPayload = any>(options: CreateTaskOptions<TPayload>, staged?: { approved: readonly string[]; actorId: string } | { kind: 'git_write' | 'git_network'; actorId: string }): DurableTask<TPayload> {
+  public createTask<TPayload = any>(
+    options: CreateTaskOptions<TPayload>,
+    staged?:
+      | {
+          approved: readonly string[];
+          actorId: string;
+          artifactMode?: 'staged-v1' | 'large-v1';
+          maxArtifactBytes?: number;
+          cloud?: boolean;
+        }
+      | { kind: 'git_write' | 'git_network'; actorId: string }
+  ): DurableTask<TPayload> {
     if (options.backend === 'local' && options.targetDeviceId && this.getDeviceAdmission(options.targetDeviceId.trim()).closed) {
       throw new Error('DEVICE_ADMISSION_CLOSED: Device is draining; no new local task accepted.');
     }
@@ -435,8 +446,27 @@ export class TaskStore {
     if (staged) {
       if ('kind' in staged) {
         metadata.stagedAdmission = { actorId: staged.actorId, kind: staged.kind };
-      }
-      else {
+      } else if (staged.artifactMode === 'large-v1') {
+        const approved = approvedArtifactNames(staged.approved);
+        const maxSizeBytes = staged.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
+        if (staged.cloud === true && typeof maxSizeBytes === 'number' && maxSizeBytes > LARGE_ARTIFACT_CLOUD_MAX_BYTES) {
+          throw new Error('LARGE_R2_LOGICAL_LIMIT');
+        }
+        if (approved.length !== 1 || !validLargeArtifactName(approved[0]) || !validLargeArtifactLimit(maxSizeBytes) ||
+            (staged.cloud === true && !validLargeArtifactCloudLimit(maxSizeBytes))) {
+          throw new Error('LARGE_ARTIFACT_ADMISSION_DENIED');
+        }
+        metadata.artifactTransfer = {
+          mode: 'large-v1',
+          approved: [approved[0]],
+          maxSizeBytes,
+          ...(staged.cloud ? { cloud: true } : {})
+        };
+        metadata.stagedAdmission = { actorId: staged.actorId };
+      } else {
+        if (staged.artifactMode !== undefined && staged.artifactMode !== 'staged-v1') {
+          throw new Error('ARTIFACT_ADMISSION_DENIED');
+        }
         metadata.artifactTransfer = { approved: approvedArtifactNames(staged.approved) };
         metadata.stagedAdmission = { actorId: staged.actorId };
       }
@@ -468,7 +498,12 @@ export class TaskStore {
     };
 
     this.tasks.set(taskId, task);
-    this.saveTask(task);
+    try {
+      this.saveTask(task);
+    } catch (err) {
+      this.tasks.delete(taskId);
+      throw err;
+    }
     return task;
   }
 

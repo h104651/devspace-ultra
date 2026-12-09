@@ -8,14 +8,23 @@ const runner_inventory_1 = require("./runner-inventory");
  */
 class RunnerManager {
     inventory;
+    runnerExecutablePaths = new Map();
     constructor(options) {
         this.inventory = (0, runner_inventory_1.buildRunnerInventory)(options);
+        for (const r of options.runners) {
+            if (r?.runnerId && r.executablePath && (0, runner_inventory_1.inspectRunnerExecutable)(r.executablePath).valid) {
+                this.runnerExecutablePaths.set(r.runnerId, r.executablePath);
+            }
+        }
     }
     getInventory() {
         return this.inventory;
     }
     getPolicyRevision() {
         return this.inventory.policyRevision;
+    }
+    getRunnerExecutablePath(runnerId) {
+        return this.runnerExecutablePaths.get(runnerId);
     }
     selectRunner(request) {
         if (!request || typeof request.expectedPolicyRevision !== 'string' ||
@@ -35,7 +44,11 @@ class RunnerManager {
             return true;
         };
         const matching = this.inventory.runners.filter(tierFilter);
-        const admitted = matching.filter(r => r.securityStatus === 'ADMITTED');
+        const admitted = matching.filter(r => r.securityStatus === 'ADMITTED' &&
+            r.negativeSecurityAccepted === true &&
+            !!r.securityEvidence &&
+            r.cpuArchitecture !== 'unknown' &&
+            r.jobObjectEnforced === true);
         if (admitted.length === 0) {
             const blocked = matching.filter(r => r.securityStatus === 'BLOCKED');
             if (blocked.length > 0) {
@@ -54,8 +67,10 @@ class RunnerManager {
             compatibility_runner: 2
         };
         const sorted = [...admitted].sort((a, b) => rank[a.tier] - rank[b.tier]);
+        const chosen = sorted[0];
         return {
-            runner: sorted[0],
+            runner: chosen,
+            ...(this.runnerExecutablePaths.has(chosen.runnerId) ? { executablePath: this.runnerExecutablePaths.get(chosen.runnerId) } : {}),
             policyRevision: this.inventory.policyRevision,
             fallbackUsed: false
         };

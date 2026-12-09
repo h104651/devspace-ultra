@@ -634,5 +634,298 @@ export async function runR2CostGuardTests(): Promise<{ passed: number; failed: n
     failed++;
   }
 
+  const r04Res = await runR04ClosureTests();
+  passed += r04Res.passed;
+  failed += r04Res.failed;
+
+  return { passed, failed };
+}
+
+async function runR04ClosureTests(): Promise<{ passed: number; failed: number }> {
+  let passed = 0;
+  let failed = 0;
+  const assertMod = require('assert');
+  const { DatabaseSync } = require('node:sqlite');
+  const { GatewayDurableObject } = require('../../src/cloudflare/gateway-durable-object');
+  const { CloudflareSqliteStorageAdapter } = require('../../src/cloudflare/sqlite-storage-adapter');
+
+  function makeSqlWrapper(db: any) {
+    return {
+      exec(query: string, ...bindings: any[]) {
+        const trimmed = query.trim();
+        if (
+          !bindings.length &&
+          /^(CREATE|DROP|ALTER|BEGIN|COMMIT|ROLLBACK|PRAGMA)/i.test(trimmed) &&
+          !/^SELECT/i.test(trimmed)
+        ) {
+          db.exec(query);
+          return {
+            toArray: () => [],
+            one: () => undefined,
+            [Symbol.iterator]: function* () {}
+          };
+        }
+        const stmt = db.prepare(query);
+        const rows = /^\s*(SELECT|PRAGMA|WITH|RETURNING)/i.test(trimmed) || /\bRETURNING\b/i.test(trimmed)
+          ? stmt.all(...bindings)
+          : (() => {
+              stmt.run(...bindings);
+              return [];
+            })();
+        return {
+          toArray: () => rows,
+          one: () => rows[0],
+          [Symbol.iterator]: function* () {
+            for (const r of rows) yield r;
+          }
+        };
+      }
+    };
+  }
+
+  function makeDoHarness(options: { failNextDelete?: boolean } = {}) {
+    const db = new DatabaseSync(':memory:');
+    const sql = makeSqlWrapper(db);
+    const kv = new Map<string, any>();
+    let currentAlarm: number | null = null;
+    const objects = new Map<string, { body: Uint8Array; customMetadata?: Record<string, string> }>();
+    const r2Calls = { head: 0, get: 0, put: 0, delete: 0 };
+    let failDelete = !!options.failNextDelete;
+
+    const r2Bucket = {
+      async head(key: string) {
+        r2Calls.head++;
+        const entry = objects.get(key);
+        return entry ? { key, size: entry.body.byteLength, customMetadata: entry.customMetadata } : null;
+      },
+      async get(key: string) {
+        r2Calls.get++;
+        const entry = objects.get(key);
+        if (!entry) return null;
+        return {
+          key,
+          size: entry.body.byteLength,
+          customMetadata: entry.customMetadata,
+          async arrayBuffer() {
+            return entry.body.buffer.slice(entry.body.byteOffset, entry.body.byteOffset + entry.body.byteLength);
+          }
+        };
+      },
+      async put(key: string, value: ArrayBuffer | Uint8Array, opts?: any) {
+        r2Calls.put++;
+        const buf = value instanceof Uint8Array ? new Uint8Array(value) : new Uint8Array(value);
+        objects.set(key, { body: buf, customMetadata: opts?.customMetadata });
+        return { key, size: buf.byteLength };
+      },
+      async delete(key: string) {
+        r2Calls.delete++;
+        if (failDelete) {
+          failDelete = false;
+          throw new Error('SIMULATED_R2_DELETE_FAILURE');
+        }
+        objects.delete(key);
+      }
+    };
+
+    const ctx = {
+      storage: {
+        sql,
+        async get(k: string) {
+          return kv.get(k);
+        },
+        async put(k: string, v: any) {
+          kv.set(k, v);
+        },
+        async getAlarm() {
+          return currentAlarm;
+        },
+        async setAlarm(ts: number) {
+          currentAlarm = ts;
+        },
+        async deleteAlarm() {
+          currentAlarm = null;
+        }
+      },
+      waitUntil(p: Promise<any>) {
+        p.catch(() => {});
+      },
+      blockConcurrencyWhile(fn: () => Promise<any>) {
+        return fn();
+      },
+      acceptWebSocket() {}
+    };
+
+    const env: any = {
+      MASTER_SECRET: 'r04-master-secret-at-least-32-chars-long',
+      ARTIFACTS_R2: r2Bucket,
+      R2_RETENTION_DAYS: '1'
+    };
+
+    return {
+      db,
+      sql,
+      kv,
+      objects,
+      r2Calls,
+      setFailNextDelete: (v: boolean) => {
+        failDelete = v;
+      },
+      getAlarm: () => currentAlarm,
+      ctx,
+      env,
+      createDo: () => new GatewayDurableObject(ctx, env)
+    };
+  }
+
+  // R04-A: headArtifact enforces Class B quota & R2UsageGuard fails closed on persistence failure
+  try {
+    const mockStorage = new MockStorage();
+    const bucket = new TrackingMockR2Bucket() as any;
+    let headCount = 0;
+    bucket.head = async (k: string) => {
+      headCount++;
+      const obj = bucket.objects?.get(k);
+      return obj ? { key: k, size: obj.body.byteLength } : null;
+    };
+    const guard = new R2UsageGuard(mockStorage, { maxClassBOperationsMonth: 1 });
+    await guard.hydrate();
+    const r2 = new CloudflareR2ArtifactStorage(bucket, guard);
+    await r2.headArtifact('r2/key-1');
+    assertMod.strictEqual(headCount, 1);
+    await assertMod.rejects(() => r2.headArtifact('r2/key-2'), /R2_USAGE_LIMIT_EXCEEDED/);
+
+    // Persistence failure marks guard fail-closed
+    const failStorage: any = {
+      getR2UsageAccounting: async () => undefined,
+      saveR2UsageAccounting: async () => {
+        throw new Error('SQLITE_DISK_FULL');
+      }
+    };
+    const failGuard = new R2UsageGuard(failStorage);
+    await failGuard.hydrate();
+    await assertMod.rejects(() => failGuard.reserveGet(), /R2_ACCOUNTING_UNAVAILABLE|SQLITE_DISK_FULL/);
+    assertMod.strictEqual(failGuard.isPersistenceUncertain(), true);
+    await assertMod.rejects(() => failGuard.reserveGet(), /R2_ACCOUNTING_UNAVAILABLE/);
+    passed++;
+  } catch (err) {
+    console.error('R04-A failed:', err);
+    failed++;
+  }
+
+  // R04-B: True first-time init vs lost existing R2 ledger fail-closed
+  try {
+    const h1 = makeDoHarness();
+    const do1: any = h1.createDo();
+    await do1.ready;
+    assertMod.strictEqual(do1.r2Storage.getGuard().isPersistenceUncertain(), false, 'First-time init is healthy');
+
+    // Simulate existing R2 history in artifacts table with missing r2-usage-ledger-v1 in kv_state
+    const h2 = makeDoHarness();
+    const preAdapter = new CloudflareSqliteStorageAdapter(h2.sql);
+    preAdapter.saveArtifactBatchSync([{
+      id: 'art-hist',
+      taskId: 't-hist',
+      name: 'old.bin',
+      type: 'binary',
+      mimeType: 'application/octet-stream',
+      sizeBytes: 128,
+      sha256: 'a'.repeat(64),
+      createdAt: Date.now() - 10_000
+    }]);
+    const do2: any = h2.createDo();
+    await do2.ready;
+    assertMod.strictEqual(do2.r2Storage.getGuard().isPersistenceUncertain(), true, 'Missing ledger with R2 history must fail closed');
+    await assertMod.rejects(() => do2.r2Storage.headArtifact('r2/art-hist/old.bin'), /R2_ACCOUNTING_UNAVAILABLE/);
+    passed++;
+  } catch (err) {
+    console.error('R04-B failed:', err);
+    failed++;
+  }
+
+  // R04-C: Zero-agent/Kaggle alarm retention, concurrent cleanup dedup, delete failure recovery, skip active/publishing
+  try {
+    const h = makeDoHarness();
+    const doInst: any = h.createDo();
+    await doInst.ready;
+
+    const now = Date.now();
+    const expiredAt = now - 3 * 86_400_000;
+    const adapter = new CloudflareSqliteStorageAdapter(h.sql);
+
+    const expMeta = {
+      id: `art-large-${'b'.repeat(64)}`,
+      taskId: 't-done',
+      name: 'exp.bin',
+      type: 'binary' as const,
+      mimeType: 'application/octet-stream',
+      sizeBytes: 1000,
+      sha256: 'b'.repeat(64),
+      createdAt: expiredAt
+    };
+    const pubMeta = {
+      id: `art-large-${'c'.repeat(64)}`,
+      taskId: 't-publishing',
+      name: 'pub.bin',
+      type: 'binary' as const,
+      mimeType: 'application/octet-stream',
+      sizeBytes: 500,
+      sha256: 'c'.repeat(64),
+      createdAt: expiredAt
+    };
+
+    // Put 2 R2 objects via storage + persist metadata & active publishing task
+    const expKey = await doInst.r2Storage.saveArtifactPayload(expMeta, new Uint8Array(1000));
+    const pubKey = await doInst.r2Storage.saveArtifactPayload(pubMeta, new Uint8Array(500));
+    adapter.saveArtifactBatchSync([expMeta, pubMeta]);
+    adapter.saveTaskSync({
+      taskId: 't-publishing',
+      backend: 'local',
+      capability: 'local:build_project',
+      requiredScope: 'local:execute:build',
+      status: 'running',
+      priority: 0,
+      retryPolicy: { maxRetries: 0, retryCount: 0, backoffMs: 0, requeueOnStale: false },
+      attempts: [],
+      artifacts: [],
+      logs: [],
+      createdAt: expiredAt,
+      updatedAt: expiredAt,
+      payload: {},
+      targetDeviceId: 'a-1'
+    });
+
+    // Restart DO with 0 connected agents & 0 Kaggle tasks -> rearmUnifiedAlarm must schedule retention alarm!
+    const doRestart: any = h.createDo();
+    await doRestart.ready;
+    assertMod.ok(h.getAlarm() !== null, 'Retention alarm must be armed with zero agents and zero Kaggle tasks');
+
+    // Simulate delete failure first -> refund must NOT happen and object remains pending
+    h.setFailNextDelete(true);
+    const cleanedOnFail = await doRestart.cleanupExpiredArtifacts(now);
+    assertMod.strictEqual(cleanedOnFail, 0);
+    assertMod.strictEqual(doRestart.r2Storage.getGuard().getState().storedBytes, 1500, 'No refund on delete failure');
+
+    // Now run two concurrent cleanup calls -> must serialize cleanly (sharing in-flight promise), delete art-exp ONCE, refund ONCE, skip active art-pub
+    const deletesBefore = h.r2Calls.delete;
+    const [c1, c2] = await Promise.all([
+      doRestart.cleanupExpiredArtifacts(now),
+      doRestart.cleanupExpiredArtifacts(now)
+    ]);
+    assertMod.strictEqual(c1, 1, 'First caller sees 1 deletion');
+    assertMod.strictEqual(c2, 1, 'Second concurrent caller joins serialized cleanup promise');
+    assertMod.strictEqual(h.r2Calls.delete - deletesBefore, 1, 'Exactly one R2 delete call');
+    assertMod.strictEqual(doRestart.r2Storage.getGuard().getState().storedBytes, 500, 'Refunded 1000B once; kept active 500B');
+    assertMod.ok(h.objects.has(pubKey!), 'Active task artifact must NOT be deleted');
+    assertMod.ok(!h.objects.has(expKey!), 'Expired artifact deleted');
+
+    // Run alarm() directly & verify no double delete or double refund
+    await doRestart.alarm();
+    assertMod.strictEqual(doRestart.r2Storage.getGuard().getState().storedBytes, 500, 'Alarm replay must not double-refund');
+    passed++;
+  } catch (err) {
+    console.error('R04-C failed:', err);
+    failed++;
+  }
+
   return { passed, failed };
 }

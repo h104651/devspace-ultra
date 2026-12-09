@@ -5,7 +5,8 @@ import {
   RunnerIsolationTier,
   RunnerRegistrationInput,
   RunnerToolchainEntry,
-  buildRunnerInventory
+  buildRunnerInventory,
+  inspectRunnerExecutable
 } from './runner-inventory';
 
 export interface RunnerSelectionRequest {
@@ -18,6 +19,7 @@ export interface RunnerSelectionRequest {
 
 export interface RunnerSelectionResult {
   runner: RunnerDescriptor;
+  executablePath?: string;
   policyRevision: string;
   fallbackUsed: false;
 }
@@ -28,6 +30,7 @@ export interface RunnerSelectionResult {
  */
 export class RunnerManager {
   private readonly inventory: RunnerInventorySummary;
+  private readonly runnerExecutablePaths = new Map<string, string>();
 
   constructor(options: {
     hostArchitecture?: CpuArchitecture;
@@ -36,6 +39,11 @@ export class RunnerManager {
     externalPolicyFingerprint?: string;
   }) {
     this.inventory = buildRunnerInventory(options);
+    for (const r of options.runners) {
+      if (r?.runnerId && r.executablePath && inspectRunnerExecutable(r.executablePath).valid) {
+        this.runnerExecutablePaths.set(r.runnerId, r.executablePath);
+      }
+    }
   }
 
   public getInventory(): RunnerInventorySummary {
@@ -44,6 +52,10 @@ export class RunnerManager {
 
   public getPolicyRevision(): string {
     return this.inventory.policyRevision;
+  }
+
+  public getRunnerExecutablePath(runnerId: string): string | undefined {
+    return this.runnerExecutablePaths.get(runnerId);
   }
 
   public selectRunner(request: RunnerSelectionRequest): RunnerSelectionResult {
@@ -62,7 +74,13 @@ export class RunnerManager {
     };
 
     const matching = this.inventory.runners.filter(tierFilter);
-    const admitted = matching.filter(r => r.securityStatus === 'ADMITTED');
+    const admitted = matching.filter(r =>
+      r.securityStatus === 'ADMITTED' &&
+      r.negativeSecurityAccepted === true &&
+      !!r.securityEvidence &&
+      r.cpuArchitecture !== 'unknown' &&
+      r.jobObjectEnforced === true
+    );
 
     if (admitted.length === 0) {
       const blocked = matching.filter(r => r.securityStatus === 'BLOCKED');
@@ -83,9 +101,11 @@ export class RunnerManager {
       compatibility_runner: 2
     };
     const sorted = [...admitted].sort((a, b) => rank[a.tier] - rank[b.tier]);
+    const chosen = sorted[0];
 
     return {
-      runner: sorted[0],
+      runner: chosen,
+      ...(this.runnerExecutablePaths.has(chosen.runnerId) ? { executablePath: this.runnerExecutablePaths.get(chosen.runnerId) } : {}),
       policyRevision: this.inventory.policyRevision,
       fallbackUsed: false
     };

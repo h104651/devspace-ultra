@@ -4,7 +4,7 @@ import * as crypto from 'crypto';
 import { ArtifactMetadata } from '../types/artifacts';
 import { PathSanitizer } from '../security/path-sanitizer';
 import { IStorageAdapter } from './storage-adapter.interface';
-import { VerifiedArtifactBatch, VerifiedArtifactPayloadSink, prepareVerifiedArtifactBatch, sameVerifiedArtifact, persistArtifactSnapshot, verifiedArtifactPath, persistVerifiedArtifactFile } from './verified-artifact-batch';
+import { VerifiedArtifactBatch, VerifiedArtifactPayloadSink, prepareVerifiedArtifactBatch, sameVerifiedArtifact, persistArtifactSnapshot, verifiedArtifactPath, persistVerifiedArtifactFile, verifyExistingVerifiedArtifactFile } from './verified-artifact-batch';
 
 export type ArtifactPayloadSink = (metadata: ArtifactMetadata, bytes: Uint8Array) => void | Promise<void>;
 
@@ -106,6 +106,11 @@ export class ArtifactStore {
               throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
           if (replay && !previous.every((item, i) => item && sameVerifiedArtifact(metadata[i], item)))
               throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+          if (replay && local) {
+              for (const item of previous) {
+                  verifyExistingVerifiedArtifactFile(this.baseDir!, item!);
+              }
+          }
           for (const entry of entries) {
               check();
               if (local)
@@ -175,8 +180,16 @@ export class ArtifactStore {
       if (existing) {
         if (existing.taskId !== metadata.taskId || existing.name !== metadata.name ||
             existing.sizeBytes !== metadata.sizeBytes || existing.sha256 !== metadata.sha256 ||
-            existing.type !== metadata.type || existing.mimeType !== metadata.mimeType) {
+            existing.type !== metadata.type || existing.mimeType !== metadata.mimeType ||
+            (local && existing.storedPath !== metadata.storedPath)) {
           throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+        }
+        if (local) {
+          try {
+            verifyExistingVerifiedArtifactFile(this.baseDir!, existing);
+          } catch {
+            throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+          }
         }
         return { ...existing };
       }
@@ -223,6 +236,19 @@ export class ArtifactStore {
       return { ...metadata };
     } finally {
       this.verifiedPublishing.delete(lock);
+    }
+  }
+
+  public verifyLocalVerifiedArtifact(artifactId: string): void {
+    if (!this.baseDir || this.storageAdapter) return;
+    const meta = this.getArtifactMetadata(artifactId);
+    if (!meta || !meta.storedPath) {
+      throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+    }
+    try {
+      verifyExistingVerifiedArtifactFile(this.baseDir, meta);
+    } catch {
+      throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
     }
   }
 

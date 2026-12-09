@@ -132,6 +132,11 @@ class ArtifactStore {
                 throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
             if (replay && !previous.every((item, i) => item && (0, verified_artifact_batch_1.sameVerifiedArtifact)(metadata[i], item)))
                 throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+            if (replay && local) {
+                for (const item of previous) {
+                    (0, verified_artifact_batch_1.verifyExistingVerifiedArtifactFile)(this.baseDir, item);
+                }
+            }
             for (const entry of entries) {
                 check();
                 if (local)
@@ -197,8 +202,17 @@ class ArtifactStore {
             if (existing) {
                 if (existing.taskId !== metadata.taskId || existing.name !== metadata.name ||
                     existing.sizeBytes !== metadata.sizeBytes || existing.sha256 !== metadata.sha256 ||
-                    existing.type !== metadata.type || existing.mimeType !== metadata.mimeType) {
+                    existing.type !== metadata.type || existing.mimeType !== metadata.mimeType ||
+                    (local && existing.storedPath !== metadata.storedPath)) {
                     throw new Error('VERIFIED_ARTIFACT_PUBLICATION_CONFLICT');
+                }
+                if (local) {
+                    try {
+                        (0, verified_artifact_batch_1.verifyExistingVerifiedArtifactFile)(this.baseDir, existing);
+                    }
+                    catch {
+                        throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+                    }
                 }
                 return { ...existing };
             }
@@ -255,6 +269,20 @@ class ArtifactStore {
         }
         finally {
             this.verifiedPublishing.delete(lock);
+        }
+    }
+    verifyLocalVerifiedArtifact(artifactId) {
+        if (!this.baseDir || this.storageAdapter)
+            return;
+        const meta = this.getArtifactMetadata(artifactId);
+        if (!meta || !meta.storedPath) {
+            throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
+        }
+        try {
+            (0, verified_artifact_batch_1.verifyExistingVerifiedArtifactFile)(this.baseDir, meta);
+        }
+        catch {
+            throw new Error('LARGE_ARTIFACT_PAYLOAD_INTEGRITY_FAILED');
         }
     }
     saveArtifact(taskId, name, content, type = 'log', mimeType = 'text/plain') {

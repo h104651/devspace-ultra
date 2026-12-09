@@ -10,7 +10,8 @@ import { CreateTaskOptions, DurableTask } from '../types/task';
 import { KaggleTaskPayload } from '../types/kaggle';
 import { parseGitReadTask } from '../local-agent/git-read-plan';
 import { StagedToolchainRule, normalizeStagedToolchainRules, parseStagedToolchainRequest, stagedToolchainCapability, stagedTaskId } from './staged-toolchain-admission';
-import { LARGE_ARTIFACT_CLOUD_MAX_BYTES, LARGE_ARTIFACT_PROTOCOL_VERSION, validLargeArtifactCloudLimit } from '../storage/large-artifact-manifest';
+import { LARGE_ARTIFACT_CLOUD_MAX_BYTES, LARGE_ARTIFACT_PROTOCOL_VERSION, validLargeArtifactCloudLimit, validLargeArtifactLimit } from '../storage/large-artifact-manifest';
+import type { RunnerIsolationTier } from '../local-agent/runner-inventory';
 
 import { StagedGitWriteRule, normalizeStagedGitWriteRules, parseStagedGitWriteRequest, permitsGitWrite } from './staged-git-write-admission';
 import { parseGitWriteIntent } from '../local-agent/git-write-intent';
@@ -61,6 +62,28 @@ export class TaskRouter {
     this.cloudLargeArtifactOnly = !!enabled;
   }
 
+  private agentSatisfiesRunnerInventory(
+      agent: any,
+      capability: string,
+      policy?: { requiredTier?: RunnerIsolationTier; requireFullSecuritySandbox?: boolean; allowCompatibility?: boolean }
+  ): boolean {
+      const hasExplicitPolicy = !!policy && (policy.requiredTier !== undefined || policy.requireFullSecuritySandbox === true || policy.allowCompatibility !== undefined);
+      const inv = agent?.runnerInventory;
+      if (!inv) {
+          return !hasExplicitPolicy;
+      }
+      if (typeof inv.policyRevision !== 'string' || inv.policyRevision !== agent.executionPolicyRevision || !Array.isArray(inv.runners)) {
+          return false;
+      }
+      return inv.runners.some((r: any) => {
+          if (!r || !Array.isArray(r.capabilities) || !r.capabilities.includes(capability)) return false;
+          if (policy?.requiredTier && r.tier !== policy.requiredTier) return false;
+          if (!policy?.requiredTier && r.tier === 'compatibility_runner' && policy?.allowCompatibility !== true) return false;
+          if (policy?.requireFullSecuritySandbox === true && r.isFullSecuritySandbox !== true) return false;
+          return r.securityStatus === 'ADMITTED';
+      });
+  }
+
   private stagedPolicyAllows(task: DurableTask): boolean {
       if (task.metadata?.stagedAdmission?.kind === 'git_write')
           return this.stagedGitPolicyAllows(task);
@@ -71,10 +94,45 @@ export class TaskRouter {
       const rule = this.stagedRules.find(rule => rule.actorId === actorId && rule.targetDeviceId === deviceId &&
           rule.projectId === task.payload?.projectId && rule.profileId === task.payload?.profileId);
       const device = this.authManager?.getDevice?.(deviceId);
-      return !!rule && !!device && device.status !== 'revoked' &&
-          task.backend === 'local' && task.capability === stagedToolchainCapability(rule.profileId) &&
+      if (!rule || !device || device.status === 'revoked') return false;
+      const admission = task.metadata?.executionAdmission;
+      if (!admission || typeof admission.sessionId !== 'string' || !admission.sessionId ||
+          !/^[a-f0-9]{32}$/.test(admission.policyRevision || '')) {
+          return false;
+      }
+      const transfer = task.metadata?.artifactTransfer;
+      const isLarge = rule.artifactMode === 'large-v1';
+      if (isLarge) {
+          const ruleMaxBytes = rule.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
+          if (transfer?.mode !== 'large-v1' ||
+              !validLargeArtifactLimit(transfer?.maxSizeBytes) ||
+              transfer.maxSizeBytes > ruleMaxBytes) {
+              return false;
+          }
+          if (this.cloudLargeArtifactOnly &&
+              (transfer.cloud !== true || !validLargeArtifactCloudLimit(transfer.maxSizeBytes) || !validLargeArtifactCloudLimit(ruleMaxBytes))) {
+              return false;
+          }
+          if (transfer.manifest &&
+              (transfer.manifest.sizeBytes > transfer.maxSizeBytes || transfer.manifest.sizeBytes > ruleMaxBytes)) {
+              return false;
+          }
+      } else if (transfer?.mode !== undefined) {
+          return false;
+      }
+      const expectedRunnerPolicy = (rule.requiredTier !== undefined || rule.requireFullSecuritySandbox !== undefined || rule.allowCompatibility !== undefined)
+          ? {
+              ...(rule.requiredTier !== undefined ? { requiredTier: rule.requiredTier } : {}),
+              ...(rule.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: rule.requireFullSecuritySandbox } : {}),
+              ...(rule.allowCompatibility !== undefined ? { allowCompatibility: rule.allowCompatibility } : {})
+          }
+          : undefined;
+      if (JSON.stringify(admission.runnerPolicy ?? null) !== JSON.stringify(expectedRunnerPolicy ?? null)) {
+          return false;
+      }
+      return task.backend === 'local' && task.capability === stagedToolchainCapability(rule.profileId) &&
           task.requiredScope === ScopeChecker.getRequiredScopeForCapability(task.capability) &&
-          JSON.stringify(task.metadata?.artifactTransfer?.approved) === JSON.stringify(rule.approvedArtifacts) &&
+          JSON.stringify(transfer?.approved) === JSON.stringify(rule.approvedArtifacts) &&
           !this.killSwitch.isClientRevoked(actorId) && this.killSwitch.isExecutionAllowed('local', deviceId).allowed &&
           !this.authManager?.listClients?.()?.some(client => client.clientId === actorId && client.status === 'revoked');
   }
@@ -124,7 +182,8 @@ export class TaskRouter {
       const eligible = (this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || []).filter(agent =>
           agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
           agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_write' &&
-          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
+          this.agentSatisfiesRunnerInventory(agent, 'local:git_write'));
       if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_write') || eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
@@ -182,7 +241,8 @@ export class TaskRouter {
           agent.deviceId === request.targetDeviceId && agent.supportsAttemptFencing === true &&
           agent.supportsGitNetwork === true &&
           agent.capabilities?.length === 1 && agent.capabilities[0] === 'local:git_network' &&
-          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+          typeof agent.sessionId === 'string' && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
+          this.agentSatisfiesRunnerInventory(agent, 'local:git_network'));
       if (!device || device.status === 'revoked' || !device.capabilities?.includes('local:git_network') || eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
@@ -217,37 +277,47 @@ export class TaskRouter {
           throw new Error('STAGED_TOOLCHAIN_POLICY_DENIED');
       const taskId = stagedTaskId(actorId, request.clientRequestId);
       const payload = { projectId: request.projectId, profileId: request.profileId };
+      const isLarge = rule.artifactMode === 'large-v1';
+      const maxLargeBytes = rule.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
+      const runnerPolicy = (rule.requiredTier !== undefined || rule.requireFullSecuritySandbox !== undefined || rule.allowCompatibility !== undefined)
+          ? {
+              ...(rule.requiredTier !== undefined ? { requiredTier: rule.requiredTier } : {}),
+              ...(rule.requireFullSecuritySandbox !== undefined ? { requireFullSecuritySandbox: rule.requireFullSecuritySandbox } : {}),
+              ...(rule.allowCompatibility !== undefined ? { allowCompatibility: rule.allowCompatibility } : {})
+          }
+          : undefined;
+      if (isLarge && this.cloudLargeArtifactOnly && !validLargeArtifactCloudLimit(maxLargeBytes)) {
+          throw new Error('LARGE_R2_LOGICAL_LIMIT');
+      }
       const prior = this.taskStore.getTask(taskId);
       if (prior) {
+          const priorTransfer = prior.metadata?.artifactTransfer;
+          const priorIsLarge = priorTransfer?.mode === 'large-v1';
           if (prior.metadata?.stagedAdmission?.actorId !== actorId || prior.targetDeviceId !== request.targetDeviceId ||
               prior.clientRequestId !== request.clientRequestId || prior.capability !== capability ||
               JSON.stringify(prior.payload) !== JSON.stringify(payload) ||
-              JSON.stringify(prior.metadata?.artifactTransfer?.approved) !== JSON.stringify(rule.approvedArtifacts))
+              JSON.stringify(priorTransfer?.approved) !== JSON.stringify(rule.approvedArtifacts) ||
+              priorIsLarge !== isLarge ||
+              (isLarge && (priorTransfer?.maxSizeBytes !== maxLargeBytes || Boolean(priorTransfer?.cloud) !== Boolean(this.cloudLargeArtifactOnly))) ||
+              JSON.stringify(prior.metadata?.executionAdmission?.runnerPolicy ?? null) !== JSON.stringify(runnerPolicy ?? null))
               throw new Error('IDEMPOTENCY_CONFLICT: Staged request differs from durable admission.');
           return { taskId, status: prior.status, task: prior, isReplay: true };
       }
       const agents = this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
-      const isLarge = rule.artifactMode === 'large-v1';
-      const maxLargeBytes = rule.maxArtifactBytes ?? LARGE_ARTIFACT_CLOUD_MAX_BYTES;
-      if (isLarge && this.cloudLargeArtifactOnly && !validLargeArtifactCloudLimit(maxLargeBytes)) {
-          throw new Error('LARGE_R2_LOGICAL_LIMIT');
-      }
       const eligible = agents.filter((agent: any) => agent.deviceId === request.targetDeviceId &&
           (isLarge
             ? (agent.supportsLargeArtifactTransfer === true && agent.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION)
             : agent.supportsArtifactTransfer === true) &&
           agent.supportsAttemptFencing === true && agent.capabilities?.includes(capability) &&
-          typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+          typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
+          this.agentSatisfiesRunnerInventory(agent, capability, runnerPolicy));
       if (eligible.length !== 1)
           throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE');
       const agent = eligible[0];
       const task = this.taskStore.createTask({ taskId, backend: 'local', capability, requiredScope, payload,
           targetDeviceId: request.targetDeviceId, clientRequestId: request.clientRequestId, maxRetries: 0, requeueOnStale: false,
-          metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision } } },
-      { approved: rule.approvedArtifacts, actorId });
-      if (isLarge) {
-          this.taskStore.configureLargeArtifactTransfer(taskId, rule.approvedArtifacts[0], maxLargeBytes, { cloud: this.cloudLargeArtifactOnly });
-      }
+          metadata: { executionAdmission: { sessionId: agent.sessionId, policyRevision: agent.executionPolicyRevision, ...(runnerPolicy ? { runnerPolicy } : {}) } } },
+      { approved: rule.approvedArtifacts, actorId, artifactMode: rule.artifactMode, maxArtifactBytes: isLarge ? maxLargeBytes : undefined, cloud: isLarge ? this.cloudLargeArtifactOnly : undefined });
       this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'STAGED_TOOLCHAIN_SUBMIT', taskId,
           resource: capability, scopeUsed: requiredScope, result: 'SUCCESS' });
       return { taskId, status: task.status, task, isReplay: false };
@@ -435,7 +505,8 @@ export class TaskRouter {
     if (options.backend === 'local' && (options.capability === 'local:run_tests' || options.capability === 'local:build_project' || options.capability === 'local:git_read')) {
       const agents = this.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
       const eligible = agents.find((agent: any) => agent.deviceId === options.targetDeviceId && agent.capabilities?.includes(options.capability) &&
-        typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || ''));
+        typeof agent.sessionId === 'string' && !!agent.sessionId && /^[a-f0-9]{32}$/.test(agent.executionPolicyRevision || '') &&
+        this.agentSatisfiesRunnerInventory(agent, options.capability));
       if (!eligible) {
         this.auditLogger.log({ actor: actorId, actorType: 'client', action: 'TASK_SUBMIT_DENIED', result: 'DENY', details: { reason: 'EXECUTION_TARGET_NOT_ELIGIBLE', capability: options.capability, targetDeviceId: options.targetDeviceId } });
         throw new Error('EXECUTION_TARGET_NOT_ELIGIBLE: Execution requires a healthy target advertising the requested capability.');

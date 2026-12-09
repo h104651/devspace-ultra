@@ -517,27 +517,33 @@ export class ConnectionManager {
         });
       }
       setDeviceId(authoritativeDeviceId);
+      const runnerInventory = sanitizeRunnerInventory(msg.runnerInventory);
+      const effectivePolicyRevision = (runnerInventory && executionPolicyRevision && runnerInventory.policyRevision !== executionPolicyRevision)
+        ? undefined
+        : executionPolicyRevision;
+      const effectiveCaps = effectivePolicyRevision
+        ? authorizedCaps
+        : authorizedCaps.filter(c => !['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write', 'local:git_network'].includes(c));
       const supportsLargeArtifactTransfer = !!this.largeArtifactTransfer && msg.supportsAttemptFencing === true &&
         msg.supportsLargeArtifactTransfer === true && msg.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION &&
-        authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
-      const supportsGitNetwork = authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_network';
-      const runnerInventory = sanitizeRunnerInventory(msg.runnerInventory);
+        effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
+      const supportsGitNetwork = effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_network';
       const agent: ConnectedAgent = {
         sessionId,
         supportsAttemptFencing: msg.supportsAttemptFencing === true,
         supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
         supportsLargeArtifactTransfer,
         ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
         supportsGitNetwork,
         ...(runnerInventory ? { runnerInventory } : {}),
-        executionPolicyRevision,
+        executionPolicyRevision: effectivePolicyRevision,
         ...reconnectIdentity,
         ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
         deviceId: authoritativeDeviceId,
         name: msg.name || authoritativeDeviceId,
         platform: msg.platform || 'windows',
-        capabilities: authorizedCaps,
+        capabilities: effectiveCaps,
         socket,
         connectedAt: now,
         lastHeartbeatAt: now,
@@ -546,7 +552,7 @@ export class ConnectionManager {
 
       this.agents.set(authoritativeDeviceId, agent);
       this.sockets.set(socket, agent);
-      this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, authorizedCaps, (msg.platform as any) || 'windows');
+      this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, effectiveCaps, (msg.platform as any) || 'windows');
       this.authManager.updateDeviceStatus(authoritativeDeviceId, 'online', ip);
       // NOTE: Connecting does NOT grant ownership of unassigned legacy tasks.
       // Tasks without verifiable claimant remain safely quarantined in queued state.
@@ -567,7 +573,7 @@ export class ConnectionManager {
         supportsArtifactTransfer: agent.supportsArtifactTransfer,
         supportsLargeArtifactTransfer: agent.supportsLargeArtifactTransfer === true,
         ...(agent.supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
-        supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write',
+        supportsGitWrite: effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_write',
         supportsGitNetwork,
         ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
       }));

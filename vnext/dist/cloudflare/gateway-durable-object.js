@@ -101,6 +101,7 @@ class GatewayDurableObject {
     recoveryReservations = new Map();
     deviceGates = new Map();
     authorityPersistQueue = Promise.resolve();
+    cleanupInFlight;
     watchdogDueAt;
     ready;
     baseUrl;
@@ -149,6 +150,7 @@ class GatewayDurableObject {
             if (typeof this.ctx.waitUntil === 'function')
                 this.ctx.waitUntil(pending);
             await pending;
+            await this.rearmUnifiedAlarm().catch(() => { });
         };
         this.artifactStore = new artifact_store_1.ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload, (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
         if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2) {
@@ -240,13 +242,27 @@ class GatewayDurableObject {
         }
         try {
             const r2Guard = this.r2Storage.getGuard();
-            if (r2Guard && this.env.ARTIFACTS_R2 && !(await this.storage.getR2UsageAccounting())) {
-                await this.storage.saveR2UsageAccounting({ ...r2Guard.getState() });
+            if (r2Guard) {
+                const existingLedger = await this.storage.getR2UsageAccounting();
+                if (!existingLedger && this.env.ARTIFACTS_R2) {
+                    if (this.storage.hasExistingR2History()) {
+                        // Existing durable history without an accounting ledger means ledger loss, NOT first-time init.
+                        r2Guard.markPersistenceUncertain();
+                        console.error('[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.');
+                    }
+                    else {
+                        await this.storage.saveR2UsageAccounting({ ...r2Guard.getState() });
+                        await r2Guard.hydrate();
+                    }
+                }
+                else {
+                    await r2Guard.hydrate();
+                }
             }
-            await r2Guard?.hydrate();
         }
         catch (err) {
-            console.error('Failed to hydrate R2 usage guard:', err);
+            this.r2Storage.getGuard()?.markPersistenceUncertain();
+            console.error('Failed to hydrate R2 usage guard; failing closed:', err);
         }
         try {
             this.taskStore.hydrate(await this.storage.listTasks());
@@ -318,7 +334,7 @@ class GatewayDurableObject {
         const polls = await this.readPendingKagglePolls();
         polls[taskId] = { taskId, kernelSlug, dueAt: Date.now() + Math.max(1000, delayMs) };
         await this.writePendingKagglePolls(polls);
-        await this.rearmUnifiedAlarm(polls);
+        await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
     }
     async rearmKaggleAlarm(polls) {
         await this.rearmUnifiedAlarm(polls);
@@ -432,7 +448,7 @@ class GatewayDurableObject {
         }
         return undefined;
     }
-    async rearmUnifiedAlarm(polls) {
+    async rearmUnifiedAlarm(polls, options) {
         if (typeof this.ctx.storage?.setAlarm !== 'function')
             return;
         const current = polls || await this.readPendingKagglePolls();
@@ -455,6 +471,19 @@ class GatewayDurableObject {
             candidates.push(earliestKaggle);
         if (this.watchdogDueAt !== undefined)
             candidates.push(this.watchdogDueAt);
+        if (this.env.ARTIFACTS_R2) {
+            const retentionDays = Math.max(1, this.r2Storage.getGuard()?.getLimits().retentionDays ?? 7);
+            const retentionMs = retentionDays * 24 * 60 * 60 * 1000;
+            const minRetentionDue = Date.now() + (options?.minRetentionDelayMs ?? 0);
+            const earliestCreated = this.storage.getEarliestPendingRetentionCreatedAt();
+            if (earliestCreated !== undefined) {
+                candidates.push(Math.max(minRetentionDue, earliestCreated + retentionMs));
+            }
+            const earliestLargeTs = this.sqliteLargeReceiver?.getEarliestTransferTimestamp();
+            if (earliestLargeTs !== undefined) {
+                candidates.push(Math.max(minRetentionDue, earliestLargeTs + 24 * 60 * 60 * 1000));
+            }
+        }
         if (candidates.length === 0) {
             if (typeof this.ctx.storage?.deleteAlarm === 'function')
                 await this.ctx.storage.deleteAlarm();
@@ -501,9 +530,25 @@ class GatewayDurableObject {
         }
     }
     async cleanupExpiredArtifacts(now = Date.now()) {
+        if (this.cleanupInFlight) {
+            return this.cleanupInFlight;
+        }
+        const run = this.performCleanupExpiredArtifacts(now).finally(() => {
+            if (this.cleanupInFlight === run) {
+                this.cleanupInFlight = undefined;
+            }
+        });
+        this.cleanupInFlight = run;
+        return run;
+    }
+    async performCleanupExpiredArtifacts(now = Date.now()) {
         let cleaned = 0;
         try {
             this.sqliteLargeReceiver?.reconcileExpired(now - 24 * 60 * 60 * 1000, m => {
+                const key = this.taskStore.getTask(m.taskId)?.metadata?.artifactTransfer?.key;
+                if (typeof key === 'string' && this.largeArtifactTransfer?.isKeyPublishing(key)) {
+                    return true;
+                }
                 const task = this.taskStore.getTask(m.taskId);
                 return !!task && task.status === 'running' && task.activeAttemptId === m.attemptId && !task.metadata?.artifactTransfer?.receipt;
             });
@@ -511,22 +556,50 @@ class GatewayDurableObject {
         catch (err) {
             console.warn('[DO] Failed reconciling expired large SQLite transfers:', err?.message || String(err));
         }
-        const retentionDays = Math.max(1, this.r2Storage.getGuard()?.getLimits().retentionDays ?? 7);
+        if (!this.env.ARTIFACTS_R2)
+            return cleaned;
+        const r2Guard = this.r2Storage.getGuard();
+        if (r2Guard?.isPersistenceUncertain()) {
+            return cleaned;
+        }
+        const retentionDays = Math.max(1, r2Guard?.getLimits().retentionDays ?? 7);
         const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
-        for (const meta of this.artifactStore.listArtifacts()) {
-            if ((!meta.id.startsWith('art-large-') && !meta.id.startsWith('art-staged-')) || meta.createdAt > cutoff) {
+        const candidates = this.storage.listPendingRetentionArtifacts(cutoff, 200);
+        for (const meta of candidates) {
+            if (meta.createdAt > cutoff)
+                continue;
+            // Never delete artifacts belonging to active tasks or in-progress publications.
+            const parentTask = this.taskStore.getTask(meta.taskId);
+            if (parentTask && task_1.ACTIVE_TASK_STATUSES.has(parentTask.status)) {
+                continue;
+            }
+            if (meta.id.startsWith('art-large-')) {
+                const key = meta.id.slice('art-large-'.length);
+                if (this.largeArtifactTransfer?.isKeyPublishing(key) || this.sqliteLargeReceiver?.has(key)) {
+                    continue;
+                }
+            }
+            if (meta.id.startsWith('art-staged-') && this.artifactTransfer?.isTaskPublishing(meta.taskId)) {
                 continue;
             }
             const r2Key = this.r2Storage.objectKey(meta);
             try {
-                const existing = await this.env.ARTIFACTS_R2?.head?.(r2Key);
+                const existing = await this.r2Storage.headArtifact(r2Key);
                 if (existing) {
                     await this.r2Storage.deleteArtifact(r2Key, meta.sizeBytes);
+                    this.storage.markArtifactR2Cleaned(meta.id, now);
                     cleaned += 1;
+                }
+                else if (typeof this.env.ARTIFACTS_R2.head === 'function') {
+                    // Confirmed absent in R2 without refunding capacity twice.
+                    this.storage.markArtifactR2Cleaned(meta.id, now);
                 }
             }
             catch (err) {
                 console.warn(`[DO] Retention cleanup failed for ${meta.id}:`, err?.message || String(err));
+                if (this.r2Storage.getGuard()?.isPersistenceUncertain()) {
+                    break;
+                }
             }
         }
         return cleaned;
@@ -557,7 +630,7 @@ class GatewayDurableObject {
             }
         }
         await this.writePendingKagglePolls(polls);
-        await this.rearmUnifiedAlarm(polls);
+        await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
     }
     corsHeaders() {
         return {
@@ -1774,27 +1847,33 @@ class GatewayDurableObject {
                     if (consumedReservation) {
                         consumedReservation.consumedBySessionId = newSessionId;
                     }
+                    const runnerInventory = (0, runner_inventory_1.sanitizeRunnerInventory)(msg.runnerInventory);
+                    const effectivePolicyRevision = (runnerInventory && executionPolicyRevision && runnerInventory.policyRevision !== executionPolicyRevision)
+                        ? undefined
+                        : executionPolicyRevision;
+                    const effectiveCaps = effectivePolicyRevision
+                        ? authorizedCaps
+                        : authorizedCaps.filter(c => !['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write', 'local:git_network'].includes(c));
                     const supportsLargeArtifactTransfer = !!this.largeArtifactTransfer && msg.supportsAttemptFencing === true &&
                         msg.supportsLargeArtifactTransfer === true && msg.largeArtifactProtocolVersion === large_artifact_manifest_1.LARGE_ARTIFACT_PROTOCOL_VERSION &&
-                        authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
-                    const supportsGitNetwork = authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_network';
-                    const runnerInventory = (0, runner_inventory_1.sanitizeRunnerInventory)(msg.runnerInventory);
+                        effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
+                    const supportsGitNetwork = effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_network';
                     const attachmentData = {
                         sessionId: newSessionId,
                         supportsAttemptFencing: msg.supportsAttemptFencing === true,
                         supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
-                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
                         supportsLargeArtifactTransfer,
                         ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: large_artifact_manifest_1.LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
                         supportsGitNetwork,
                         ...(runnerInventory ? { runnerInventory } : {}),
-                        executionPolicyRevision,
+                        executionPolicyRevision: effectivePolicyRevision,
                         ...reconnectIdentity,
                         ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
                         deviceId: authoritativeDeviceId,
                         name: msg.name || authoritativeDeviceId,
                         platform: msg.platform || 'windows',
-                        capabilities: authorizedCaps,
+                        capabilities: effectiveCaps,
                         connectedAt: now,
                         lastHeartbeatAt: now
                     };
@@ -1867,7 +1946,7 @@ class GatewayDurableObject {
                         ...attachmentData,
                         socket: ws
                     });
-                    this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, authorizedCaps, msg.platform || 'windows');
+                    this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, effectiveCaps, msg.platform || 'windows');
                     this.authManager.updateDeviceStatus(authoritativeDeviceId, 'online');
                     this.authManager.updateDeviceHeartbeat(authoritativeDeviceId, now);
                     const devRecord = this.authManager.getDevice(authoritativeDeviceId);
@@ -1883,10 +1962,10 @@ class GatewayDurableObject {
                         timestamp: Date.now(),
                         deviceId: authoritativeDeviceId,
                         sessionId: newSessionId,
-                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && authorizedCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+                        supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
                         supportsLargeArtifactTransfer,
                         ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: large_artifact_manifest_1.LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
-                        supportsGitWrite: authorizedCaps.length === 1 && authorizedCaps[0] === 'local:git_write',
+                        supportsGitWrite: effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_write',
                         supportsGitNetwork,
                         ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
                     }));
@@ -2161,6 +2240,9 @@ class GatewayDurableObject {
                 const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
                     this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
                 const ack = await (0, artifact_transfer_protocol_1.handleArtifactTransferMessage)(this.artifactTransfer, msg, session, allowed);
+                if (msg.type === 'ARTIFACT_FINISH' && ack.ok) {
+                    await this.rearmUnifiedAlarm().catch(() => { });
+                }
                 if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
                     try {
                         ws.send(JSON.stringify(ack));
@@ -2174,6 +2256,9 @@ class GatewayDurableObject {
                 const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
                     this.largeArtifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
                 const ack = await (0, large_artifact_protocol_1.handleLargeArtifactTransferMessage)(this.largeArtifactTransfer, msg, session, allowed);
+                if ((msg.type === 'LARGE_ARTIFACT_BEGIN' || msg.type === 'LARGE_ARTIFACT_FINISH') && ack.ok) {
+                    await this.rearmUnifiedAlarm().catch(() => { });
+                }
                 if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
                     try {
                         ws.send(JSON.stringify(ack));

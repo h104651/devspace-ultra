@@ -10,11 +10,15 @@ export class ArtifactTransferCoordinator {
     private readonly artifacts: ArtifactStore;
     private readonly sessionAllowed: (identity: ArtifactAttemptIdentity) => boolean;
     private readonly finishing = new Set<string>();
+    private readonly finishingTasks = new Set<string>();
     constructor(tasks: TaskStore, chunks: ArtifactChunkStore, artifacts: ArtifactStore, sessionAllowed: (identity: ArtifactAttemptIdentity) => boolean) {
         this.tasks = tasks;
         this.chunks = chunks;
         this.artifacts = artifacts;
         this.sessionAllowed = sessionAllowed;
+    }
+    public isTaskPublishing(taskId: string): boolean {
+        return this.finishingTasks.has(taskId);
     }
     private assertLive(identity: ArtifactAttemptIdentity) {
         if (!this.sessionAllowed(identity) || !this.tasks.ownsArtifactAttempt(identity))
@@ -76,6 +80,7 @@ export class ArtifactTransferCoordinator {
         if (this.finishing.size > 0)
             throw new Error('ARTIFACT_TRANSFER_BUSY');
         this.finishing.add(key);
+        this.finishingTasks.add(identity.taskId);
         try {
             const batch = this.chunks.assemble(key);
             const stillAuthorized = () => socketAllowed() && this.sessionAllowed(identity) &&
@@ -96,6 +101,7 @@ export class ArtifactTransferCoordinator {
         }
         finally {
             this.finishing.delete(key);
+            this.finishingTasks.delete(identity.taskId);
         }
     }
 }
