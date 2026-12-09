@@ -6,10 +6,12 @@ class LargeArtifactTransferCoordinator {
     tasks;
     storage;
     sessionAllowed;
-    constructor(tasks, storage, sessionAllowed) {
+    publisher;
+    constructor(tasks, storage, sessionAllowed, publisher) {
         this.tasks = tasks;
         this.storage = storage;
         this.sessionAllowed = sessionAllowed;
+        this.publisher = publisher;
     }
     allowed(identity, socketAllowed) {
         if (!socketAllowed() || !this.sessionAllowed(identity))
@@ -52,6 +54,24 @@ class LargeArtifactTransferCoordinator {
         if (!authority(m))
             throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
         return (0, large_artifact_manifest_1.validateLargeArtifactLocalReceipt)(m, key, receipt);
+    }
+    // Internal publication only: this is not the terminal task receipt.
+    async publishR2(identity, key, socketAllowed) {
+        this.allowed(identity, socketAllowed);
+        if (!this.publisher || !this.storage.readVerifiedPart)
+            throw new Error('LARGE_R2_PUBLICATION_UNAVAILABLE');
+        const m = this.tasks.getBoundLargeArtifactManifest(identity, key);
+        const authority = this.authority(identity, key, socketAllowed);
+        const local = await this.verifyLocal(identity, key, socketAllowed);
+        if (!authority(m))
+            throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+        const receipt = await this.publisher.publish(m, local, index => this.storage.readVerifiedPart(key, index, authority), () => authority(m));
+        if (!authority(m))
+            throw new Error('LARGE_ARTIFACT_ATTEMPT_FENCED');
+        if (!receipt || Object.keys(receipt).length !== 4 || receipt.key !== key || receipt.sizeBytes !== m.sizeBytes ||
+            receipt.sha256 !== m.sha256 || receipt.status !== 'verified-r2-only')
+            throw new Error('LARGE_R2_RECEIPT_DENIED');
+        return { key, sizeBytes: m.sizeBytes, sha256: m.sha256, status: 'verified-r2-only' };
     }
 }
 exports.LargeArtifactTransferCoordinator = LargeArtifactTransferCoordinator;
