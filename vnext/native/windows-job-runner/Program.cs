@@ -244,7 +244,9 @@ internal static class Program
                     block=string.Join("\0",staged.OrderBy(pair=>pair.Key,StringComparer.OrdinalIgnoreCase).Select(pair=>pair.Key+"="+pair.Value))+"\0\0";
                 }
                 environment = Marshal.StringToHGlobalUni(block);
-                flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CreateUnicodeEnvironment | DetachedProcess;
+                // CREATE_NO_WINDOW preserves headless isolation (no parent console inheritance
+                // alongside lpDesktop="" and HANDLE_LIST) while retaining std handle pipes for cmd wrappers.
+                flags = CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CreateUnicodeEnvironment | CREATE_NO_WINDOW;
             }
             // The CLR host already resolved its runtime before Main. Never
             // forward the host-only runtime locator to a project process,
