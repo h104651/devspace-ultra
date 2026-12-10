@@ -1,0 +1,55 @@
+{
+  "hostArchitecture": "arm64",
+  "policyRevision": "2b97f969f17905f5c537bbe5fc6dcafe",
+  "runners": [
+    {
+      "runnerId": "win11-arm64-strict-appcontainer",
+      "tier": "strict_appcontainer",
+      "version": "2.1.0",
+      "cpuArchitecture": "arm64",
+      "isArm64Native": true,
+      "isFullSecuritySandbox": false,
+      "executableSha256": "78845920fcee7c41490503e0ad01b202a36aefc827efd52dc98613c6b15f1ab6",
+      "appContainerSid": "S-1-15-2-1-2-3-4-5-6-7",
+      "jobObjectEnforced": true,
+      "negativeSecurityAccepted": false,
+      "securityStatus": "BLOCKED",
+      "blockReason": "RUNNER_NEGATIVE_SECURITY_ACCEPTANCE_REQUIRED",
+      "capabilities": [
+        "local:build_project",
+        "local:run_tests",
+        "local:git_read",
+        "local:git_write",
+        "local:git_network"
+      ]
+    },
+    {
+      "runnerId": "win11-arm64-isolated-build",
+      "tier": "isolated_build",
+      "version": "2.1.0",
+      "cpuArchitecture": "arm64",
+      "isArm64Native": true,
+      "isFullSecuritySandbox": false,
+      "executableSha256": "78845920fcee7c41490503e0ad01b202a36aefc827efd52dc98613c6b15f1ab6",
+      "jobObjectEnforced": true,
+      "negativeSecurityAccepted": true,
+      "securityEvidence": {
+        "reportSha256": "50d8963c6f0155d4febe4e6df0b95f5ee6c8e1a61cc10bb24fd9c3c141e4715a",
+        "executableSha256": "78845920fcee7c41490503e0ad01b202a36aefc827efd52dc98613c6b15f1ab6",
+        "policyFingerprint": "fd70ed96ca4198e94927e4e050513eca50965f0a027075b7d39c4320c0566a92",
+        "acceptedAt": 1796890859160,
+        "expiresAt": 1797495659160,
+        "verifiedIsolation": "job_object",
+        "overallStatus": "PASS",
+        "negativeSecurityVerified": true
+      },
+      "securityStatus": "ADMITTED",
+      "capabilities": [
+        "local:build_project",
+        "local:run_tests"
+      ]
+    }
+  ],
+  "toolchains": {},
+  "capturedAt": 1796890859194
+}

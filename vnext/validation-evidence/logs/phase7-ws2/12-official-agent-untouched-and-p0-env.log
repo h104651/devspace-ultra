@@ -1,0 +1,56 @@
+=== Workstation & OS Identity ===
+COMPUTERNAME=TESTPC
+OS_ARCH=Arm64
+OS_VERSION=Microsoft Windows NT 10.0.28000.0
+CAPTION=Microsoft Windows 11 Pro | BUILD=28000
+CPU=NVIDIA RTX Spark N1X (6144-core GPU, 20-core CPU) | CORES=20
+NODE_RUNTIME=win32/arm64 v24.18.0
+GATEWAY_URL=wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent
+AGENT_ID=win11-arm64-node2
+AGENT_NAME=Workstation-2
+AGENT_TOKEN=<REDACTED len=331>
+LOCAL_PROJECTS_CONFIG=projects.json
+ALLOW_RAW_SHELL=false
+
+=== Official Agent Processes (devspace-ultra-139c5b9) ===
+PID=46060 PPID=54916 Name=node.exe Created=12/07/2026 16:19:44 Cmd="C:\Program Files\nodejs\node.exe" C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\cli\agent-cli.js --supervised-recovery-delay-ms 0
+PID=54172 PPID=2884 Name=wscript.exe Created=12/07/2026 16:19:40 Cmd="C:\Windows\System32\wscript.exe" "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\launch-daemon.vbs"
+PID=54916 PPID=54172 Name=node.exe Created=12/07/2026 16:19:40 Cmd="C:\Program Files\nodejs\node.exe"  "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\agent-daemon.js"
+PID=57140 PPID=54916 Name=shutdown-watcher-arm64.exe Created=12/07/2026 16:19:43 Cmd=C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe
+PID=57520 PPID=54916 Name=shutdown-watcher-arm64.exe Created=12/07/2026 16:19:42 Cmd=C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe --lifecycle-guard
+ScheduledTask=DevSpaceUltra_LocalAgent State=Running LastRun=12/07/2026 16:19:40 LastResult=267009
+=== ~/.devspace-ultra ===
+agent-control | 1 | 2026-12-07T16:19:45.3572463+08:00
+agent-locks | 1 | 2026-12-07T16:19:45.0442828+08:00
+=== devspace-ultra-config ===
+logs | 1 | 2026-11-26T13:43:21.4384548+08:00
+.env | 526 | 2026-11-25T17:39:15.6193304+08:00
+projects.json | 2181 | 2026-11-27T12:01:25.9153375+08:00
+LeftoverDsuDirs=0
+
+=== shutdown-watcher-arm64.exe Verification ===
+[VERIFY] arm64 -> C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\ws2-repo\vnext\dist\windows\shutdown-watcher-arm64.exe (sha256=917a47fd84996e68741bcc45aeff1df6e16a84f644a25cc463b116961dfa07c8, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=95dbe2e0fad2074dcb75247b588871280fa8510b)
+
+=== P0 Staged Toolchain Binaries SHA-256 Verification ===
+21c8d98acaa9251eb44fd03491491ef3846d0d255f94a8390e13e981b870fb55  137512  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dotnet8\dotnet.exe
+c7225670c3f477778e18c43a55867f7a0d76468221245e5981ab80eb953c8102  81067848  arm64 (0xaa64)  C:\Program Files\nodejs\node.exe
+824e5ecda3b82f263f8e0af243a26447c193c3d2048807573d56de567f23c135  3919560  arm64 (0xaa64)  C:\Program Files\Git\clangarm64\bin\git.exe
+d8f09a8857080fd47b585abbd59c4241f72d189bf3ec634eaf43532edbd866e9  50248  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\jdk\jdk-21.0.11+10\bin\java.exe
+21cae4d133bbb118c71b2d65d1b7054f714414418c4d1748fc58cc4389c78a26  24136  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\jdk\jdk-21.0.11+10\bin\javac.exe
+46851212e3a4fc1846086dc9c7be10aeb156320b1f68dfbd86eafa56a4b0d8b4  104672  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\python313\tools\python.exe
+7d3cb330a97afe6e45618b1ca7f509dd48a0d994f84f99cc5a90d945a6d140ce  5054976  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\dart\dart-sdk\bin\dart.exe
+bae5ce98846b19caa74a34900850caa8b21d01976932b2ad83baeb5de5651aee  8659608  x86 (0x014c)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\platform-tools\adb.exe
+babf3122e515ddb954c5ac4669e085ce990536c035e3072de30127bddd6e3608  5423200  x64 (0x8664)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\stage\android-sdk\build-tools\36.0.0\aapt2.exe
+78845920fcee7c41490503e0ad01b202a36aefc827efd52dc98613c6b15f1ab6  132608  arm64 (0xaa64)  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\ws2-repo\vnext\native\windows-job-runner\bin\Release\net8.0\WindowsJobRunner.exe
+
+=== P0 Staged Download Archives SHA-256 Verification ===
+aa1095cb14d83e483818a748a2c06faaeb8e601561b06a356a119a1b2ca280d3  58699878  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\build-tools_r36_windows.zip
+1f71c2f84f4b5a8026a77b0adab58eb9c05488df2ac9b05db2e557eac6378abc  157544798  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\dart-sdk-windows-arm64.zip
+e386a4820174d56d528778f1fe20565673900e352652d718c35bebe0be211418  154049857  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\dartsdk-windows-arm64-release.zip
+8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac  1902313641  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\flutter_windows_3.44.9-stable.zip
+4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b  134970743  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\gradle-9.9.3-bin.zip
+4cc53b464abd0e87471378778e19663b36dcf94824c72db1f224d048c520982b  192708641  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\microsoft-jdk-21.0.11-windows-aarch64.zip
+37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e  65878410  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\platform-36_r02.zip
+89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d  8188601  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\platform-tools_r37.0.3-win.zip
+aaa8c60c0adffde214ebd13e19bd79289aedb6452b4883eb08a59592c008456b  14177739  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\pythonarm64.3.13.17.nupkg
+a7f6a7d16d944d4db506cb826a2ffca7a3e8d65023026e627ddd9f7f9336c398  390585  C:\Users\testuser\.gemini\antigravity\brain\19116187-d00a-438f-8dee-3504d5a504a6\scratch\dl\repository2-1.xml

@@ -1,0 +1,39 @@
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\seed-work'...
+warning: You appear to have cloned an empty repository.
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+ * [new branch]      main -> main
+Switched to a new branch 'feat/net-test'
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+ * [new branch]      feat/net-test -> feat/net-test
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\local-work'...
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+   b1a2e81..0c9d5b7  feat/net-test -> feat/net-test
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)Counting objects:  22% (2/9)Counting objects:  33% (3/9)Counting objects:  44% (4/9)Counting objects:  55% (5/9)Counting objects:  66% (6/9)Counting objects:  77% (7/9)Counting objects:  88% (8/9)Counting objects: 100% (9/9)Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)Compressing objects:  40% (2/5)Compressing objects:  60% (3/5)Compressing objects:  80% (4/5)Compressing objects: 100% (5/5)Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)Counting objects:  22% (2/9)Counting objects:  33% (3/9)Counting objects:  44% (4/9)Counting objects:  55% (5/9)Counting objects:  66% (6/9)Counting objects:  77% (7/9)Counting objects:  88% (8/9)Counting objects: 100% (9/9)Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)Compressing objects:  40% (2/5)Compressing objects:  60% (3/5)Compressing objects:  80% (4/5)Compressing objects: 100% (5/5)Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+ + 22553d9...3c6a602 feat/net-test -> feat/net-test (forced update)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+   3c6a602..348726b  feat/net-test -> feat/net-test
+From C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare
+ * branch            feat/net-test -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-dKX6KR\remote-bare.git
+   348726b..afba13c  feat/net-test -> feat/net-test
+Enumerating objects: 18, done.
+Counting objects:   5% (1/18)Counting objects:  11% (2/18)Counting objects:  16% (3/18)Counting objects:  22% (4/18)Counting objects:  27% (5/18)Counting objects:  33% (6/18)Counting objects:  38% (7/18)Counting objects:  44% (8/18)Counting objects:  50% (9/18)Counting objects:  55% (10/18)Counting objects:  61% (11/18)Counting objects:  66% (12/18)Counting objects:  72% (13/18)Counting objects:  77% (14/18)Counting objects:  83% (15/18)Counting objects:  88% (16/18)Counting objects:  94% (17/18)Counting objects: 100% (18/18)Counting objects: 100% (18/18), done.
+Compressing objects:   9% (1/11)Compressing objects:  18% (2/11)Compressing objects:  27% (3/11)Compressing objects:  36% (4/11)Compressing objects:  45% (5/11)Compressing objects:  54% (6/11)Compressing objects:  63% (7/11)Compressing objects:  72% (8/11)Compressing objects:  81% (9/11)Compressing objects:  90% (10/11)Compressing objects: 100% (11/11)Compressing objects: 100% (11/11), done.
+Total 18 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+GIT_NETWORK_E2E_RESULT {"passed":9,"failed":0}
+
+=== P3 Live Public Remote Git Acceptance Prerequisites Check ===
+GIT_TEST_REPO_URL_PRESENT=False
+GIT_TEST_TOKEN_PRESENT=False
+GH_AUTH_SCOPE_CHECK=personal_keyring_refused (not scoped test repo credential)
+P3_LIVE_PUBLIC_REMOTE_STATUS=BLOCKED (missing dedicated test repo + approved feature branch rule + scoped test credential)

@@ -1,0 +1,2 @@
+LARGE_ARTIFACT_E2E_RESULT {"passed":12,"failed":0}
+LARGE_WORKERD_E2E PASS 12 (workerd DO SQLite + FixedLengthStream + R2 + WS resume + replay + SHA-256)
