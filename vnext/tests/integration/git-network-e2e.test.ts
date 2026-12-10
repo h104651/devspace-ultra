@@ -166,7 +166,8 @@ export async function runGitNetworkE2ETests(): Promise<{ passed: number; failed:
 
   const gitExe = findGitExe();
   const opensslExe = findOpenSslExe();
-  const tmpRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'devspace-gitnet-e2e-')));
+  // Canonicalize only the newly-created trusted fixture root; do not relax Agent admission.
+  const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'devspace-gitnet-e2e-')));
 
   const bareRepo = path.join(tmpRoot, 'remote-bare.git');
   const seedWork = path.join(tmpRoot, 'seed-work');
@@ -469,7 +470,7 @@ export async function runGitNetworkE2ETests(): Promise<{ passed: number; failed:
       heartbeatIntervalMs: 100,
       stagedGitNetworkBinding: {
         projectId: 'proj-gitnet',
-        root: localWork,
+        root: fs.realpathSync.native(localWork),
         async execute(_executor, payload, signal) {
           if (shouldDropAck) {
             throw new Error('GIT_NETWORK_CANCELLED');

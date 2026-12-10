@@ -77,7 +77,14 @@ async function publishLargeAsync(work,spool,relative,approved,allowed){
   let source=work;const parts=relative.split('/');for(const p of parts.slice(0,-1))source=direct(path.join(source,p));source=path.join(source,parts.at(-1));
   requireOk(allowed()===true,'LARGE_ATTEMPT_FENCED');
   const s=await fs.promises.lstat(source);
-  requireOk(s.isFile()&&!s.isSymbolicLink()&&s.nlink===1&&s.size<=MAX&&path.relative(source,await fs.promises.realpath(source))==='','LARGE_FILE_DENIED');
+  const sourceChecks={regular:s.isFile(),notSymlink:!s.isSymbolicLink(),singleLink:s.nlink===1,bounded:s.size<=MAX,canonical:path.relative(source,await fs.promises.realpath(source))===''};
+  if(!Object.values(sourceChecks).every(Boolean)){
+    // Preserve the stable public error code. Expose only non-sensitive
+    // booleans to the protected diagnostic log, not source path or bytes.
+    const error=Error('LARGE_FILE_DENIED');
+    error.sourceChecks=Object.freeze(sourceChecks);
+    throw error;
+  }
   const fh=await fs.promises.open(source,'r');
   try{
     same(s,await fh.stat());

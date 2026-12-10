@@ -288,6 +288,7 @@ jobs:
           $expected = $Matches[1].ToLowerInvariant()
           if ($Matches.ContainsKey(2) -and $Matches[2].Trim() -cne $name) { throw 'Dart checksum sidecar filename mismatch' }
           if ($arch -eq 'arm64' -and $expected -ne 'e386a4820174d56d528778f1fe20565673900e352652d718c35bebe0be211418') { throw 'Dart ARM64 checksum differs from accepted WS1/WS2 evidence' }
+          if ($arch -eq 'x64' -and $expected -ne '044b9c58f45c7e8b67467395eaad469f67cd8797a73fbd1d2bb8a89a53b2dcba') { throw 'Dart x64 checksum differs from hosted run 48508300690 evidence' }
           Invoke-WebRequest -Uri $uri -OutFile $zip
           if ((Get-Item -LiteralPath $zip).Length -gt 512MB -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Dart SDK checksum or size mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath $root

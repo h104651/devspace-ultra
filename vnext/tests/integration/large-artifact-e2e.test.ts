@@ -36,7 +36,7 @@ export async function runLargeArtifactE2ETests(): Promise<{ passed: number; fail
   let passed = 0;
   let failed = 0;
 
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'devspace-large-e2e-'));
+  const tmpRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'devspace-large-e2e-')));
   const gatewayStorage = path.join(tmpRoot, 'gateway-storage');
   const workspaceDir = path.join(tmpRoot, 'workspace');
   const spoolDir = path.join(tmpRoot, 'spool');
@@ -340,7 +340,7 @@ async function runR01R05R06ClosureChecks(): Promise<{ passed: number; failed: nu
   } = require('../../scripts/execute-staged-toolchain');
   const { createStagedGitNetworkBinding } = require('../../scripts/staged-git-network-binding');
 
-  const root = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'devspace-r1-closure-'));
+  const root = fsMod.realpathSync.native(fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'devspace-r1-closure-')));
 
   function makeLargeSample(fillByte: number) {
     const buf = Buffer.alloc(LARGE_ARTIFACT_MIN_BYTES, fillByte);
@@ -614,11 +614,11 @@ async function runR01R05R06ClosureChecks(): Promise<{ passed: number; failed: nu
       fsMod.mkdirSync(toolDir, { recursive: true });
       fsMod.writeFileSync(pathMod.join(toolDir, 'npm.cmd'), '@echo off\r\n');
 
-      const realRepoRoot = fsMod.realpathSync(repoRoot);
-      const realFenceDir = fsMod.realpathSync(fenceDir);
-      const realSpoolDir = fsMod.realpathSync(spoolDir);
-      const realToolDir = fsMod.realpathSync(toolDir);
-      const npmPath = fsMod.realpathSync(pathMod.join(realToolDir, 'npm.cmd'));
+      const realRepoRoot = fsMod.realpathSync.native(repoRoot);
+      const realFenceDir = fsMod.realpathSync.native(fenceDir);
+      const realSpoolDir = fsMod.realpathSync.native(spoolDir);
+      const realToolDir = fsMod.realpathSync.native(toolDir);
+      const npmPath = fsMod.realpathSync.native(pathMod.join(realToolDir, 'npm.cmd'));
 
       const { buf: builtPayload, sha256: expectedHash } = makeLargeSample(0x52);
 

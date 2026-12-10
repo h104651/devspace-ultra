@@ -734,6 +734,15 @@ async function main() {
       toolDirectories:[dart.toolDirectory],planner:{tools:{dart:dart.dart},profiles:['dart_pub_get_offline','dart_analyze','dart_format_check'],
         workingRelativePath:'dart-fixture',allowDependencyMutation:true},approvedArtifacts:{dart_pub_get_offline:['dart-fixture/pubspec.lock']}};
     const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    const originalDartRun=executor.executeProcessWithoutShell.bind(executor);
+    executor.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
+      const diagnostics=[];let size=0;
+      try{return await originalDartRun(exe,args,cwd,extra,line=>{
+        if(line.startsWith('[STDERR]')&&size<4096){const part=line.slice(0,4096-size);diagnostics.push(part);size+=part.length;}
+        onLog(line);
+      },timeout,signal,stdoutOnly,stagedContext);}
+      catch(error){console.error('STAGED_DART_NATIVE_DIAGNOSTICS',diagnostics.join('\n'));throw error;}
+    };
     // Negative write test: use the already staged native Node probe, not
     // user-controlled Dart code or a host-side permission simulation.
     const node=canon(path.join(offline,'tools','node.exe'));
@@ -778,6 +787,15 @@ async function main() {
     assert.ok(['mingw64','clangarm64','ucrt64','clang64'].includes(prefix),'Unexpected hosted Git prefix');
     const gitDirectory=canon(path.join(offline,'tools','git-dist',prefix,'bin'));
     const flutterExecutor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
+    const originalFlutterRun=flutterExecutor.executeProcessWithoutShell.bind(flutterExecutor);
+    flutterExecutor.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
+      const diagnostics=[];let size=0;
+      try{return await originalFlutterRun(exe,args,cwd,extra,line=>{
+        if(line.startsWith('[STDERR]')&&size<4096){const part=line.slice(0,4096-size);diagnostics.push(part);size+=part.length;}
+        onLog(line);
+      },timeout,signal,stdoutOnly,stagedContext);}
+      catch(error){console.error('STAGED_FLUTTER_NATIVE_DIAGNOSTICS',diagnostics.join('\n'));throw error;}
+    };
     const node=canon(path.join(offline,'tools','node.exe'));
     const denied=await flutterExecutor.runStagedToolchainCandidate(node,['-e',
       "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'bad',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('FLUTTER_SDK_WRITE_DENIED')}",
