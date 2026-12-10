@@ -104,6 +104,8 @@ jobs:
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
       - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests
         run: npx --no-install ts-node tests/run-issue31-windows-tests.ts
+      - name: Windows-only Agent Git Network and large-artifact integration gates
+        run: npx --no-install ts-node tests/run-windows-staged-integration-tests.ts
 
   verify-vnext-windows-arm64:
     name: vNext Windows ARM64 native service verification
@@ -142,6 +144,8 @@ jobs:
         run: npx --no-install ts-node tests/run-issue29-windows-tests.ts
       - name: Isolated Issue 31 boot identity, recovery authority, journal, and shutdown watcher tests (ARM64)
         run: npx --no-install ts-node tests/run-issue31-windows-tests.ts
+      - name: Windows-only Agent Git Network and large-artifact integration gates
+        run: npx --no-install ts-node tests/run-windows-staged-integration-tests.ts
 
   verify-windows-runner:
     strategy:
@@ -274,9 +278,16 @@ jobs:
           # Official checksum sidecar: fail closed if absent/invalid. The
           # checksum is independently pinned in a future release manifest,
           # not asserted to have been reviewed before this hosted run.
-          $sidecar = (Invoke-WebRequest -Uri "$uri.sha256sum").Content
-          if ($sidecar -notmatch '^\s*([a-fA-F0-9]{64})(?:\s+\*?[^\r\n]+)?\s*$') { throw 'Dart checksum sidecar invalid' }
+          # PowerShell may expose application/octet-stream as byte[] instead of text.
+          # Download exact bytes, then decode explicitly and validate one checksum.
+          $sidecarPath = Join-Path $root ($name + '.sha256sum')
+          Invoke-WebRequest -Uri ($uri + '.sha256sum') -OutFile $sidecarPath -ErrorAction Stop
+          if ((Get-Item -LiteralPath $sidecarPath).Length -gt 4096) { throw 'Dart checksum sidecar too large' }
+          $sidecar = [System.IO.File]::ReadAllText($sidecarPath, [System.Text.Encoding]::UTF8)
+          if ($sidecar -notmatch '^\s*([a-fA-F0-9]{64})(?:[ \t]+\*?([^\r\n]+?))?\s*$') { throw 'Dart checksum sidecar invalid' }
           $expected = $Matches[1].ToLowerInvariant()
+          if ($Matches.ContainsKey(2) -and $Matches[2].Trim() -cne $name) { throw 'Dart checksum sidecar filename mismatch' }
+          if ($arch -eq 'arm64' -and $expected -ne 'e386a4820174d56d528778f1fe20565673900e352652d718c35bebe0be211418') { throw 'Dart ARM64 checksum differs from accepted WS1/WS2 evidence' }
           Invoke-WebRequest -Uri $uri -OutFile $zip
           if ((Get-Item -LiteralPath $zip).Length -gt 512MB -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Dart SDK checksum or size mismatch' }
           Expand-Archive -LiteralPath $zip -DestinationPath $root

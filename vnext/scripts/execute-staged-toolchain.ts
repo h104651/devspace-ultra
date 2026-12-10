@@ -153,10 +153,10 @@ export async function executeStagedLargeToolchainProfile(
   maxSizeBytes: number,
   signal?: AbortSignal
 ) {
-  const selected = selectStagedToolchainProfile(payload, policy);
   if (process.platform !== 'win32' || executor.isHostExecutionBlocked()) {
     throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged toolchain required.');
   }
+  const selected = selectStagedToolchainProfile(payload, policy);
   if (selected.artifacts.length !== 1 || stagedVersionArtifactName(selected.intent.profileId)) {
     throw new Error('STAGED_ARTIFACT_POLICY_DENIED');
   }
@@ -231,6 +231,10 @@ export function createStagedLargeArtifactAgentBinding(policy: StagedToolchainPol
   });
   return Object.freeze({
     async execute(executor, task, signal) {
+      // Reject unsupported/blocked runtime before interpreting a Windows-only plan.
+      if (process.platform !== 'win32' || executor.isHostExecutionBlocked()) {
+        throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED: Native staged toolchain required.');
+      }
       const selected = selectStagedToolchainProfile(task.payload, frozen);
       const transfer = task.metadata?.artifactTransfer;
       const approved = transfer?.approved;

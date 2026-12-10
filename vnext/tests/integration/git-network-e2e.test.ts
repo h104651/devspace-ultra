@@ -16,6 +16,10 @@ const { createIsolatedTestPinnedGitHttpsTransport, publicBrokerIPv4 } = require(
 const { parseGitNetworkIntent, validateGitNetworkEndpoint } = require('../../scripts/plan-git-network');
 
 function findGitExe(): string {
+  if (process.platform !== 'win32') {
+    execFileSync('git', ['--version'], { stdio: 'ignore' });
+    return 'git';
+  }
   const candidates = [
     'C:\\Program Files\\Git\\cmd\\git.exe',
     'C:\\Program Files\\Git\\bin\\git.exe'
@@ -27,6 +31,10 @@ function findGitExe(): string {
 }
 
 function findOpenSslExe(): string {
+  if (process.platform !== 'win32') {
+    execFileSync('openssl', ['version'], { stdio: 'ignore' });
+    return 'openssl';
+  }
   const candidates = [
     'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
     'C:\\Program Files\\Git\\clangarm64\\bin\\openssl.exe'
@@ -375,6 +383,15 @@ export async function runGitNetworkE2ETests(): Promise<{ passed: number; failed:
     assert.strictEqual(cancelErr, 'GIT_NETWORK_CANCELLED');
     assert.strictEqual(adapterForCancel.wasQuarantined(), true, 'Cancelled/uncertain network operation must quarantine lease');
     passed += 2;
+
+    // The broker/TLS/CAS assertions above are portable and always run.
+    // The native Agent advertises Git Network on Windows only. Do not spoof
+    // process.platform or relax production gating to make Linux CI pass.
+    // Both hosted Windows jobs require the complete 9-case suite separately.
+    if (process.platform !== 'win32') {
+      console.log('GIT_NETWORK_WINDOWS_AGENT_E2E BLOCKED_NON_WINDOWS (3 cases; required by Windows CI)');
+      return { passed, failed };
+    }
 
     // 8. Full Gateway + MCP local_git_network + LocalAgentClient WS + GIT_NETWORK_COMPLETE / GIT_NETWORK_ACK E2E
     const actorId = 'client_gitnet_1';
