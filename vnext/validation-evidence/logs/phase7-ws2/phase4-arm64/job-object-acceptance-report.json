@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "runId": "47b5c6ab25984948bfa1019a8d7f1cd8",
+  "scope": "job-object-arm64",
+  "arch": "arm64",
+  "overallStatus": "BLOCKED",
+  "counts": {
+    "PASS": 6,
+    "FAIL": 0,
+    "BLOCKED": 2
+  },
+  "items": [
+    {
+      "id": "job_arm64_git",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "job_arm64_gradle_jdk21",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "sha256": "87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32",
+      "durationMs": 15186
+    },
+    {
+      "id": "job_arm64_dart",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "lockSha256": "9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb"
+    },
+    {
+      "id": "job_arm64_flutter_version_pub_analyze",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "flutterVersion": "3.44.9",
+      "dartSdkVersion": "3.12.2",
+      "testerArch": "arm64"
+    },
+    {
+      "id": "job_arm64_flutter_test",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "schemaVersion": 1,
+      "flutterTesterArch": "arm64",
+      "totalTests": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "wallDurationMs": 5366,
+      "protocolDurationMs": 4469,
+      "reportSha256": "469e6f425d884d7efe5ec3061d157afef804677e24a5826fe3dee6a6b6075bad",
+      "testNames": [
+        "renders FixtureBox label",
+        "pure arithmetic sanity check"
+      ]
+    },
+    {
+      "id": "job_arm64_android_javac_d8_jar",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "dexSha256": "4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6",
+      "jarSha256": "38a30472923880af0f8bcefc95b4cfe45bc0c58549776705c1ff7bba5daa8059"
+    },
+    {
+      "id": "job_arm64_android_platform_tools_adb",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x86",
+      "version": "37.0.3",
+      "requiredArch": "arm64"
+    },
+    {
+      "id": "job_arm64_android_build_tools_aapt2",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x64",
+      "version": "36.0.0",
+      "requiredArch": "arm64"
+    }
+  ]
+}

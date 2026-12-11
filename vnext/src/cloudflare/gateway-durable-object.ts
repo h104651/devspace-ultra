@@ -8,7 +8,16 @@ import { isLocalExecutableCapability, LOCAL_EXECUTABLE_CAPABILITIES } from '../l
 import { KillSwitch } from '../security/kill-switch';
 import { RateLimiter } from '../security/rate-limiter';
 import { AuditLogger } from '../security/audit-logger';
-import { TaskStore } from '../storage/task-store';
+import { TaskStore, ArtifactAttemptIdentity } from '../storage/task-store';
+import { SqliteArtifactChunkStore } from '../storage/artifact-chunks';
+import { ArtifactTransferCoordinator } from '../gateway/artifact-transfer-coordinator';
+import { isArtifactTransferRequest, handleArtifactTransferMessage } from '../gateway/artifact-transfer-protocol';
+import { SqliteLargeArtifactReceiver } from './large-artifact-receiver';
+import { R2LargeArtifactPublisher, LargePublicationBucket } from './large-artifact-publication';
+import { LargeArtifactTransferCoordinator } from '../gateway/large-artifact-coordinator';
+import { isLargeArtifactTransferRequest, handleLargeArtifactTransferMessage } from '../gateway/large-artifact-protocol';
+import { LARGE_ARTIFACT_PROTOCOL_VERSION } from '../storage/large-artifact-manifest';
+import { sanitizeRunnerInventory } from '../local-agent/runner-inventory';
 import { ArtifactStore } from '../storage/artifact-store';
 import { IdempotencyStore } from '../storage/idempotency-store';
 import { TaskRouter } from '../gateway/task-router';
@@ -52,6 +61,10 @@ import {
 export interface Env {
   GATEWAY_DO: any;
   ARTIFACTS_R2?: R2Bucket;
+  STAGED_ARTIFACT_TRANSFER_ENABLED?: string;
+  STAGED_TOOLCHAIN_RULES_JSON?: string;
+  STAGED_GIT_WRITE_RULES_JSON?: string;
+  STAGED_GIT_NETWORK_RULES_JSON?: string;
   MASTER_SECRET?: string;
   ADMIN_SECRET?: string;
   PUBLIC_BASE_URL?: string;
@@ -91,6 +104,9 @@ export class GatewayDurableObject {
   private auditLogger: AuditLogger;
   private taskStore: TaskStore;
   private artifactStore: ArtifactStore;
+  private artifactTransfer?: ArtifactTransferCoordinator;
+  private sqliteLargeReceiver?: SqliteLargeArtifactReceiver;
+  private largeArtifactTransfer?: LargeArtifactTransferCoordinator;
   private idempotencyStore: IdempotencyStore;
   private kaggleBackend: KaggleBackend;
   private swarmOrchestrator: SwarmOrchestrator;
@@ -103,6 +119,8 @@ export class GatewayDurableObject {
   private recoveryReservations = new Map<string, DeviceRecoveryReservation>();
   private deviceGates = new Map<string, Promise<void>>();
   private authorityPersistQueue: Promise<void> = Promise.resolve();
+  private cleanupInFlight?: Promise<number>;
+  private readonly retentionDeletingArtifactIds = new Set<string>();
   private watchdogDueAt?: number;
   private ready: Promise<void>;
   private baseUrl: string;
@@ -152,8 +170,31 @@ export class GatewayDurableObject {
       const pending = this.r2Storage.saveArtifactPayload(meta, bytes);
       if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(pending);
       await pending;
+      await this.rearmUnifiedAlarm().catch(() => {});
     };
-    this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload);
+    this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload,
+      (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
+    if (env.STAGED_ARTIFACT_TRANSFER_ENABLED === 'true' && env.ARTIFACTS_R2) {
+      this.artifactTransfer = new ArtifactTransferCoordinator(this.taskStore, new SqliteArtifactChunkStore(ctx.storage.sql), this.artifactStore, identity => this.artifactSessionAllowed(identity));
+      this.sqliteLargeReceiver = new SqliteLargeArtifactReceiver(ctx.storage.sql, () => r2Guard.getLimits().maxSingleArtifactBytes);
+      const fixedLengthStream = (len: number) => {
+        const Ctor = (globalThis as any).FixedLengthStream;
+        if (typeof Ctor === 'function') return new Ctor(len);
+        return new (globalThis as any).TransformStream();
+      };
+      const publisher = typeof env.ARTIFACTS_R2.head === 'function'
+        ? new R2LargeArtifactPublisher(env.ARTIFACTS_R2 as LargePublicationBucket, r2Guard, fixedLengthStream)
+        : undefined;
+      this.largeArtifactTransfer = new LargeArtifactTransferCoordinator(
+        this.taskStore,
+        this.sqliteLargeReceiver,
+        identity => this.largeArtifactSessionAllowed(identity),
+        publisher,
+        this.artifactStore,
+        artifactId => this.storage.isArtifactR2CleanedSync(artifactId),
+        artifactId => this.retentionDeletingArtifactIds.has(artifactId)
+      );
+    }
 
     this.kaggleBackend = new KaggleBackend(
       this.taskStore,
@@ -179,6 +220,14 @@ export class GatewayDurableObject {
             name: att.name || deviceId,
             platform: att.platform || 'windows',
             capabilities: att.capabilities || [],
+            executionPolicyRevision: att.executionPolicyRevision,
+            supportsExecutionCancellation: att.supportsExecutionCancellation === true,
+            supportsAttemptFencing: att.supportsAttemptFencing === true,
+            supportsArtifactTransfer: !!this.artifactTransfer && att.supportsArtifactTransfer === true,
+            supportsLargeArtifactTransfer: !!this.largeArtifactTransfer && att.supportsLargeArtifactTransfer === true && att.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION,
+            largeArtifactProtocolVersion: att.largeArtifactProtocolVersion,
+            supportsGitNetwork: att.supportsGitNetwork === true,
+            ...(att.runnerInventory ? { runnerInventory: att.runnerInventory } : {}),
             connectedAt: att.connectedAt || now,
             lastHeartbeatAt: lastHb,
             socket: ws
@@ -201,8 +250,12 @@ export class GatewayDurableObject {
       this.killSwitch,
       this.auditLogger,
       connectionManagerFacade,
-      this.authManager
+      this.authManager,
+      this.artifactTransfer && env.STAGED_TOOLCHAIN_RULES_JSON ? JSON.parse(env.STAGED_TOOLCHAIN_RULES_JSON) : undefined,
+      env.STAGED_GIT_WRITE_RULES_JSON ? JSON.parse(env.STAGED_GIT_WRITE_RULES_JSON) : undefined,
+      env.STAGED_GIT_NETWORK_RULES_JSON ? JSON.parse(env.STAGED_GIT_NETWORK_RULES_JSON) : undefined
     );
+    this.taskRouter.setCloudLargeArtifactOnly(true);
 
     const gatewayFacade: any = {
       taskRouter: this.taskRouter,
@@ -235,9 +288,25 @@ export class GatewayDurableObject {
       console.error('Failed to hydrate durable kill switch state:', err);
     }
     try {
-      await this.r2Storage.getGuard()?.hydrate();
+      const r2Guard = this.r2Storage.getGuard();
+      if (r2Guard) {
+        const existingLedger = await this.storage.getR2UsageAccounting();
+        if (!existingLedger && this.env.ARTIFACTS_R2) {
+          if (this.storage.hasExistingR2History()) {
+            // Existing durable history without an accounting ledger means ledger loss, NOT first-time init.
+            r2Guard.markPersistenceUncertain();
+            console.error('[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.');
+          } else {
+            await this.storage.saveR2UsageAccounting({ ...r2Guard.getState() });
+            await r2Guard.hydrate();
+          }
+        } else {
+          await r2Guard.hydrate();
+        }
+      }
     } catch (err) {
-      console.error('Failed to hydrate R2 usage guard:', err);
+      this.r2Storage.getGuard()?.markPersistenceUncertain();
+      console.error('Failed to hydrate R2 usage guard; failing closed:', err);
     }
     try {
       this.taskStore.hydrate(await this.storage.listTasks());
@@ -297,7 +366,7 @@ export class GatewayDurableObject {
     const polls = await this.readPendingKagglePolls();
     polls[taskId] = { taskId, kernelSlug, dueAt: Date.now() + Math.max(1000, delayMs) };
     await this.writePendingKagglePolls(polls);
-    await this.rearmUnifiedAlarm(polls);
+    await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
   }
 
   private async rearmKaggleAlarm(polls?: PendingKagglePolls): Promise<void> {
@@ -380,6 +449,26 @@ export class GatewayDurableObject {
     return this.mergeLocalTasksSync(persisted);
   }
 
+  private artifactSessionAllowed(identity: ArtifactAttemptIdentity): boolean {
+      const agent = this.getActiveSession(identity.deviceId);
+      const task = this.taskStore.getTask(identity.taskId);
+      return !!agent && !!task && !agent.recoveryCommitPending && agent.supportsArtifactTransfer === true &&
+          agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+          agent.capabilities.includes(task.capability) && isSessionHealthy(agent) &&
+          this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+          this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+  }
+  private largeArtifactSessionAllowed(identity: ArtifactAttemptIdentity): boolean {
+      const agent = this.getActiveSession(identity.deviceId);
+      const task = this.taskStore.getTask(identity.taskId);
+      return !!agent && !!task && !agent.recoveryCommitPending &&
+          agent.supportsLargeArtifactTransfer === true &&
+          agent.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION &&
+          agent.sessionId === identity.sessionId && agent.executionPolicyRevision === identity.policyRevision &&
+          agent.capabilities.includes(task.capability) && isSessionHealthy(agent) &&
+          this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+          this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+  }
   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
     const authoritativeId = this.sessionAuthority.get(deviceId);
     if (!authoritativeId) return undefined;
@@ -395,7 +484,7 @@ export class GatewayDurableObject {
     return undefined;
   }
 
-  private async rearmUnifiedAlarm(polls?: PendingKagglePolls): Promise<void> {
+  private async rearmUnifiedAlarm(polls?: PendingKagglePolls, options?: { minRetentionDelayMs?: number }): Promise<void> {
     if (typeof this.ctx.storage?.setAlarm !== 'function') return;
     const current = polls || await this.readPendingKagglePolls();
     const kaggleEntries = Object.values(current);
@@ -415,6 +504,19 @@ export class GatewayDurableObject {
     const candidates: number[] = [];
     if (earliestKaggle !== undefined) candidates.push(earliestKaggle);
     if (this.watchdogDueAt !== undefined) candidates.push(this.watchdogDueAt);
+    if (this.env.ARTIFACTS_R2) {
+      const retentionDays = Math.max(1, this.r2Storage.getGuard()?.getLimits().retentionDays ?? 7);
+      const retentionMs = retentionDays * 24 * 60 * 60 * 1000;
+      const minRetentionDue = Date.now() + (options?.minRetentionDelayMs ?? 0);
+      const earliestCreated = this.storage.getEarliestPendingRetentionCreatedAt();
+      if (earliestCreated !== undefined) {
+        candidates.push(Math.max(minRetentionDue, earliestCreated + retentionMs));
+      }
+      const earliestLargeTs = this.sqliteLargeReceiver?.getEarliestTransferTimestamp();
+      if (earliestLargeTs !== undefined) {
+        candidates.push(Math.max(minRetentionDue, earliestLargeTs + 24 * 60 * 60 * 1000));
+      }
+    }
 
     if (candidates.length === 0) {
       if (typeof this.ctx.storage?.deleteAlarm === 'function') await this.ctx.storage.deleteAlarm();
@@ -456,9 +558,85 @@ export class GatewayDurableObject {
     }
   }
 
+  private async cleanupExpiredArtifacts(now = Date.now()): Promise<number> {
+    if (this.cleanupInFlight) {
+      return this.cleanupInFlight;
+    }
+    const run = this.performCleanupExpiredArtifacts(now).finally(() => {
+      if (this.cleanupInFlight === run) {
+        this.cleanupInFlight = undefined;
+      }
+    });
+    this.cleanupInFlight = run;
+    return run;
+  }
+
+  private async performCleanupExpiredArtifacts(now = Date.now()): Promise<number> {
+    let cleaned = 0;
+    try {
+      this.sqliteLargeReceiver?.reconcileExpired(now - 24 * 60 * 60 * 1000, m => {
+        const key = this.taskStore.getTask(m.taskId)?.metadata?.artifactTransfer?.key;
+        if (typeof key === 'string' && this.largeArtifactTransfer?.isKeyPublishing(key)) {
+          return true;
+        }
+        const task = this.taskStore.getTask(m.taskId);
+        return !!task && task.status === 'running' && task.activeAttemptId === m.attemptId && !task.metadata?.artifactTransfer?.receipt;
+      });
+    } catch (err: any) {
+      console.warn('[DO] Failed reconciling expired large SQLite transfers:', err?.message || String(err));
+    }
+    if (!this.env.ARTIFACTS_R2) return cleaned;
+    const r2Guard = this.r2Storage.getGuard();
+    if (r2Guard?.isPersistenceUncertain()) {
+      return cleaned;
+    }
+    const retentionDays = Math.max(1, r2Guard?.getLimits().retentionDays ?? 7);
+    const cutoff = now - retentionDays * 24 * 60 * 60 * 1000;
+    const candidates = this.storage.listPendingRetentionArtifacts(cutoff, 200);
+    for (const meta of candidates) {
+      if (meta.createdAt > cutoff) continue;
+      // Never delete artifacts belonging to active tasks or in-progress publications.
+      const parentTask = this.taskStore.getTask(meta.taskId);
+      if (parentTask && ACTIVE_TASK_STATUSES.has(parentTask.status)) {
+        continue;
+      }
+      if (meta.id.startsWith('art-large-')) {
+        const key = meta.id.slice('art-large-'.length);
+        if (this.largeArtifactTransfer?.isKeyPublishing(key) || this.sqliteLargeReceiver?.has(key)) {
+          continue;
+        }
+      }
+      if (meta.id.startsWith('art-staged-') && this.artifactTransfer?.isTaskPublishing(meta.taskId)) {
+        continue;
+      }
+      const r2Key = this.r2Storage.objectKey(meta);
+      this.retentionDeletingArtifactIds.add(meta.id);
+      try {
+        const existing = await this.r2Storage.headArtifact(r2Key);
+        if (existing) {
+          await this.r2Storage.deleteArtifact(r2Key, meta.sizeBytes);
+          this.storage.markArtifactR2Cleaned(meta.id, now);
+          cleaned += 1;
+        } else if (typeof this.env.ARTIFACTS_R2.head === 'function') {
+          // Confirmed absent in R2 without refunding capacity twice.
+          this.storage.markArtifactR2Cleaned(meta.id, now);
+        }
+      } catch (err: any) {
+        console.warn(`[DO] Retention cleanup failed for ${meta.id}:`, err?.message || String(err));
+        if (this.r2Storage.getGuard()?.isPersistenceUncertain()) {
+          break;
+        }
+      } finally {
+        this.retentionDeletingArtifactIds.delete(meta.id);
+      }
+    }
+    return cleaned;
+  }
+
   async alarm(): Promise<void> {
     await this.ready;
     const now = Date.now();
+    await this.cleanupExpiredArtifacts(now);
     const polls = await this.readPendingKagglePolls();
     const due = Object.values(polls).filter(item => item.dueAt <= now + 250);
     if (this.watchdogDueAt !== undefined && this.watchdogDueAt <= now) {
@@ -481,7 +659,7 @@ export class GatewayDurableObject {
     }
 
     await this.writePendingKagglePolls(polls);
-    await this.rearmUnifiedAlarm(polls);
+    await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
   }
 
   private corsHeaders(): Record<string, string> {
@@ -1503,6 +1681,9 @@ export class GatewayDurableObject {
         }
         const taskId = decodeURIComponent(url.pathname.slice('/api/tasks/'.length));
         const task = this.taskStore.getTask(taskId);
+        if (!ScopeChecker.canAccessTask(auth.payload!.scopes, task)) {
+          return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+        }
         return task ? Response.json(task) : Response.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
       }
 
@@ -1514,8 +1695,20 @@ export class GatewayDurableObject {
         }
         const artifactId = decodeURIComponent(url.pathname.slice('/api/artifacts/'.length));
         const meta = this.artifactStore.getArtifactMetadata(artifactId) || await this.storage.getArtifactMetadata(artifactId);
-        if (!meta) return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
-        const content = await this.r2Storage.getArtifact(meta);
+        if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id)) return Response.json({ error: 'ARTIFACT_NOT_FOUND' }, { status: 404 });
+        const parentTask = this.taskStore.getTask(meta.taskId);
+        if (!ScopeChecker.canAccessTask(auth.payload!.scopes, parentTask)) {
+          return Response.json({ error: 'FORBIDDEN' }, { status: 403 });
+        }
+        let content: ArrayBuffer | null;
+        try {
+          content = await this.r2Storage.getArtifact(meta);
+        } catch (err: any) {
+          if (err?.message === 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED') {
+            return Response.json({ error: 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED' }, { status: 409 });
+          }
+          throw err;
+        }
         if (content) {
           return new Response(content, {
             headers: {
@@ -1578,9 +1771,24 @@ export class GatewayDurableObject {
             ? msg.capabilities
             : [...LOCAL_EXECUTABLE_CAPABILITIES];
 
+          const executionPolicyRevision = typeof msg.executionPolicyRevision === 'string' && /^[a-f0-9]{32}$/.test(msg.executionPolicyRevision)
+            ? msg.executionPolicyRevision : undefined;
           const authorizedCaps = requestedCaps.filter(cap => {
+            // Dedicated opt-in Git writer advertises no generic execution capability.
+            if (msg.supportsGitWrite === true || requestedCaps.includes('local:git_write'))
+              return cap === 'local:git_write' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                msg.supportsGitWrite === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                this.taskRouter.allowsStagedGitWriteDevice(authoritativeDeviceId) && val.payload!.scopes.includes('local:git:write');
+            if (msg.supportsGitNetwork === true || requestedCaps.includes('local:git_network'))
+              return cap === 'local:git_network' && requestedCaps.length === 1 && msg.supportsAttemptFencing === true &&
+                msg.supportsGitNetwork === true && !!executionPolicyRevision && msg.platform === 'windows' &&
+                this.taskRouter.allowsStagedGitNetworkDevice(authoritativeDeviceId) && val.payload!.scopes.includes('local:git:network');
             if (!isLocalExecutableCapability(cap)) return false;
+            if (cap === 'local:git_read' && (!Array.isArray(msg.capabilities) || !msg.capabilities.includes(cap) || msg.supportsAttemptFencing !== true)) return false;
+            if ((cap === 'local:run_tests' || cap === 'local:build_project' || cap === 'local:git_read') && !executionPolicyRevision) return false;
             const requiredScope = ScopeChecker.getRequiredScopeForCapability(cap);
+            if ((msg.supportsArtifactTransfer === true || msg.supportsLargeArtifactTransfer === true) && (cap === 'local:run_tests' || cap === 'local:build_project'))
+              return val.payload!.scopes.includes(requiredScope);
             return ScopeChecker.hasScope(val.payload!.scopes, requiredScope);
           });
 
@@ -1708,15 +1916,33 @@ export class GatewayDurableObject {
             consumedReservation.consumedBySessionId = newSessionId;
           }
 
+          const runnerInventory = sanitizeRunnerInventory(msg.runnerInventory);
+          const effectivePolicyRevision = (runnerInventory && executionPolicyRevision && runnerInventory.policyRevision !== executionPolicyRevision)
+            ? undefined
+            : executionPolicyRevision;
+          const effectiveCaps = effectivePolicyRevision
+            ? authorizedCaps
+            : authorizedCaps.filter(c => !['local:run_tests', 'local:build_project', 'local:git_read', 'local:git_write', 'local:git_network'].includes(c));
+          const supportsLargeArtifactTransfer = !!this.largeArtifactTransfer && msg.supportsAttemptFencing === true &&
+            msg.supportsLargeArtifactTransfer === true && msg.largeArtifactProtocolVersion === LARGE_ARTIFACT_PROTOCOL_VERSION &&
+            effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project');
+          const supportsGitNetwork = effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_network';
           const attachmentData: AgentSessionAttachment = {
             sessionId: newSessionId,
             supportsAttemptFencing: msg.supportsAttemptFencing === true,
+            supportsExecutionCancellation: msg.supportsAttemptFencing === true && msg.supportsExecutionCancellation === true,
+            supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+            supportsLargeArtifactTransfer,
+            ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
+            supportsGitNetwork,
+            ...(runnerInventory ? { runnerInventory } : {}),
+            executionPolicyRevision: effectivePolicyRevision,
             ...reconnectIdentity,
             ...(recoveryCommitPending ? { recoveryCommitPending, recoveryEpoch, recoveryNewInstanceId } : {}),
             deviceId: authoritativeDeviceId,
             name: msg.name || authoritativeDeviceId,
             platform: (msg.platform as any) || 'windows',
-            capabilities: authorizedCaps,
+            capabilities: effectiveCaps,
             connectedAt: now,
             lastHeartbeatAt: now
           };
@@ -1786,7 +2012,7 @@ export class GatewayDurableObject {
             socket: ws
           });
 
-          this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, authorizedCaps, (msg.platform as any) || 'windows');
+          this.authManager.rememberAuthenticatedDevice(msg.token, authoritativeDeviceId, msg.name || authoritativeDeviceId, effectiveCaps, (msg.platform as any) || 'windows');
           this.authManager.updateDeviceStatus(authoritativeDeviceId, 'online');
           this.authManager.updateDeviceHeartbeat(authoritativeDeviceId, now);
 
@@ -1805,6 +2031,11 @@ export class GatewayDurableObject {
             timestamp: Date.now(),
             deviceId: authoritativeDeviceId,
             sessionId: newSessionId,
+            supportsArtifactTransfer: !!this.artifactTransfer && msg.supportsAttemptFencing === true && msg.supportsArtifactTransfer === true && effectiveCaps.some(cap => cap === 'local:run_tests' || cap === 'local:build_project'),
+            supportsLargeArtifactTransfer,
+            ...(supportsLargeArtifactTransfer ? { largeArtifactProtocolVersion: LARGE_ARTIFACT_PROTOCOL_VERSION } : {}),
+            supportsGitWrite: effectiveCaps.length === 1 && effectiveCaps[0] === 'local:git_write',
+            supportsGitNetwork,
             ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
           }));
         });
@@ -1822,7 +2053,7 @@ export class GatewayDurableObject {
       const currentSessionId = attachment.sessionId;
       const authorizedCapabilities = attachment.capabilities || [];
       const supportsAttemptFencing = attachment.supportsAttemptFencing === true;
-      const ownsAttempt = (taskId: string, attemptId?: string) => this.taskStore.ownsLocalAttempt(taskId, authenticatedDeviceId, currentSessionId, attemptId, supportsAttemptFencing);
+      const ownsAttempt = (taskId: string, attemptId?: string) => !attachment.recoveryCommitPending && this.taskStore.ownsLocalAttempt(taskId, authenticatedDeviceId, currentSessionId, attemptId, supportsAttemptFencing);
 
       // Session Fencing Check: delayed events from an old superseded session must be rejected
       const activeSession = this.getActiveSession(authenticatedDeviceId);
@@ -1849,6 +2080,7 @@ export class GatewayDurableObject {
       if (!isSessionHealthy(attachment, Date.now(), HEARTBEAT_TTL_MS)) { ws.close(1000, 'Heartbeat timeout'); return; }
 
       if (msg.type === 'AGENT_HEARTBEAT') {
+        const cancellations: Array<{ taskId: string; attemptId: string; requestId: string }> = [];
         const now = Date.now();
         attachment.lastHeartbeatAt = Math.max(attachment.lastHeartbeatAt || 0, now);
         (ws as any).serializeAttachment(attachment);
@@ -1864,13 +2096,18 @@ export class GatewayDurableObject {
             const attemptId = Array.isArray(msg.activeTaskAttempts) ? msg.activeTaskAttempts.find(a => a.taskId === tid)?.attemptId : undefined;
             if (ownsAttempt(tid, attemptId)) {
               this.taskStore.renewLease(tid, authenticatedDeviceId, undefined, currentSessionId);
+              if (attachment.supportsExecutionCancellation && attemptId) {
+                const request = this.taskStore.getPendingExecutionCancellation(tid, authenticatedDeviceId, currentSessionId, attemptId);
+                if (request) cancellations.push(request);
+              }
             }
           }
         }
         ws.send(JSON.stringify({
           type: 'AGENT_HEARTBEAT_ACK',
           messageId: (msg as any).messageId || crypto.randomUUID(),
-          timestamp: Date.now()
+          timestamp: Date.now(),
+          ...(cancellations.length ? { cancellations } : {})
         }));
         return;
       }
@@ -2020,7 +2257,16 @@ export class GatewayDurableObject {
           return;
         }
         this.taskStore.recoverStaleTasks();
-        const task = this.taskStore.claimTask(authenticatedDeviceId, authorizedCapabilities, undefined, currentSessionId, supportsAttemptFencing);
+        // Execution capabilities must be both session-authorized and currently requested by the agent.
+        if (attachment.executionPolicyRevision && msg.executionPolicyRevision !== attachment.executionPolicyRevision) {
+          attachment.executionPolicyRevision = undefined;
+          (ws as any).serializeAttachment(attachment);
+        }
+        const claimCapabilities = authorizedCapabilities.filter(cap => {
+          if (cap !== 'local:run_tests' && cap !== 'local:build_project' && cap !== 'local:git_read' && cap !== 'local:git_write' && cap !== 'local:git_network') return true;
+          return !!attachment.executionPolicyRevision && Array.isArray(msg.supportedCapabilities) && msg.supportedCapabilities.includes(cap);
+        });
+        const task = this.taskStore.claimTask(authenticatedDeviceId, claimCapabilities, undefined, currentSessionId, supportsAttemptFencing, attachment.executionPolicyRevision, attachment.supportsArtifactTransfer === true, attachment.supportsLargeArtifactTransfer === true);
         if (task) {
           ws.send(JSON.stringify({
             type: 'TASK_ASSIGNED',
@@ -2056,12 +2302,75 @@ export class GatewayDurableObject {
         return;
       }
 
+      if (isArtifactTransferRequest(msg)) {
+          const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+          const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+              this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+          const ack = await handleArtifactTransferMessage(this.artifactTransfer, msg, session, allowed);
+          if (msg.type === 'ARTIFACT_FINISH' && ack.ok) {
+              await this.rearmUnifiedAlarm().catch(() => {});
+          }
+          if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+              try {
+                  ws.send(JSON.stringify(ack));
+              }
+              catch { }
+          }
+          return;
+      }
+      if (isLargeArtifactTransferRequest(msg)) {
+          const session = { deviceId: authenticatedDeviceId, sessionId: currentSessionId, policyRevision: attachment.executionPolicyRevision };
+          const allowed = () => this.getActiveSession(authenticatedDeviceId)?.socket === ws &&
+              this.largeArtifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
+          const ack = await handleLargeArtifactTransferMessage(this.largeArtifactTransfer, msg, session, allowed);
+          if ((msg.type === 'LARGE_ARTIFACT_BEGIN' || msg.type === 'LARGE_ARTIFACT_FINISH') && ack.ok) {
+              await this.rearmUnifiedAlarm().catch(() => {});
+          }
+          if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
+              try {
+                  ws.send(JSON.stringify(ack));
+              }
+              catch { }
+          }
+          return;
+      }
+      if (msg.type === 'GIT_WRITE_COMPLETE') {
+          let ok = false;
+          try {
+              ok = !attachment.recoveryCommitPending && supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_write' &&
+                  this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                  this.taskStore.completeStagedGitWrite(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
+          }
+          catch { }
+          ws.send(JSON.stringify({ type: 'GIT_WRITE_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+          return;
+      }
+      if (msg.type === 'GIT_NETWORK_COMPLETE') {
+          let ok = false;
+          try {
+              ok = !attachment.recoveryCommitPending && supportsAttemptFencing && authorizedCapabilities.length === 1 && authorizedCapabilities[0] === 'local:git_network' &&
+                  this.killSwitch.isExecutionAllowed('local', authenticatedDeviceId).allowed &&
+                  this.taskStore.completeStagedGitNetwork(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId, attachment.executionPolicyRevision, msg.attemptId);
+          }
+          catch { }
+          ws.send(JSON.stringify({ type: 'GIT_NETWORK_ACK', messageId: msg.messageId, taskId: msg.taskId, attemptId: msg.attemptId, ok }));
+          return;
+      }
       if (msg.type === 'TASK_COMPLETE') {
         if (!ownsAttempt(msg.taskId, msg.attemptId)) {
           ws.send(JSON.stringify({ type: 'ERROR', error: 'LEASE_VIOLATION: Task lease not owned by device session' }));
           return;
         }
-        this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId);
+        if (!this.taskStore.completeTask(msg.taskId, msg.result, authenticatedDeviceId, currentSessionId)) {
+          ws.send(JSON.stringify({ type: 'ERROR', error: 'TASK_COMPLETION_DENIED' }));
+        }
+        return;
+      }
+
+      if (msg.type === 'TASK_CANCEL_CONFIRMED') {
+        if (attachment.supportsExecutionCancellation && ownsAttempt(msg.taskId, msg.attemptId)) {
+          this.taskStore.confirmExecutionCancellation(msg.taskId, authenticatedDeviceId, currentSessionId, msg.attemptId, msg.requestId);
+        }
         return;
       }
 
@@ -2206,7 +2515,13 @@ export class GatewayDurableObject {
   }
 
   private getToolsList() {
-    return [...tools.getCanonicalToolsList(), REMOTE_TASK_WAIT_TOOL];
+    return [
+      ...tools.getCanonicalToolsList(),
+      REMOTE_TASK_WAIT_TOOL,
+      ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : []),
+      ...(this.taskRouter.hasStagedGitNetworkRules() ? [tools.STAGED_GIT_NETWORK_TOOL] : [])
+    ];
   }
 
   private requireSwarmScope(auth: TokenPayload): void {
@@ -2390,6 +2705,7 @@ export class GatewayDurableObject {
           switch (toolName) {
             case 'remote_task_submit': result = await this.mcpHandlers.handleRemoteTaskSubmit(args, caller); break;
             case 'remote_task_status': result = await this.mcpHandlers.handleRemoteTaskStatus(args, caller); break;
+            case 'task_inventory': result = await this.mcpHandlers.handleTaskInventory(args, caller); break;
             case 'remote_task_wait': result = await handleRemoteTaskWait(this.taskStore, args, caller.scopes); break;
             case 'remote_task_logs': result = await this.mcpHandlers.handleRemoteTaskLogs(args, caller); break;
             case 'remote_task_artifacts': result = await this.mcpHandlers.handleRemoteTaskArtifacts(args, caller); break;
@@ -2421,12 +2737,19 @@ export class GatewayDurableObject {
             case 'local_find_repositories': result = await this.mcpHandlers.handleLocalFindRepositories(args, caller); break;
             case 'local_create_directory': result = await this.mcpHandlers.handleLocalCreateDirectory(args, caller); break;
             case 'local_git_status': result = await this.mcpHandlers.handleLocalGitStatus(args, caller); break;
+            case 'local_git_read': result = await this.mcpHandlers.handleLocalGitRead(args, caller); break;
+            case 'local_staged_toolchain': result = await this.mcpHandlers.handleLocalStagedToolchain(args, caller); break;
+            case 'local_git_write': result = await this.mcpHandlers.handleLocalGitWrite(args, caller); break;
+            case 'local_git_network': result = await this.mcpHandlers.handleLocalGitNetwork(args, caller); break;
             case 'local_run_tests': result = await this.mcpHandlers.handleLocalRunTests(args, caller); break;
             case 'local_build_project': result = await this.mcpHandlers.handleLocalBuildProject(args, caller); break;
             case 'swarm_dispatch': result = await this.mcpHandlers.handleSwarmDispatch(args, caller); break;
             case 'swarm_status': result = await this.mcpHandlers.handleSwarmStatus(caller); break;
             case 'chat_swarm_runtime_status': result = await this.mcpHandlers.handleChatSwarmRuntimeStatus(caller); break;
-            case 'device_status': result = await this.mcpHandlers.handleDeviceStatus(caller); break;
+            case 'device_status': result = await this.mcpHandlers.handleDeviceStatus(args, caller); break;
+            case 'device_maintenance_check': result = await this.mcpHandlers.handleDeviceMaintenanceCheck(args, caller); break;
+            case 'device_drain': result = await this.mcpHandlers.handleDeviceAdmissionChange(args, caller, true); break;
+            case 'device_resume': result = await this.mcpHandlers.handleDeviceAdmissionChange(args, caller, false); break;
             case 'kill_switch_trigger': result = await this.mcpHandlers.handleKillSwitchTrigger(args, caller); break;
             default:
               return Response.json(

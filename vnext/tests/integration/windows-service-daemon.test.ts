@@ -217,14 +217,20 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
 
     try {
       await server.start();
-      const reg1 = server.authManager.registerDevice('Primary', 'windows', ['local:read', 'local:write'], 'svc-dev-1');
+      const reg1 = server.authManager.registerDevice('Primary', 'windows', ['local:read', 'local:write', 'local:exec'], 'svc-dev-1');
       const reg2 = server.authManager.registerDevice('Secondary', 'windows', ['local:read'], 'svc-dev-2');
 
       fs.writeFileSync(
         path.join(dirs.configDir, 'projects.json'),
         JSON.stringify({
           projects: [
-            { projectId: 'demo', displayName: 'Demo', root: dirs.workspaceDir, permissions: { read: true, write: false, test: false, build: false, hostExecution: false } }
+            { projectId: 'demo', displayName: 'Demo', root: dirs.workspaceDir,
+              permissions: { read: true, write: false, test: true, build: true, hostExecution: true },
+              commands: {
+                test: { fixture: { executable: process.execPath, args: ['--version'] } },
+                build: { fixture: { executable: process.execPath, args: ['--version'] } }
+              }
+            }
           ]
         })
       );
@@ -554,7 +560,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
     }
   }
 
-  // Test 5: Log rotation (maxLogBytes=600, maxLogFiles=5) & bounded crash circuit breaker
+  // Test 5: Log rotation (maxLogBytes=1024, maxLogFiles=5) & bounded crash circuit breaker
   {
     const dirs = createIsolatedDirs('dsu-svc-test5-');
     const spawned: ChildProcess[] = [];
@@ -567,13 +573,17 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       fs.copyFileSync(helperSrc, path.join(fakeRelease, 'dist', 'local-agent', 'service-exit-codes.js'));
       fs.writeFileSync(
         path.join(fakeRelease, 'dist', 'cli', 'agent-cli.js'),
-        `console.log('Simulated transient crash token=dsu_device_secret123.xyz'); process.exit(1);\n`
+        `process.stdout.write('Simulated transient crash token=dsu_device_secret123.xyz ' + 'x'.repeat(700) + '\\n', () => process.exit(1));\n`
       );
       fs.writeFileSync(
         path.join(dirs.configDir, '.env'),
         `GATEWAY_URL=ws://127.0.0.1:1/ws/agent\nAGENT_ID=crash-test-dev\nAGENT_TOKEN=dsu_device_placeholder.sig\n`
       );
 
+      // Deterministically start just below the configured rotation boundary.
+      // Do not rely on variable OS paths or incidental startup log lengths.
+      fs.mkdirSync(dirs.logDir, { recursive: true });
+      fs.writeFileSync(path.join(dirs.logDir, 'agent-daemon.log'), 'x'.repeat(1023));
       // Override releaseDir & shrink log limit + maxRapidRestarts=2 so test runs quickly (~4.5s)
       const env = buildTestEnv(dirs, {
         DEVSPACE_RELEASE_DIR: fakeRelease,
@@ -599,6 +609,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
 
       const combinedLogs = logFiles.map(f => fs.readFileSync(path.join(dirs.logDir, f), 'utf8')).join('\n');
       assert.ok(combinedLogs.includes('CIRCUIT_BREAKER'));
+      assert.ok(combinedLogs.includes('Simulated transient crash'), 'Synthetic worker output must be captured');
       const health = JSON.parse(fs.readFileSync(controlPathFor(dirs.controlDir, 'crash-test-dev').replace('.control.json', '.health.json'), 'utf8'));
       assert.strictEqual(health.phase, 'CIRCUIT_BREAKER');
       assert.strictEqual(health.exitCode, 1);
@@ -624,6 +635,22 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
     try {
       await server.start();
       const reg = server.authManager.registerDevice('Slow Mutation Test', 'windows', ['local:read', 'local:exec'], 'slow-mut-dev');
+
+      // The shipped CLI deliberately blocks execution until the independent
+      // identity gate is satisfied. Exercise its existing shutdown path with
+      // a fixture-only copy, never an environment/CLI bypass in the release.
+      const fixtureRelease = path.join(dirs.root, 'fixture-release');
+      fs.mkdirSync(fixtureRelease, { recursive: true });
+      fs.cpSync(path.join(VNEXT_ROOT, 'dist'), path.join(fixtureRelease, 'dist'), { recursive: true });
+      const fixtureCli = path.join(fixtureRelease, 'dist', 'cli', 'agent-cli.js');
+      const originalCli = fs.readFileSync(fixtureCli, 'utf8');
+      assert.strictEqual(originalCli.split('hostExecutionBlocked: true,').length, 2, 'Fixture patch must match the exact production hold');
+      fs.writeFileSync(fixtureCli, originalCli.replace('hostExecutionBlocked: true,', 'hostExecutionBlocked: false,'));
+      const fixtureModules = path.join(fixtureRelease, 'node_modules');
+      fs.mkdirSync(fixtureModules, { recursive: true });
+      for (const pkg of ['ws', 'dotenv']) {
+        fs.cpSync(path.dirname(require.resolve(pkg + '/package.json')), path.join(fixtureModules, pkg), { recursive: true });
+      }
 
       fs.writeFileSync(
         path.join(dirs.configDir, 'projects.json'),
@@ -656,7 +683,7 @@ export async function runWindowsServiceDaemonIntegrationTests(): Promise<{ passe
       );
 
       const daemon = spawn(process.execPath, [DAEMON_SCRIPT], {
-        env: buildTestEnv(dirs),
+        env: buildTestEnv(dirs, { DEVSPACE_RELEASE_DIR: fixtureRelease }),
         stdio: 'ignore',
         windowsHide: true
       });

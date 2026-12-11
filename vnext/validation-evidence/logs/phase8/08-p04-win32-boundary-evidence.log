@@ -1,0 +1,10 @@
+
+=== WIN32_PIPE_AND_VOLUME_IN_AC === status=0
+STDOUT:
+CreateNamedPipeW(\\.\Pipe\dart_probe_1234) -> handle=-1 win32_err=5
+CreateNamedPipeW(\\?\pipe\uv\probe_1234) -> handle=-1 win32_err=5
+CreateNamedPipeW(\\.\Pipe\LOCAL\dart_probe_1234) -> handle=628 win32_err=0
+GetVolumeInformationW(C:\) -> ok=False maxComp=0 win32_err=5
+
+STDERR:
+NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED

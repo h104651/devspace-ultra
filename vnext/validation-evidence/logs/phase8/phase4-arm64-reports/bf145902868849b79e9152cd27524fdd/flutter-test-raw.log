@@ -1,0 +1,5 @@
+=== FLUTTER TEST RAW LOG (exit=0, wallDurationMs=4543) ===
+00:00 +0: loading C:/Users/testuser/AppData/Local/Temp/dsu-local-job-rbmXEq/offline-context/work/flutter-fixture/test/widget_test.dart
+00:00 +0: renders FixtureBox label
+00:00 +1: pure arithmetic sanity check
+00:00 +2: All tests passed!

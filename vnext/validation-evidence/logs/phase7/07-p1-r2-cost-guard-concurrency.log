@@ -1,0 +1,27 @@
+--- Running R2 Hard Cost Guard & Usage Safety Tests ---
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+[DO] Retention cleanup failed for art-large-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: SIMULATED_R2_DELETE_FAILURE
+Failed to hydrate R2 usage guard; failing closed: Error: SIMULATED_SQL_HISTORY_PROBE_FAIL
+    at Object.exec (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\cloudflare\r2-cost-guard.test.ts:1002:17)
+    at hasRow (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\cloudflare\sqlite-storage-adapter.ts:306:16)
+    at CloudflareSqliteStorageAdapter.hasExistingR2History (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\cloudflare\sqlite-storage-adapter.ts:307:9)
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\cloudflare\gateway-durable-object.ts:295:28)
+    at async runR04ClosureTests (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\cloudflare\r2-cost-guard.test.ts:1008:5)
+    at async runR2CostGuardTests (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\cloudflare\r2-cost-guard.test.ts:637:18)
+[DO] Retention cleanup failed for art-large-79f40e2f0f89447aeab3f2218d3c12cc32125e012193f9b29852adc693b51b12: SIMULATED_R2_DELETE_UNCERTAIN
+[LARGE_ARTIFACT_PROTOCOL] Unexpected error: SIMULATED_R2_GET_UNCERTAIN
+R2_COST_GUARD_RESULT {"passed":27,"failed":0}
+(node:20608) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[R2_GUARD] Failed to hydrate R2 accounting: Error: READ_FAILED
+    at Object.getR2UsageAccounting (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\r2-durable-accounting.test.cjs:3:138)
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\dist\cloudflare\r2-usage-guard.js:106:54
+    at R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\dist\cloudflare\r2-usage-guard.js:71:26)
+[R2_GUARD] Failed to hydrate R2 accounting: Error: R2_ACCOUNTING_INVALID
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\dist\cloudflare\r2-usage-guard.js:111:31
+    at async R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\dist\cloudflare\r2-usage-guard.js:71:20)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\r2-durable-accounting.test.cjs:9:96
+    at async test (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\r2-durable-accounting.test.cjs:4:41)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\r2-durable-accounting.test.cjs:9:1
+R2_DURABLE_ACCOUNTING PASS 10
+LARGE_R2_PUBLICATION PASS 17 (mock R2 and quota, real stream and SHA-256, max 20 MiB)

@@ -1,0 +1,211 @@
+=== P0 DACL AUDIT (READ-ONLY) ===
+[
+  {
+    "label": "\\GLOBAL??",
+    "hasAllAppPackages": false,
+    "aces": [
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-1-0",
+        "mask": "0x00020003",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x000F000F",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-1-0",
+        "mask": "0x20000000",
+        "flags": "ObjectInherit, ContainerInherit, InheritOnly"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x10000000",
+        "flags": "ObjectInherit, ContainerInherit, InheritOnly"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x10000000",
+        "flags": "ObjectInherit, ContainerInherit, InheritOnly"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-3-0",
+        "mask": "0x10000000",
+        "flags": "ObjectInherit, ContainerInherit, InheritOnly"
+      }
+    ]
+  },
+  {
+    "label": "\\??",
+    "hasAllAppPackages": false,
+    "aces": [
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x000F000F",
+        "flags": "ObjectInherit, ContainerInherit"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x000F000F",
+        "flags": "ObjectInherit, ContainerInherit"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x000F000F",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-3-0",
+        "mask": "0x10000000",
+        "flags": "ObjectInherit, ContainerInherit, InheritOnly"
+      }
+    ]
+  },
+  {
+    "label": "\\GLOBAL??\\C:",
+    "hasAllAppPackages": false,
+    "aces": [
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-1-0",
+        "mask": "0x00020001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x000F0001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x000F0001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-12",
+        "mask": "0x00020001",
+        "flags": "None"
+      }
+    ]
+  },
+  {
+    "label": "\\GLOBAL??\\MountPointManager",
+    "hasAllAppPackages": false,
+    "aces": [
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-1-0",
+        "mask": "0x00020001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x000F0001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x000F0001",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-12",
+        "mask": "0x00020001",
+        "flags": "None"
+      }
+    ]
+  },
+  {
+    "label": "\\\\.\\MountPointManager",
+    "hasAllAppPackages": false,
+    "aces": [
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-1-0",
+        "mask": "0x001200A0",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-18",
+        "mask": "0x001F01FF",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-32-544",
+        "mask": "0x001F01FF",
+        "flags": "None"
+      },
+      {
+        "qualifier": "AccessAllowed",
+        "sid": "S-1-5-12",
+        "mask": "0x001200A0",
+        "flags": "None"
+      }
+    ]
+  }
+]
+=== P0 BASELINE STRICT APPCONTAINER ===
+{"cwd":"C:\\Users\\testuser\\AppData\\Local\\Temp\\dsu-rca-zukvhjgl.cp4\\p0-work","ntOpenDirectoryObject":{"\\GLOBAL??":"0xC0000022","\\??":"0xC0000022","\\Device":"0xC0000022"},"ntOpenSymbolicLinkObject":{"\\GLOBAL??\\C:":"0xC0000022","\\??\\C:":"0xC0000022","\\GLOBAL??\\MountPointManager":"0xC0000022","\\??\\MountPointManager":"0xC0000022"},"createFileW":{"\\\\.\\MountPointManager":{"valid":false,"win32Error":5},"\\\\?\\C:\\":{"valid":false,"win32Error":5},"C:\\":{"valid":false,"win32Error":5}},"queryDosDeviceC":{"len":0,"win32Error":5},"getFinalPathNameByHandleW":{"0x0":{"len":0,"win32Error":5,"ok":false},"0x1":{"len":0,"win32Error":5,"ok":false},"0x2":{"len":96,"win32Error":0,"ok":true},"0x4":{"len":73,"win32Error":0,"ok":true},"0x8":{"len":0,"win32Error":5,"ok":false},"0xA":{"len":96,"win32Error":0,"ok":true}}}
+=== P0 PROCESS_DEVICE_MAP APPCONTAINER ===
+{"cwd":"C:\\Users\\testuser\\AppData\\Local\\Temp\\dsu-rca-zukvhjgl.cp4\\p0-work","ntOpenDirectoryObject":{"\\GLOBAL??":"0xC0000022","\\??":"0x00000000","\\Device":"0xC0000022"},"ntOpenSymbolicLinkObject":{"\\GLOBAL??\\C:":"0xC0000022","\\??\\C:":"0xC0000022","\\GLOBAL??\\MountPointManager":"0xC0000022","\\??\\MountPointManager":"0xC0000022"},"createFileW":{"\\\\.\\MountPointManager":{"valid":false,"win32Error":5},"\\\\?\\C:\\":{"valid":false,"win32Error":5},"C:\\":{"valid":false,"win32Error":5}},"queryDosDeviceC":{"len":0,"win32Error":5},"getFinalPathNameByHandleW":{"0x0":{"len":0,"win32Error":5,"ok":false},"0x1":{"len":0,"win32Error":5,"ok":false},"0x2":{"len":96,"win32Error":0,"ok":true},"0x4":{"len":73,"win32Error":0,"ok":true},"0x8":{"len":0,"win32Error":5,"ok":false},"0xA":{"len":96,"win32Error":0,"ok":true}}}
+=== P0 TOOL FAILURES ===
+GIT: NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+fatal: unable to get current working directory: Permission denied
+NATIVE_RUNNER_CHILD_EXIT 0x00000080
+JAVA: REALPATH_ERR:java.nio.file.AccessDeniedException
+TEMP_ERR:java.io.IOException:�s���Q�ڡC
+DART: NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+An unexpected error was encountered by the Dart CLI.
+Please file an issue at https://github.com/dart-lang/sdk/issues/new with the following details:
+
+Invocation: 'dart pub get --offline'
+Exception: 'type 'Null' is not a subtype of type 'String''
+Stack Trace:
+#0      _Platform.resolvedExecutable (dart:io/platform_impl.dart:39)
+#1      Sdk._createSingleton (package:dart2native/sdk.dart)
+#2      Sdk._instance (package:dart2native/sdk.dart:13)
+#3      sdk (package:dart2native/sdk.dart)
+#4      _pubspec (package:dartdev/src/templates/cli.dart)
+#5      new CliGenerator (package:dartdev/src/templates/cli.dart)
+#6      generators (package:dartdev/src/templates.dart:22)
+#7      CreateCommand.legalTemplateIds (package:dartdev/src/commands/create.dart)
+#8      new CreateCommand (package:dartdev/src/commands/create.dart:38)
+#9      new DartdevRunner (package:dartdev/dartdev.dart:117)
+#10     runDartdev (package:dartdev/dartdev.dart:50)
+#11     main (file:///C:/b/s/w/ir/x/w/sdk/pkg/dartdev/bin/dartdev.dart:13)
+#12     _delayEntrypointInvocation.<anonymous closure> (dart:isolate-patch/isolate_patch.dart:310)
+#13     _RawReceivePort._handleMessage (dart:isolate-patch/isolate_patch.dart:193)
+
+NATIVE_RUNNER_CHILD_EXIT 0x000000FF
+=== P1 FLUTTER_TESTER STRICT APPCONTAINER HTTP/WS ===
+HARNESS_BOUND 55654
+HARNESS_WS_RECV {"type":"flutter_tester_hello","pid":15384}
+TESTER_EXIT 0
+TESTER_OUT TESTER_DART_START port=55654
+TESTER_WS_REPLY {"ok":true}
+=== P2 WINDOWS ARM64 X86/X64 COMPATIBILITY MODE (NON-NATIVE) ===
+ADB_COMPAT: Android Debug Bridge version 1.0.41
+Version 37.0.3-16887417
+Installed as C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\platform-tools\adb.exe
+Running on Windows 10.0.28000
+AAPT2_COMPAT_BADGING: package: name='org.devspace.compat' versionCode='' versionName='' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16' | minSdkVersion:'23' | targetSdkVersion:'36'
+COMPAT_UNSIGNED_APK_SHA256: 338984915003d85d1252e02bd5057b5c84fb673ce14d55444aacf5083aa0e241

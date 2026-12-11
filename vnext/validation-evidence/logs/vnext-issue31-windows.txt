@@ -1,0 +1,5 @@
+Issue #31 isolated verification: win32/arm64 v22.23.2
+runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
+runIssue31GatewayRecoveryTests: {"passed":7,"failed":0}
+runIssue31LocalRecoveryAndShutdownTests: {"passed":9,"failed":0}
+Issue #31 total: {"passed":24,"failed":0}

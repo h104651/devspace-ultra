@@ -1,0 +1,35 @@
+=== Tool & Binary PE Inventory (Generated 2026-12-08T12:19:01.3299199+08:00) ===
+
+Tool                                 PE             Version                                                                                                SHA256                                                           Path
+----                                 --             -------                                                                                                ------                                                           ----
+Node.js                              arm64 (0xaa64) v22.23.2                                                                                               97cce5301a815d2dce07ac5bfd1e6039eae88185ec1d10ae4f8cb712f1732878 C:\Program Files\nodejs\node.exe
+.NET 8 SDK                           arm64 (0xaa64) 8.0.428                                                                                                21c8d98acaa9251eb44fd03491491ef3846d0d255f94a8390e13e981b870fb55 C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\dotnet8\dotnet.exe
+Git (clangarm64)                     arm64 (0xaa64) git version 2.54.0.windows.1                                                                           074647aecd1818ff50535751ee0361a80a6afb0f7311d57d9c9467e95931d94c C:\Program Files\Git\clangarm64\bin\git.exe
+OpenJDK 21 java.exe                  arm64 (0xaa64) openjdk 21.0.11 2026-04-21 LTS | OpenJDK Runtime Environment Microsoft-13877893 (build 21.0.11+10-LTS) d8f09a8857080fd47b585abbd59c4241f72d189bf3ec634eaf43532edbd866e9 C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\jdk\jdk-21.0.11+10\bin\java.exe
+OpenJDK 21 javac.exe                 arm64 (0xaa64) javac 21.0.11                                                                                          21cae4d133bbb118c71b2d65d1b7054f714414418c4d1748fc58cc4389c78a26 C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\jdk\jdk-21.0.11+10\bin\javac.exe
+Python 3.13.17                       arm64 (0xaa64) Python 3.13.17                                                                                         46851212e3a4fc1846086dc9c7be10aeb156320b1f68dfbd86eafa56a4b0d8b4 C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\python313\tools\python.exe
+Dart 3.11.5                          arm64 (0xaa64) Dart SDK version: 3.11.5 (stable) (Wed Apr 15 00:36:32 2026 -0700) on "windows_arm64"                  7d3cb330a97afe6e45618b1ca7f509dd48a0d994f84f99cc5a90d945a6d140ce C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\dart\dart-sdk\bin\dart.exe
+Android adb.exe (37.0.3)             x86 (0x014c)   Android Debug Bridge version 1.0.41 | Version 37.0.3-16887417                                          bae5ce98846b19caa74a34900850caa8b21d01976932b2ad83baeb5de5651aee C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\platform-tools\adb.exe
+Android AdbWinApi.dll (37.0.3)       x86 (0x014c)   37.0.3                                                                                                 ed20abfb8b423029a2278d3947c1a1235774afd1b0e0e08405591e6f1d237a49 C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\platform-tools\AdbWinApi.dll
+Android AdbWinUsbApi.dll (37.0.3)    x86 (0x014c)   37.0.3                                                                                                 ac658211ac7991ce581f4f2efff86358abdca8eb1bc0f38d7686cbf4215f7c1f C:\Users\testuser\.gemini\antigravity\brain\72267e71-3198-494a-8766-c44ed4ef7a78\scratch\stage\platform-tools\AdbWinUsbApi.dll
+Android aapt2.exe (36.0.0)           x64 (0x8664)   36.0.0                                                                                                 babf3122e515ddb954c5ac4669e085ce990536c035e3072de30127bddd6e3608 C:\Users\testuser\AppData\Local\Android\Sdk\build-tools\36.0.0\aapt2.exe
+Android libLLVM_android.dll (36.0.0) x86 (0x014c)   36.0.0                                                                                                 5301683c76e0752d9cc7d923b7c9702259bd3730ffb3b686fad2dca178c15cbb C:\Users\testuser\AppData\Local\Android\Sdk\build-tools\36.0.0\libLLVM_android.dll
+WindowsJobRunner.exe                 arm64 (0xaa64) net8.0 build                                                                                           0570a29579260e941edb0dc5b63fc5d14e9151404ea4cf65dd3c231fc3016b62 C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_native_acceptance\vnext\native\windows-job-runner\bin\Release\net8.0\WindowsJobRunner.exe
+
+
+=== Staged Download Archives SHA-256 ===
+
+File                                           Bytes SHA256
+----                                           ----- ------
+dart-sdk-windows-arm64.zip                 157544798 1f71c2f84f4b5a8026a77b0adab58eb9c05488df2ac9b05db2e557eac6378abc
+dartsdk-windows-arm64-release.zip          154049857 e386a4820174d56d528778f1fe20565673900e352652d718c35bebe0be211418
+flutter_windows_3.44.9-stable.zip         1902313641 8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac
+gradle-9.9.3-bin.zip                       134970743 4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b
+gradle-wrapper.jar                             49154 621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8
+gradlew.bat                                     4798 ad2fac6060c5b929bed15d428e09483e52747d0120874346861ad4ec324af64c
+microsoft-jdk-21.0.11-windows-aarch64.zip  192708641 4cc53b464abd0e87471378778e19663b36dcf94824c72db1f224d048c520982b
+platform-tools_r37.0.3-win.zip               8188601 89d108360a3bf2924d3bea837239edaccc22fd6ff5befd3787c4348a9fe4f09d
+pythonarm64.3.13.17.nupkg                   14177739 aaa8c60c0adffde214ebd13e19bd79289aedb6452b4883eb08a59592c008456b
+repository2-1.xml                             389399 141c923d32381b94addc33e4a366d0cbf254a3846fb63967dad510b35e4f665b
+
+

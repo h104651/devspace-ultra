@@ -1,0 +1,30 @@
+Issue #29 isolated verification: win32/arm64 v22.23.2
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Failed to hydrate durable session authority: Error: injected authority storage failure
+    at Object.ctx.storage.get (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1014:55)
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\cloudflare\gateway-durable-object.ts:330:48)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 2/3 after 120000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 3/3 after 300000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT] Session rejected by gateway (SESSION_FENCED: Authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: test); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Unknown policy); restart manually after resolving duplicate or revoked identity.
+Failed to load task file corrupted-task.json: SyntaxError: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+    at JSON.parse (<anonymous>)
+    at TaskStore.loadAll (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\storage\task-store.ts:118:44)
+    at new TaskStore (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\src\storage\task-store.ts:90:14)
+    at runConnectionLifecycleFencingTests (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1354:21)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase7_native_workstation_acceptance\vnext\tests\run-issue29-windows-tests.ts:10:20)
+Connection Lifecycle & Session Fencing Tests: 44 passed, 0 failed
+
+runConnectionLifecycleFencingTests: {"passed":44,"failed":0}
+runWindowsServiceDaemonIntegrationTests: {"passed":7,"failed":0}
+Issue #29 total: {"passed":57,"failed":0}

@@ -1,0 +1,4 @@
+*.log -text
+*.txt -text
+*.json -text
+*.ndjson -text

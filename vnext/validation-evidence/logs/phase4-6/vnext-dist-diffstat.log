@@ -1,0 +1,20 @@
+ vnext/dist/cloudflare/gateway-durable-object.js  | 146 +++++++++++++++++-
+ vnext/dist/cloudflare/large-artifact-receiver.js |  97 +++++++++++-
+ vnext/dist/cloudflare/r2-artifact-storage.js     |   3 +
+ vnext/dist/cloudflare/sqlite-storage-adapter.js  |  18 ++-
+ vnext/dist/gateway/connection-manager.js         |  74 +++++++++-
+ vnext/dist/gateway/large-artifact-coordinator.js |  88 ++++++++++-
+ vnext/dist/gateway/server.js                     |  40 +++--
+ vnext/dist/gateway/staged-toolchain-admission.js |  50 ++++++-
+ vnext/dist/gateway/task-router.js                |  82 ++++++++++-
+ vnext/dist/local-agent/artifact-uploader.js      | 157 ++++++++++++++++++++
+ vnext/dist/local-agent/client.js                 | 106 ++++++++++++--
+ vnext/dist/local-agent/environment-probe.js      |  34 ++++-
+ vnext/dist/local-agent/git-write-completion.js   |  53 +++++++
+ vnext/dist/mcp/handlers.js                       |  21 ++-
+ vnext/dist/mcp/tools.js                          |  15 +-
+ vnext/dist/security/scope-checker.js             |   2 +-
+ vnext/dist/storage/artifact-store.js             |  94 ++++++++++++
+ vnext/dist/storage/large-artifact-manifest.js    |  15 +-
+ vnext/dist/storage/task-store.js                 | 179 ++++++++++++++++++++---
+ 19 files changed, 1200 insertions(+), 74 deletions(-)

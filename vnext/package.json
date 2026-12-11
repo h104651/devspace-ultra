@@ -17,7 +17,6 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "devspace-ultra": "file:..",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "ws": "^8.18.0"

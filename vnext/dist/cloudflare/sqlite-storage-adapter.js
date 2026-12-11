@@ -39,7 +39,8 @@ class CloudflareSqliteStorageAdapter {
       CREATE TABLE IF NOT EXISTS revoked_tokens (tokenId TEXT PRIMARY KEY, revokedAt INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS artifacts (
         id TEXT PRIMARY KEY, taskId TEXT NOT NULL, name TEXT NOT NULL, type TEXT NOT NULL,
-        sizeBytes INTEGER NOT NULL, sha256 TEXT NOT NULL, mimeType TEXT, preview TEXT, createdAt INTEGER NOT NULL
+        sizeBytes INTEGER NOT NULL, sha256 TEXT NOT NULL, mimeType TEXT, preview TEXT, createdAt INTEGER NOT NULL,
+        r2CleanedAt INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_artifacts_task ON artifacts(taskId);
       CREATE INDEX IF NOT EXISTS idx_artifacts_task_created ON artifacts(taskId, createdAt ASC);
@@ -61,6 +62,9 @@ class CloudflareSqliteStorageAdapter {
         id TEXT PRIMARY KEY, monthKey TEXT NOT NULL, storedBytes INTEGER NOT NULL,
         objectCount INTEGER NOT NULL, classAOperations INTEGER NOT NULL,
         classBOperations INTEGER NOT NULL, updatedAt INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS device_admission (
+        deviceId TEXT PRIMARY KEY, closed INTEGER NOT NULL CHECK(closed IN (0, 1)), revision TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS kill_switch_state (
         id TEXT PRIMARY KEY, stateJson TEXT NOT NULL, updatedAt INTEGER NOT NULL
@@ -96,6 +100,14 @@ class CloudflareSqliteStorageAdapter {
             this.sql.exec('ALTER TABLE devices ADD COLUMN activeTokenId TEXT');
         }
         catch { }
+        try {
+            this.sql.exec('ALTER TABLE device_admission ADD COLUMN generation INTEGER NOT NULL DEFAULT 0');
+        }
+        catch { }
+        try {
+            this.sql.exec('ALTER TABLE artifacts ADD COLUMN r2CleanedAt INTEGER');
+        }
+        catch { }
     }
     getFirstRow(query, ...params) {
         const cursor = this.sql.exec(query, ...params);
@@ -118,6 +130,23 @@ class CloudflareSqliteStorageAdapter {
             return undefined;
         }
     }
+    getDeviceAdmissionSync(deviceId) {
+        const row = this.sql.exec('SELECT deviceId, closed, revision, generation, updatedAt FROM device_admission WHERE deviceId = ?', deviceId).toArray()[0];
+        if (!row)
+            return undefined;
+        if (row.closed !== 0 && row.closed !== 1)
+            throw new Error('Invalid durable admission state');
+        return {
+            deviceId: row.deviceId,
+            closed: row.closed === 1,
+            revision: row.revision,
+            generation: typeof row.generation === 'number' && Number.isSafeInteger(row.generation) && row.generation >= 0 ? row.generation : 0,
+            updatedAt: row.updatedAt
+        };
+    }
+    saveDeviceAdmissionSync(state) {
+        this.sql.exec('INSERT OR REPLACE INTO device_admission (deviceId, closed, revision, generation, updatedAt) VALUES (?, ?, ?, ?, ?)', state.deviceId, state.closed ? 1 : 0, state.revision, state.generation ?? 0, state.updatedAt);
+    }
     getTaskSync(taskId) {
         const row = this.getFirstRow('SELECT * FROM tasks WHERE taskId = ?', taskId);
         return row ? this.rowToTask(row) : undefined;
@@ -135,6 +164,17 @@ class CloudflareSqliteStorageAdapter {
         payloadJson, retryPolicyJson, leaseJson, resultJson, errorJson, artifactsJson, logsJson, metadataJson,
         startedAt, completedAt, createdAt, updatedAt, attemptsJson, activeAttemptId, externalRunJson, targetDeviceId
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, task.taskId, task.taskKey || null, task.idempotencyKey || null, task.clientRequestId || null, task.backend, task.capability, task.requiredScope, task.status, task.priority, JSON.stringify(task.payload), JSON.stringify(task.retryPolicy), task.lease ? JSON.stringify(task.lease) : null, task.result !== undefined ? JSON.stringify(task.result) : null, task.error !== undefined ? JSON.stringify(task.error) : null, JSON.stringify(task.artifacts || []), JSON.stringify(task.logs || []), task.metadata ? JSON.stringify(task.metadata) : null, task.startedAt || null, task.completedAt || null, task.createdAt, task.updatedAt, JSON.stringify(task.attempts || []), task.activeAttemptId || null, task.externalRun ? JSON.stringify(task.externalRun) : null, task.targetDeviceId || null);
+    }
+    readTaskInventorySync(limit) {
+        // Deliberately do not SELECT * or hydrate terminal history into TaskStore.
+        const rows = this.sql.exec("SELECT taskId, backend, capability, status, targetDeviceId, leaseJson, attemptsJson, createdAt, updatedAt, startedAt, completedAt FROM tasks WHERE status IN ('queued','claimed','acknowledged','running','retrying') OR (backend = 'local' AND status = 'stale') ORDER BY taskId LIMIT ?", limit).toArray();
+        return rows.map(row => ({
+            taskId: row.taskId, backend: row.backend, capability: row.capability, status: row.status,
+            targetDeviceId: row.targetDeviceId || undefined, lease: row.leaseJson ? JSON.parse(row.leaseJson) : undefined,
+            attempts: row.attemptsJson ? JSON.parse(row.attemptsJson) : [],
+            createdAt: row.createdAt, updatedAt: row.updatedAt, startedAt: row.startedAt || undefined,
+            completedAt: row.completedAt || undefined
+        }));
     }
     async listActiveTasks() {
         const activeStatuses = ['queued', 'claimed', 'acknowledged', 'running', 'retrying'];
@@ -242,6 +282,13 @@ class CloudflareSqliteStorageAdapter {
     async saveArtifactMetadata(meta) {
         this.sql.exec('INSERT OR REPLACE INTO artifacts (id, taskId, name, type, sizeBytes, sha256, mimeType, preview, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', meta.id, meta.taskId, meta.name, meta.type, meta.sizeBytes, meta.sha256, meta.mimeType || null, meta.preview || null, meta.createdAt);
     }
+    saveArtifactBatchSync(metadata) {
+        if (!Array.isArray(metadata) || metadata.length < 1 || metadata.length > 32)
+            throw new Error('VERIFIED_ARTIFACT_BATCH_DENIED');
+        // One SQLite statement: a duplicate ID or constraint violation rolls
+        // back every row. JSON input avoids the SQL parameter-count limit.
+        this.sql.exec("INSERT INTO artifacts (id, taskId, name, type, sizeBytes, sha256, mimeType, preview, createdAt) SELECT json_extract(value, '$.id'), json_extract(value, '$.taskId'), json_extract(value, '$.name'), json_extract(value, '$.type'), json_extract(value, '$.sizeBytes'), json_extract(value, '$.sha256'), json_extract(value, '$.mimeType'), json_extract(value, '$.preview'), json_extract(value, '$.createdAt') FROM json_each(?)", JSON.stringify(metadata));
+    }
     getArtifactMetadataSync(id) {
         const row = this.getFirstRow('SELECT * FROM artifacts WHERE id = ?', id);
         return row ? this.rowToArtifact(row) : undefined;
@@ -257,6 +304,44 @@ class CloudflareSqliteStorageAdapter {
         // Gateway startup intentionally requests a lazy hydration snapshot here.
         // Full historical metadata remains authoritative in SQLite and is fetched by id/taskId on demand.
         return [];
+    }
+    hasExistingR2History() {
+        const hasRow = (table) => this.sql.exec(`SELECT 1 AS present FROM ${table} LIMIT 1`).toArray().length > 0;
+        if (hasRow('artifacts') || hasRow('tasks')) {
+            return true;
+        }
+        const optionalRows = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('large_v1_transfers', 'staged_artifact_transfers')").toArray();
+        for (const row of optionalRows) {
+            const name = typeof row?.name === 'string' ? row.name : '';
+            if ((name === 'large_v1_transfers' || name === 'staged_artifact_transfers') && hasRow(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    isArtifactR2CleanedSync(id) {
+        const row = this.getFirstRow('SELECT r2CleanedAt FROM artifacts WHERE id = ?', id);
+        return !!row && row.r2CleanedAt !== undefined && row.r2CleanedAt !== null;
+    }
+    listPendingRetentionArtifacts(cutoffMs, limit = 200) {
+        const rows = this.sql.exec("SELECT * FROM artifacts WHERE r2CleanedAt IS NULL AND createdAt <= ? AND (id LIKE 'art-large-%' OR id LIKE 'art-staged-%' OR sizeBytes >= 262144 OR type IN ('binary', 'image', 'archive', 'notebook')) ORDER BY createdAt ASC LIMIT ?", cutoffMs, limit).toArray();
+        return rows
+            .filter((r) => (r.r2CleanedAt === undefined || r.r2CleanedAt === null) &&
+            typeof r.createdAt === 'number' && r.createdAt <= cutoffMs &&
+            (String(r.id).startsWith('art-large-') || String(r.id).startsWith('art-staged-') ||
+                Number(r.sizeBytes) >= 262144 || ['binary', 'image', 'archive', 'notebook'].includes(String(r.type))))
+            .slice(0, limit)
+            .map((r) => this.rowToArtifact(r));
+    }
+    getEarliestPendingRetentionCreatedAt() {
+        const row = this.getFirstRow("SELECT MIN(createdAt) AS minCreated FROM artifacts WHERE r2CleanedAt IS NULL AND (id LIKE 'art-large-%' OR id LIKE 'art-staged-%' OR sizeBytes >= 262144 OR type IN ('binary', 'image', 'archive', 'notebook'))");
+        if (!row || typeof row.minCreated !== 'number' || !Number.isSafeInteger(row.minCreated) || row.minCreated <= 0) {
+            return undefined;
+        }
+        return row.minCreated;
+    }
+    markArtifactR2Cleaned(id, cleanedAt = Date.now()) {
+        this.sql.exec('UPDATE artifacts SET r2CleanedAt = ? WHERE id = ? AND r2CleanedAt IS NULL', cleanedAt, id);
     }
     rowToArtifact(row) {
         return { id: row.id, taskId: row.taskId, name: row.name, type: row.type, sizeBytes: row.sizeBytes, sha256: row.sha256, mimeType: row.mimeType || undefined, preview: row.preview || undefined, createdAt: row.createdAt };

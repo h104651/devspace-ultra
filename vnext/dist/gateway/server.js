@@ -48,6 +48,8 @@ const rate_limiter_1 = require("../security/rate-limiter");
 const audit_logger_1 = require("../security/audit-logger");
 const task_store_1 = require("../storage/task-store");
 const artifact_store_1 = require("../storage/artifact-store");
+const artifact_chunks_1 = require("../storage/artifact-chunks");
+const large_artifact_receiver_1 = require("../storage/large-artifact-receiver");
 const idempotency_store_1 = require("../storage/idempotency-store");
 const backend_1 = require("../kaggle/backend");
 const swarm_orchestrator_1 = require("../swarm/swarm-orchestrator");
@@ -93,9 +95,15 @@ class GatewayServer {
             this.kaggleBackend.getClient().setMockMode(true);
         this.swarmOrchestrator = new swarm_orchestrator_1.SwarmOrchestrator(this.taskStore);
         const recoveryStore = new recovery_authority_1.FileRecoveryReservationStore(storageDir);
-        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore);
+        this.connectionManager = new connection_manager_1.ConnectionManager(this.authManager, this.killSwitch, this.auditLogger, this.taskStore, recoveryStore, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:'
+            ? {
+                chunks: new artifact_chunks_1.FileArtifactChunkStore(storageDir + '/staged-artifact-transfers'),
+                artifacts: this.artifactStore,
+                largeStorage: new large_artifact_receiver_1.FileLargeArtifactReceiver(storageDir + '/large-artifact-transfers')
+            }
+            : undefined, deviceId => this.taskRouter?.allowsStagedGitWriteDevice(deviceId) === true, deviceId => this.taskRouter?.allowsStagedGitNetworkDevice(deviceId) === true);
         this.leaseMonitor = new lease_monitor_1.LeaseMonitor(this.taskStore, this.connectionManager, this.auditLogger);
-        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager);
+        this.taskRouter = new task_router_1.TaskRouter(this.taskStore, this.idempotencyStore, this.kaggleBackend, this.swarmOrchestrator, this.killSwitch, this.auditLogger, this.connectionManager, this.authManager, config.enableStagedArtifactTransfer === true && storageDir !== ':memory:' ? config.stagedToolchainRules : undefined, storageDir !== ':memory:' ? config.stagedGitWriteRules : undefined, storageDir !== ':memory:' ? config.stagedGitNetworkRules : undefined);
         this.mcpHandlers = new handlers_1.McpHandlers(this);
         this.app = (0, express_1.default)();
         this.httpServer = http.createServer(this.app);
@@ -145,12 +153,19 @@ class GatewayServer {
         return headers;
     }
     getToolsList() {
-        return [...tools.getCanonicalToolsList(), reliability_tools_1.REMOTE_TASK_WAIT_TOOL];
+        return [
+            ...tools.getCanonicalToolsList(),
+            reliability_tools_1.REMOTE_TASK_WAIT_TOOL,
+            ...(this.taskRouter.hasStagedToolchainRules() ? [tools.STAGED_TOOLCHAIN_TOOL] : []),
+            ...(this.taskRouter.hasStagedGitWriteRules() ? [tools.STAGED_GIT_WRITE_TOOL] : []),
+            ...(this.taskRouter.hasStagedGitNetworkRules() ? [tools.STAGED_GIT_NETWORK_TOOL] : [])
+        ];
     }
     async callTool(name, args, caller) {
         switch (name) {
             case 'remote_task_submit': return this.mcpHandlers.handleRemoteTaskSubmit(args, caller);
             case 'remote_task_status': return this.mcpHandlers.handleRemoteTaskStatus(args, caller);
+            case 'task_inventory': return this.mcpHandlers.handleTaskInventory(args, caller);
             case 'remote_task_wait': return (0, reliability_tools_1.handleRemoteTaskWait)(this.taskStore, args, caller.scopes);
             case 'remote_task_logs': return this.mcpHandlers.handleRemoteTaskLogs(args, caller);
             case 'remote_task_artifacts': return this.mcpHandlers.handleRemoteTaskArtifacts(args, caller);
@@ -182,6 +197,10 @@ class GatewayServer {
             case 'local_find_repositories': return this.mcpHandlers.handleLocalFindRepositories(args, caller);
             case 'local_create_directory': return this.mcpHandlers.handleLocalCreateDirectory(args, caller);
             case 'local_git_status': return this.mcpHandlers.handleLocalGitStatus(args, caller);
+            case 'local_git_read': return this.mcpHandlers.handleLocalGitRead(args, caller);
+            case 'local_staged_toolchain': return this.mcpHandlers.handleLocalStagedToolchain(args, caller);
+            case 'local_git_write': return this.mcpHandlers.handleLocalGitWrite(args, caller);
+            case 'local_git_network': return this.mcpHandlers.handleLocalGitNetwork(args, caller);
             case 'local_run_tests': return this.mcpHandlers.handleLocalRunTests(args, caller);
             case 'local_build_project': return this.mcpHandlers.handleLocalBuildProject(args, caller);
             case 'swarm_dispatch': return this.mcpHandlers.handleSwarmDispatch(args, caller);
@@ -194,7 +213,10 @@ class GatewayServer {
             case 'chat_swarm_cancel': return this.mcpHandlers.handleChatSwarmCancel(args, caller);
             case 'chat_swarm_wake_bridge': return this.mcpHandlers.handleChatSwarmWakeBridge(args, caller);
             case 'chat_swarm_runtime_status': return this.mcpHandlers.handleChatSwarmRuntimeStatus(caller);
-            case 'device_status': return this.mcpHandlers.handleDeviceStatus(caller);
+            case 'device_status': return this.mcpHandlers.handleDeviceStatus(args, caller);
+            case 'device_maintenance_check': return this.mcpHandlers.handleDeviceMaintenanceCheck(args, caller);
+            case 'device_drain': return this.mcpHandlers.handleDeviceAdmissionChange(args, caller, true);
+            case 'device_resume': return this.mcpHandlers.handleDeviceAdmissionChange(args, caller, false);
             case 'kill_switch_trigger': return this.mcpHandlers.handleKillSwitchTrigger(args, caller);
             default: throw Object.assign(new Error(`Tool '${name}' not found`), { mcpNotFound: true });
         }
@@ -480,6 +502,8 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
+                return res.status(403).json({ error: 'FORBIDDEN' });
             res.json(task);
         });
         this.app.post('/api/tasks/:taskId/cancel', this.authenticate('tasks:cancel'), (req, res) => {
@@ -496,6 +520,8 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
+                return res.status(403).json({ error: 'FORBIDDEN' });
             const limit = parseInt(req.query.limit) || 1000;
             res.json({ taskId: task.taskId, logs: task.logs.slice(-limit) });
         });
@@ -503,18 +529,31 @@ class GatewayServer {
             const task = this.taskStore.getTask(req.params.taskId);
             if (!task)
                 return res.status(404).json({ error: 'TASK_NOT_FOUND' });
-            res.json({ taskId: task.taskId, artifacts: task.artifacts.map(id => this.artifactStore.getArtifactMetadata(id)).filter(Boolean) });
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, task))
+                return res.status(403).json({ error: 'FORBIDDEN' });
+            res.json({ taskId: task.taskId, artifacts: task.artifacts.filter(item => this.taskStore.isArtifactVisible(task.taskId, typeof item === 'string' ? item : item.id)).map(item => this.artifactStore.getArtifactMetadata(typeof item === 'string' ? item : item.id)).filter(Boolean) });
         });
         this.app.get('/api/artifacts/:artifactId', this.authenticate('artifacts:read'), (req, res) => {
             const meta = this.artifactStore.getArtifactMetadata(req.params.artifactId);
-            if (!meta)
+            if (!meta || !this.taskStore.isArtifactVisible(meta.taskId, meta.id))
                 return res.status(404).json({ error: 'ARTIFACT_NOT_FOUND' });
-            const content = this.artifactStore.getArtifactContent(req.params.artifactId);
-            if (content === undefined)
-                return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
-            res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
-            res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
-            res.send(content);
+            const parentTask = this.taskStore.getTask(meta.taskId);
+            if (!scope_checker_1.ScopeChecker.canAccessTask(req.auth.scopes, parentTask))
+                return res.status(403).json({ error: 'FORBIDDEN' });
+            try {
+                const content = this.artifactStore.getArtifactContent(req.params.artifactId);
+                if (content === undefined)
+                    return res.status(404).json({ error: 'ARTIFACT_PAYLOAD_UNAVAILABLE' });
+                res.setHeader('Content-Type', meta.mimeType || 'application/octet-stream');
+                res.setHeader('Content-Disposition', `attachment; filename="${meta.name.replace(/"/g, '')}"`);
+                res.send(content);
+            }
+            catch (err) {
+                if (err?.message === 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED') {
+                    return res.status(409).json({ error: 'ARTIFACT_PAYLOAD_INTEGRITY_FAILED' });
+                }
+                return res.status(500).json({ error: 'ARTIFACT_READ_FAILED' });
+            }
         });
     }
     setupWebSocket() {

@@ -1,0 +1,216 @@
+
+> devspace-ultra@2.1.0 build
+> tsc
+
+  正在判斷要還原的專案...
+  所有專案都在最新狀態，可進行還原。
+  WindowsJobRunner -> C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_ci_preflight_remediation\vnext\native\windows-job-runner\bin\Release\net8.0\WindowsJobRunner.dll
+
+建置成功。
+    0 個警告
+    0 個錯誤
+
+經過時間 00:00:00.78
+  正在判斷要還原的專案...
+  所有專案都在最新狀態，可進行還原。
+  WindowsAppContainerFixture -> C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_ci_preflight_remediation\vnext\tests\windows-appcontainer-fixture\bin\Release\net8.0\WindowsAppContainerFixture.dll
+
+建置成功。
+    0 個警告
+    0 個錯誤
+
+經過時間 00:00:00.78
+  正在判斷要還原的專案...
+  所有專案都在最新狀態，可進行還原。
+  WindowsJobFixture -> C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_ci_preflight_remediation\vnext\tests\windows-job-fixture\bin\Release\net8.0\WindowsJobFixture.dll
+
+建置成功。
+    0 個警告
+    0 個錯誤
+
+經過時間 00:00:00.82
+  正在判斷要還原的專案...
+  已還原 C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_ci_preflight_remediation\vnext\tests\windows-arm64-rca-probe\WindowsArm64RcaProbe.csproj (44 毫秒 內)。
+  WindowsArm64RcaProbe -> C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_ci_preflight_remediation\vnext\tests\windows-arm64-rca-probe\bin\Release\net8.0-windows\WindowsArm64RcaProbe.dll
+
+建置成功。
+    0 個警告
+    0 個錯誤
+
+經過時間 00:00:03.05
+PHASE4_REPORT_CONTRACT PASS 17
+Wrapper path diagnostic: {"path":"C:\\Users\\testuser\\AppData\\Local\\Temp\\dsu~runner smoke 69hQXp\\fixture wrapper.cmd","unsafeCharacters":[]}
+Windows runner smoke PASS arm64
+TIMEOUT_TREE_TERMINATION PASS
+KILL_ON_CLOSE PASS
+Native Job Object fixture PASS; architecture=Arm64
+DOTNET_ROOT_JOB_CHILD_NON_LEAKAGE PASS arm64
+NATIVE_AGENT_CANCELLATION_WIRE_FIXTURE PASS arm64
+Native runner integration PASS arm64
+ANDROID_PLATFORM_TOOLS_CONTRACT PASS 19
+ANDROID_APK_CONTRACT PASS 13
+PASS fixed direct snapshot vector and protected seal
+PASS x64 and arm64 PE machine check
+PASS wrong native architecture denied
+PASS changed snapshot denied
+PASS mismatched engine stamp denied
+PASS external package root denied
+PASS package traversal denied
+PASS asset-only package without lib dir accepted
+PASS wrong or extra seal denied
+PASS version output allowlist and path removal
+PASS wrong version, root, or oversized output denied
+FLUTTER_SNAPSHOT_CONTRACT PASS 11
+FLUTTER_PROJECT_PROFILE_CONTRACT PASS 13 assertions
+STAGED_GIT_DISTRIBUTION_PREFIX clangarm64
+PHASE4_FLUTTER_ARCHIVE_VERIFIED flutter/ 22215 3423558867
+PHASE4_FLUTTER_ARCHIVE_VERIFIED dart-sdk/ 1011 445805979
+PHASE4_FLUTTER_TRUSTED_HOST_PREPARED arm64
+APPCONTAINER_KERNEL_TOKEN PASS (exact SID, zero capabilities, low integrity, Job membership)
+DOTNET_ROOT_APPCONTAINER_NON_LEAKAGE PASS arm64 {"hostDotnetRootConfigured":true}
+STAGED_GIT_NATIVE_ARCH PASS arm64
+STAGED_GIT_HOST_RELOCATION PASS arm64
+APPCONTAINER_PATH_API_PROBE arm64 {"cwdReadable":true,"jsRealpath":"EPERM","nativeRealpath":"EPERM"}
+APPCONTAINER_DOS_CANONICALIZATION BLOCKED_WITHOUT_GLOBAL_LEASE (not PASS) arm64 EPERM
+STAGED_GIT_STEP BEGIN 1 version
+STAGED_GIT_STEP PASS 1 version
+STAGED_GIT_STEP BEGIN 2 log
+PHASE4_APPCONTAINER_GIT_WORKTREE BLOCKED_DOS_CANONICALIZATION (not PASS) arm64
+NATIVE_GIT_FIXTURE PARTIAL_WITH_BLOCKED
+STAGED_TOOLCHAIN_STEP BEGIN 1
+STAGED_TOOLCHAIN_STEP PASS 1
+STAGED_FIXED_NODE_PROFILE PASS arm64
+STAGED_TOOLCHAIN_STEP BEGIN 2
+STAGED_TOOLCHAIN_STEP PASS 2
+STAGED_PRIVATE_TEMP_REDIRECTION PASS arm64
+STAGED_FLUTTER_EXACT_LOCK_ACL PASS arm64
+STAGED_TOOLCHAIN_STEP BEGIN 3
+STAGED_TOOLCHAIN_STEP BEGIN 4
+STAGED_ARTIFACT_PROTECTED_TRANSFER PASS arm64
+STAGED_TOOLCHAIN_STALE_OUTPUT_DENIED PASS arm64
+STAGED_REAL_NPM_DISTRIBUTION arm64 10.9.8 2466 11190027
+STAGED_TOOLCHAIN_STEP BEGIN 5
+STAGED_TOOLCHAIN_STEP BEGIN 6
+STAGED_TOOLCHAIN_STEP BEGIN 7
+STAGED_NPM_FIXED_VECTOR_NEGATIVES PASS arm64
+STAGED_REAL_PYTHON_DISTRIBUTION arm64 Python 3.13.17 1159 37026800 46851212e3a4fc1846086dc9c7be10aeb156320b1f68dfbd86eafa56a4b0d8b4
+STAGED_REAL_JDK_DISTRIBUTION arm64 21.0.11 127 241610067 d8f09a8857080fd47b585abbd59c4241f72d189bf3ec634eaf43532edbd866e9
+PHASE4_ADB BLOCKED_ARCHITECTURE_MISMATCH (not PASS) {"version":"37.0.3","architecture":"x86","status":"blocked-architecture-mismatch"}
+PHASE4_NATIVE_PROFILE_PROCESS PASS node_version arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS node_version arm64
+STAGED_TOOLCHAIN_NATIVE_MCP_AGENT PASS arm64
+STAGED_ARTIFACT_NATIVE_AGENT_WEBSOCKET PASS arm64
+PHASE4_NATIVE_PROFILE_PROCESS PASS npm_ci_offline arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS npm_ci_offline arm64
+PHASE4_REAL_NPM_CI_OFFLINE_MCP PASS arm64
+PHASE4_NATIVE_PROFILE_PROCESS PASS npm_test arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS npm_test arm64
+PHASE4_NATIVE_PROFILE_PROCESS PASS npm_build arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS npm_build arm64
+PHASE4_REAL_NPM_TEST_BUILD_MCP PASS arm64 10.9.8
+PHASE4_NATIVE_PROFILE_PROCESS PASS python_version arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS python_version arm64
+PHASE4_NATIVE_PROFILE_PROCESS PASS python_pytest arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS python_pytest arm64
+PHASE4_REAL_PYTHON_PYTEST_MCP PASS arm64 Python 3.13.17
+PHASE4_NATIVE_PROFILE_PROCESS PASS java_version arm64 0
+STAGED_REAL_PROFILE_MCP_ARTIFACT PASS java_version arm64
+STAGED_TOOLCHAIN_STEP BEGIN 8
+STAGED_TOOLCHAIN_STEP PASS 8
+PHASE4_REAL_JAVA_VERSION_MCP PASS arm64
+PHASE4_ANDROID_PLATFORM_TOOLS blocked-architecture-mismatch (not PASS) x86 arm64
+STAGED_TOOLCHAIN_STEP BEGIN 9
+PHASE4_APPCONTAINER_GRADLE_TEST BLOCKED_DOS_CANONICALIZATION (not PASS) arm64
+STAGED_TOOLCHAIN_ARTIFACT PASS arm64
+STAGED_TOOLCHAIN_FIXTURE PARTIAL_WITH_BLOCKED
+PHASE4_ANDROID_APK BLOCKED_AAPT2_ARCHITECTURE (not PASS) x64 arm64
+STAGED_ANDROID_DIRECT_APK PARTIAL_WITH_BLOCKED
+PHASE4_NATIVE_IPC_OBSERVATION {"schemaVersion":1,"arch":"arm64","stdio":"ok","pipe":{"stage":"connect","status":"ok"},"tcp":{"stage":"connect","status":"ok"},"host":"ETIMEDOUT"}
+STAGED_IPC_BOUNDARY PASS
+STAGED_REAL_DART_SDK arm64 3.11.5 1108 435646706 7d3cb330a97afe6e45618b1ca7f509dd48a0d994f84f99cc5a90d945a6d140ce
+PHASE4_APPCONTAINER_DART BLOCKED_DOS_CANONICALIZATION (not PASS) arm64
+STAGED_DART_FIXTURE PARTIAL_WITH_BLOCKED
+PHASE4_FLUTTER_TEST BLOCKED_PREPARED_SANDBOX (not PASS)
+PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED (not PASS) arm64 P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED
+STAGED_FLUTTER_REAL_VERSION PARTIAL_WITH_BLOCKED
+OFFLINE_EXECUTOR_INTEGRATION_SUMMARY {"schemaVersion":1,"runId":"bf145902868849b79e9152cd27524fdd","scope":"appcontainer","acceptanceMode":"local-arm64","arch":"arm64","overallStatus":"BLOCKED","counts":{"PASS":7,"FAIL":0,"BLOCKED":7},"items":[{"id":"ac_dotnet_root_non_leakage","scope":"appcontainer","arch":"arm64","status":"PASS","hostDotnetRootConfigured":true},{"id":"ac_core_boundary","scope":"appcontainer","arch":"arm64","status":"PASS"},{"id":"ac_git_version","scope":"appcontainer","arch":"arm64","status":"PASS","version":"git version 2.54.0.windows.1"},{"id":"ac_git_worktree","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"},{"id":"ac_node_npm","scope":"appcontainer","arch":"arm64","status":"PASS","npmVersion":"10.9.8"},{"id":"ac_python_pytest","scope":"appcontainer","arch":"arm64","status":"PASS","pythonVersion":"Python 3.13.17"},{"id":"ac_java_version","scope":"appcontainer","arch":"arm64","status":"PASS","jdkVersion":"Java 21.0.11"},{"id":"ac_android_platform_tools","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"blocked-architecture-mismatch","binaryArch":"x86"},{"id":"ac_gradle_test","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"},{"id":"ac_android_apk","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"BLOCKED_AAPT2_ARCHITECTURE","aapt2Arch":"x64"},{"id":"ac_ipc_boundary","scope":"appcontainer","arch":"arm64","status":"PASS","schemaVersion":1,"stdio":"ok","pipe":{"stage":"connect","status":"ok"},"tcp":{"stage":"connect","status":"ok"},"host":"ETIMEDOUT"},{"id":"ac_dart","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED","versionWorks":true},{"id":"ac_flutter_test_profile","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED"},{"id":"ac_flutter_snapshot","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"}]}
+OFFLINE_EXECUTOR_INTEGRATION BLOCKED arm64
+
+STAGED_GIT_STEP FAIL 2 log [STDERR] NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+[STDERR] fatal: Unable to read current working directory: Permission denied
+[STDERR] NATIVE_RUNNER_CHILD_EXIT 0x00000080
+STAGED_TOOLCHAIN_STEP FAIL 3 [STDERR] Job runner rejected plan: InvalidDataException
+STAGED_TOOLCHAIN_STEP FAIL 4 [STDERR] Job runner rejected plan: InvalidDataException
+STAGED_TOOLCHAIN_STEP FAIL 5 [STDERR] Job runner rejected plan: InvalidDataException
+STAGED_TOOLCHAIN_STEP FAIL 6 [STDERR] Job runner rejected plan: InvalidDataException
+STAGED_TOOLCHAIN_STEP FAIL 7 [STDERR] Job runner rejected plan: InvalidDataException
+STAGED_TOOLCHAIN_STEP FAIL 9 [STDERR] NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+[STDERR] 
+[STDERR] FAILURE: Build failed with an exception.
+
+* What went wrong:
+Gradle could not start your build.
+> Cannot create service of type BuildSessionActionExecutor using method LauncherServices$ToolingBuildSessionScopeServices.createActionExecutor() as there is a problem with parameter #16 of type BuildTreeActionExecutor.
+   > Cannot create service of type BuildTreeActionExecutor using DefaultBuildTreeActionExecutor constructor as there is a problem with parameter #3 of type ValueSnapshotter.
+[STDERR] >
+APPCONTAINER_EXECUTOR_BOUNDARY PASS
+[STDERR] Cannot create service of type ValueSnapshotter using method WorkerSharedBuildSessionScopeServices.createValueSnapshotter() as there is a problem with parameter #1 of type List<ValueSnapshotterSerializerRegistry>.
+[STDERR] > Could not create service of type BuildLifecycleAwareVirtualFileSystem using GradleUserHomeServices.createVirtualFileSystem().
+[STDERR] >
+[STDERR] java.io.IOException: 存取被拒。
+[STDERR] * Try:
+> Run with --stacktrace option to get the stack trace.
+>
+[STDERR] Run with --info or --debug option to get more log output.
+[STDERR] > Run with
+[STDERR] --scan to get full insights from a Build Scan (powered by Develocity).
+[STDERR] > Get more help at
+[STDERR] https://help.gradle.org.
+[STDERR] BUILD FAILED in 18s
+[STDERR] NATIVE_RUNNER_CHILD_EXIT 0x00000001
+STAGED_DART_NATIVE_DIAGNOSTICS [STDERR] NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+[STDERR] An unexpected error was encountered by the Dart CLI.
+Please file an issue at https://github.com/dart-lang/sdk/issues/new with the following details:
+
+Invocation: 'dart pub get --offline'
+[STDERR] Exception: 'type 'Null' is not a subtype of type 'String''
+Stack Trace:
+#0      _Platform.resolvedExecutable (dart:io/platform_impl.dart:39)
+#1      Sdk._createSingleton (package:dart2native/sdk.dart)
+#2      Sdk._instance (package:dart2native/sdk.dart:13)
+#3      sdk (package:dart2native/sdk.dart)
+#4      _pubspec (package:dartdev/src/templates/cli.dart)
+#5      new CliGenerator (package:dartdev/src/templates/cli.dart)
+#6      generators (package:dartdev/src/templates.dart:22)
+#7      CreateCommand.legalTemplateIds (package:dartdev/src/commands/create.dart)
+#8      new CreateCommand (package:dartdev/src/commands/create.dart:38)
+#9      new DartdevRunner (package:dartdev/dartdev.dart:117)
+#10     runDartdev (package:dartdev/dartdev.dart:50)
+#11     main (file:///C:/b/s/w/ir/x/w/sdk/pkg/dartdev/bin/dartdev.dart:13)
+#12     _delayEntrypointInvocation.<anonymous closure> (dart:isolate-patch/isolate_patch.dart:310)
+#13     _RawReceivePort._handleMessage (dart:isolate-patch/isolate_patch.dart:193)
+[STDERR] NATIVE_RUNNER_CHILD_EXIT 0x000000FF
+STAGED_FLUTTER_NATIVE_DIAGNOSTICS [STDERR] NATIVE_RUNNER_OFFLINE_TOKEN_VERIFIED
+[STDERR] Failed to canonicalize path '<FIXTURE_ROOT>\offline-context\sdk\flutter\bin\cache\flutter_tools.snapshot'. OS error: '(null)' (5).
+[STDERR] NATIVE_RUNNER_CHILD_EXIT 0xC0000008
+
+APPCONTAINER_OFFLINE_FIXTURE PASS (10 checks; Arm64)
+APPCONTAINER_FIXTURE_CLEANUP PASS (readonly files=3)
+JOB_OBJECT_NATIVE_ARM64_GIT PASS
+STAGED_REAL_JDK_DISTRIBUTION arm64 21.0.11 127 241610067 d8f09a8857080fd47b585abbd59c4241f72d189bf3ec634eaf43532edbd866e9
+JOB_OBJECT_NATIVE_ARM64_GRADLE PASS C:\Users\testuser\AppData\Local\Temp\dsu-local-job-rbmXEq\offline-context\sdk\java\bin\java.exe sha256=87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32
+STAGED_REAL_DART_SDK arm64 3.11.5 1108 435646706 7d3cb330a97afe6e45618b1ca7f509dd48a0d994f84f99cc5a90d945a6d140ce
+JOB_OBJECT_NATIVE_ARM64_DART PASS lockSha256=9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb
+JOB_OBJECT_NATIVE_ARM64_FLUTTER PASS 3.44.9 3.12.2 tester=arm64
+JOB_OBJECT_NATIVE_ARM64_FLUTTER_TEST PASS {"schemaVersion":1,"arch":"arm64","flutterTesterArch":"arm64","totalTests":2,"passedTests":2,"failedTests":0,"skippedTests":0,"wallDurationMs":4543,"protocolDurationMs":3904,"reportSha256":"e03059d567be27ab0cbbfcf8ad6cf80f507bf56f0c68617d468fb00df1c0bb95","testNames":["renders FixtureBox label","pure arithmetic sanity check"]}
+JOB_OBJECT_NATIVE_ARM64_ANDROID_JAVAC_D8_JAR PASS dexSha256=4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6 jarSha256=21624523488db8dff39c0e91ea80a55eb048c60b046a9e22297857d8dd71674e
+BLOCKED_ANDROID_PE_SUMMARY {"platformToolsAdb":"x86","platformToolsVersion":"37.0.3","aapt2":"x64","required":"arm64"}
+JOB_OBJECT_NATIVE_ARM64_SUMMARY {"schemaVersion":1,"runId":"bf145902868849b79e9152cd27524fdd","scope":"job-object-arm64","arch":"arm64","overallStatus":"BLOCKED","counts":{"PASS":6,"FAIL":0,"BLOCKED":2},"items":[{"id":"job_arm64_git","scope":"job-object-arm64","arch":"arm64","status":"PASS"},{"id":"job_arm64_gradle_jdk21","scope":"job-object-arm64","arch":"arm64","status":"PASS","sha256":"87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32","durationMs":20796},{"id":"job_arm64_dart","scope":"job-object-arm64","arch":"arm64","status":"PASS","lockSha256":"9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb"},{"id":"job_arm64_flutter_version_pub_analyze","scope":"job-object-arm64","arch":"arm64","status":"PASS","flutterVersion":"3.44.9","dartSdkVersion":"3.12.2","testerArch":"arm64"},{"id":"job_arm64_flutter_test","scope":"job-object-arm64","arch":"arm64","status":"PASS","schemaVersion":1,"flutterTesterArch":"arm64","totalTests":2,"passedTests":2,"failedTests":0,"skippedTests":0,"wallDurationMs":4543,"protocolDurationMs":3904,"reportSha256":"e03059d567be27ab0cbbfcf8ad6cf80f507bf56f0c68617d468fb00df1c0bb95","testNames":["renders FixtureBox label","pure arithmetic sanity check"]},{"id":"job_arm64_android_javac_d8_jar","scope":"job-object-arm64","arch":"arm64","status":"PASS","dexSha256":"4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6","jarSha256":"21624523488db8dff39c0e91ea80a55eb048c60b046a9e22297857d8dd71674e"},{"id":"job_arm64_android_platform_tools_adb","scope":"job-object-arm64","arch":"arm64","status":"BLOCKED","reason":"blocked-architecture-mismatch","binaryArch":"x86","version":"37.0.3","requiredArch":"arm64"},{"id":"job_arm64_android_build_tools_aapt2","scope":"job-object-arm64","arch":"arm64","status":"BLOCKED","reason":"blocked-architecture-mismatch","binaryArch":"x64","version":"36.0.0","requiredArch":"arm64"}]}
+PHASE4_JOB_OBJECT_NATIVE_ARM64_ACCEPTANCE BLOCKED
+PHASE4_FLUTTER_ARCHIVE_VERIFIED flutter/ 22215 3423558867
+PHASE4_FLUTTER_ARCHIVE_VERIFIED dart-sdk/ 1011 445805979
+PHASE4_FLUTTER_TRUSTED_HOST_PREPARED arm64
+P0_APPCONTAINER_DOS_CANONICALIZATION_RCA BLOCKED (not PASS)
+P1_FLUTTER_TESTER_STRICT_APPCONTAINER_WS PASS arm64 (zero loopback exemption)
+P2_ANDROID_COMPAT_X86_X64_EMULATED PASS_COMPAT_NON_NATIVE sha256=338984915003d85d1252e02bd5057b5c84fb673ce14d55444aacf5083aa0e241
+RCA_PROBES_SUMMARY {"schemaVersion":1,"runId":"bf145902868849b79e9152cd27524fdd","scope":"arm64-r2-rca-probes","arch":"arm64","counts":{"PASS":2,"FAIL":0,"BLOCKED":1},"overallStatus":"BLOCKED","items":[{"id":"p0_appcontainer_dos_canonicalization","scope":"appcontainer","arch":"arm64","status":"BLOCKED","reason":"GLOBAL_OBJECT_NAMESPACE_AND_MOUNTMGR_MISSING_ALL_APP_PACKAGES_SID","globalDaclModified":false,"downgradedToNonAppContainer":false,"processDeviceMapBypassedMountMgr":false,"toolErrors":{"git":"Permission denied reading cwd","java":"WindowsLinkSupport.getRealPath AccessDeniedException \u002B WinNTFileSystem.getNameMax0 IOException","dart":"_Platform.resolvedExecutable null crash (OS error 5)","flutter":"flutter_tools.snapshot canonicalization OS error 5"}},{"id":"p1_flutter_tester_ac_http_ws","scope":"appcontainer","arch":"arm64","status":"PASS","loopbackExemptionUsed":false,"testerArch":"arm64","transport":"127.0.0.1 HTTP/WebSocket same-sandbox"},{"id":"p2_android_compat_emulated_x86_x64","scope":"compat-x86-x64-emulation-non-native","arch":"x86\u002Bx64-emulated-on-arm64","status":"PASS","isArm64Native":false,"nativeArm64Status":"BLOCKED","adbVersion":"37.0.3 (x86 0x014c)","aapt2Version":"36.0.0 (x64 0x8664)","compatUnsignedApkSha256":"338984915003d85d1252e02bd5057b5c84fb673ce14d55444aacf5083aa0e241"}]}

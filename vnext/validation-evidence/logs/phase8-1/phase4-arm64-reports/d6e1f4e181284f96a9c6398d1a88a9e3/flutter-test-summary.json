@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "arch": "arm64",
+  "flutterTesterArch": "arm64",
+  "totalTests": 2,
+  "passedTests": 2,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "wallDurationMs": 4750,
+  "protocolDurationMs": 4080,
+  "reportSha256": "3fe8369cf0ae9cc4596dedd3cbff6d73203b960e8af54d89f790a2fa5ea924e6",
+  "testNames": [
+    "renders FixtureBox label",
+    "pure arithmetic sanity check"
+  ]
+}

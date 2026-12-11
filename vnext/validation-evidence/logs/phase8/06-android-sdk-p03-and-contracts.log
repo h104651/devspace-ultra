@@ -1,0 +1,18 @@
+build-tools_r36_windows.zip len=58699878 sha1=f16ccffd34de8790dede813a6c7d8e2c11a27b50 sha256=aa1095cb14d83e483818a748a2c06faaeb8e601561b06a356a119a1b2ca280d3
+platform-36_r02.zip len=65878410 sha1=2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576 sha256=37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e
+CANON_ANDROID_BUILD_SDK=C:\Users\testuser\AppData\Local\Temp\dsu-phase8-android-b57d3716dd1c44419549ea027416ee7e
+ANDROID_PLATFORM_TOOLS_CONTRACT PASS 19
+ANDROID_APK_CONTRACT PASS 13
+PASS fixed direct snapshot vector and protected seal
+PASS x64 and arm64 PE machine check
+PASS wrong native architecture denied
+PASS changed snapshot denied
+PASS mismatched engine stamp denied
+PASS external package root denied
+PASS package traversal denied
+PASS asset-only package without lib dir accepted
+PASS wrong or extra seal denied
+PASS version output allowlist and path removal
+PASS wrong version, root, or oversized output denied
+FLUTTER_SNAPSHOT_CONTRACT PASS 11
+FLUTTER_PROJECT_PROFILE_CONTRACT PASS 13 assertions
