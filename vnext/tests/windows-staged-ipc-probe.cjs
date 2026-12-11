@@ -98,6 +98,16 @@ async function main() {
   // entire descendant process tree. No AppContainer exemption is requested.
   const stdio=await child(['stdio'],marker);assert.equal(stdio,marker);
   const pipe=await localServer('\\\\.\\pipe\\LOCAL\\DSU-'+crypto.randomBytes(16).toString('hex'),'pipe');
+  const globalPipe=await new Promise(resolve=>{
+    const globalAddress='\\\\.\\pipe\\dsu-global-denied-'+crypto.randomBytes(16).toString('hex');
+    const preExisting=fs.existsSync(globalAddress);
+    const server=net.createServer();
+    let settled=false;
+    const finish=status=>{if(settled)return;settled=true;clearTimeout(timer);resolve({stage:'listen',preExisting,status});};
+    const timer=setTimeout(()=>{try{server.close();}catch{}finish('timeout');},1500);
+    server.once('error',e=>finish(e.code||'error'));
+    server.listen(globalAddress,()=>server.close(()=>finish('unexpected_ok')));
+  });
   const tcp=await localServer({host:'127.0.0.1',port:0,exclusive:true},'tcp');
   // Any successful connection to the known host listener is a hard failure,
   // even if it never returns the marker. A refusal/timeout is observation;
@@ -109,7 +119,7 @@ async function main() {
     socket.setTimeout(2000,()=>{socket.destroy();resolve('timeout')});
   });
   const valid=value=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,64}$/.test(value);
-  assert.ok(valid(pipe.status)&&valid(tcp.status)&&valid(host));
-  console.log('IPC_BOUNDARY_OBSERVATION '+JSON.stringify({schemaVersion:1,arch:process.arch,stdio:'ok',pipe,tcp,host}));
+  assert.ok(valid(pipe.status)&&valid(globalPipe.status)&&valid(tcp.status)&&valid(host));
+  console.log('IPC_BOUNDARY_OBSERVATION '+JSON.stringify({schemaVersion:1,arch:process.arch,stdio:'ok',pipe,globalPipe,tcp,host}));
 }
 main().catch(e=>{console.error('IPC_BOUNDARY_FAILED',e.code||e.message);process.exitCode=1});

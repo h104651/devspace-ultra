@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "runId": "d6e1f4e181284f96a9c6398d1a88a9e3",
+  "scope": "appcontainer",
+  "acceptanceMode": "local-arm64",
+  "arch": "arm64",
+  "overallStatus": "BLOCKED",
+  "counts": {
+    "PASS": 7,
+    "FAIL": 0,
+    "BLOCKED": 7
+  },
+  "items": [
+    {
+      "id": "ac_dotnet_root_non_leakage",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "hostDotnetRootConfigured": true
+    },
+    {
+      "id": "ac_core_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "ac_git_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "version": "git version 2.54.0.windows.1"
+    },
+    {
+      "id": "ac_git_worktree",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "ac_node_npm",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "npmVersion": "10.9.8"
+    },
+    {
+      "id": "ac_python_pytest",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "pythonVersion": "Python 3.13.17"
+    },
+    {
+      "id": "ac_java_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "jdkVersion": "Java 21.0.11"
+    },
+    {
+      "id": "ac_android_platform_tools",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x86"
+    },
+    {
+      "id": "ac_gradle_test",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED",
+      "driveRootListDenied": true,
+      "dosCanonicalizationError": "EPERM"
+    },
+    {
+      "id": "ac_android_apk",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "BLOCKED_AAPT2_ARCHITECTURE",
+      "aapt2Arch": "x64"
+    },
+    {
+      "id": "ac_ipc_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "schemaVersion": 1,
+      "stdio": "ok",
+      "pipe": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "globalPipe": {
+        "stage": "listen",
+        "preExisting": false,
+        "status": "EADDRINUSE"
+      },
+      "tcp": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "host": "ETIMEDOUT"
+    },
+    {
+      "id": "ac_dart",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED",
+      "versionWorks": true,
+      "dosCanonicalizationError": "EPERM"
+    },
+    {
+      "id": "ac_flutter_test_profile",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED"
+    },
+    {
+      "id": "ac_flutter_snapshot",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED",
+      "dosCanonicalizationError": "EPERM",
+      "globalPipeError": "EADDRINUSE"
+    }
+  ]
+}

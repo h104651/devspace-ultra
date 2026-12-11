@@ -3,9 +3,26 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { TaskExecutor } = require('../dist/local-agent/task-executor');
 const { PACKAGE_NAME_RE, assertAuthorizedAcceptanceEnv } = require('./acceptance-environment.cjs');
+const {
+  classifyGradleOutcome,
+  classifyDartPubOutcome,
+  classifyDartAnalyzeOutcome,
+  classifyFlutterDiagnosticOutcome,
+} = require('./windows-blocked-classification.cjs');
 async function main() {
   const acceptanceMode = assertAuthorizedAcceptanceEnv();
   let appContainerDosPathAvailable = true;
+  const acSecurityProbes = {
+    dosCanonicalizationError: 'unknown',
+    driveRootListDenied: false,
+    jdkWriteDenied: false,
+    gradleSdkWriteDenied: false,
+    localPipeAllowed: false,
+    globalPipeDenied: false,
+    globalPipeError: 'unknown',
+    dartSdkWriteDenied: false,
+    flutterSdkWriteDenied: false,
+  };
   const reportItems = [];
   const recordItem = (id, status, detail = {}) => {
     reportItems.push({ id, scope: 'appcontainer', arch: process.arch, status, ...detail });
@@ -183,6 +200,7 @@ async function main() {
   console.log('APPCONTAINER_PATH_API_PROBE',process.arch,pathProbe.stdout.trim());
   const pathReport=JSON.parse(pathProbe.stdout);
   assert.equal(pathReport.cwdReadable,true);
+  acSecurityProbes.dosCanonicalizationError=pathReport.nativeRealpath;
   if(acceptanceMode==='github-hosted') {
     assert.equal(pathReport.nativeRealpath,'ok','Native DOS path resolution remains unavailable');
   } else {
@@ -192,13 +210,12 @@ async function main() {
       console.log('APPCONTAINER_DOS_CANONICALIZATION BLOCKED_WITHOUT_GLOBAL_LEASE (not PASS)',process.arch,pathReport.nativeRealpath);
     }
   }
-  if(process.arch==='x64'||acceptanceMode==='local-arm64') {
-    // The namespace boundary must never grant drive-root listing.
-    const rootDenial=await originalRun(path.join(root,'tool','node.exe'),
-      ['-e',"const fs=require('fs'),path=require('path');try{fs.readdirSync(path.parse(process.cwd()).root);process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DRIVE_ROOT_LIST_DENIED')}"],
-      policy.root,undefined,()=>{},10000,undefined,true);
-    assert.match(rootDenial.stdout,/DRIVE_ROOT_LIST_DENIED/);
-  }
+  // The namespace boundary must never grant drive-root listing.
+  const rootDenial=await originalRun(path.join(root,'tool','node.exe'),
+    ['-e',"const fs=require('fs'),path=require('path');try{fs.readdirSync(path.parse(process.cwd()).root);process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('DRIVE_ROOT_LIST_DENIED',e.code)}"],
+    policy.root,undefined,()=>{},10000,undefined,true);
+  assert.match(rootDenial.stdout,/DRIVE_ROOT_LIST_DENIED/);
+  acSecurityProbes.driveRootListDenied=true;
   const version=await actual.runStagedGitCandidate(executable,['--version'],policy.root,10000);
   assert.match(version,/^git version /);
   recordItem('ac_git_version', 'PASS', { version: version.trim() });
@@ -600,7 +617,7 @@ async function main() {
     }
     assert.ok(registered?.supportsArtifactTransfer&&registered.executionPolicyRevision,'Agent must negotiate staged transfer');
     const token=gateway.authManager.generateToken('native-artifact-client','client',['mcp:access','tasks:submit','tasks:read','local:execute:test','local:execute:build']).token;
-    async function submitProfile(profileId,expectBlockedPattern) {
+    async function submitProfile(profileId, allowBlockedClassifier) {
     activeProfile=profileId;
     const output=approvedArtifacts[profileId][0];
     assert.equal(fs.existsSync(path.join(workspace,output)),false,'Output must not exist before submission');
@@ -616,15 +633,34 @@ async function main() {
     assert.equal(task.task.metadata.stagedAdmission.actorId,'native-artifact-client');
     const completed=await gateway.taskStore.waitForTask(task.taskId,{timeoutMs:profileId==='gradle_test'?180000:30000});
     assert.equal(completed.timedOut,false);
-    if(expectBlockedPattern) {
-      assert.equal(completed.task.status,'failed',JSON.stringify(completed.task));
-      assert.equal(completed.task.error?.code,'LOCAL_PROCESS_FAILED');
+    const ackDeadline=Date.now()+5000;
+    while(agent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
+    assert.equal(agent.hasInFlightTasks(),false,'Agent terminal ACK and cleanup must complete');
+    if(allowBlockedClassifier && completed.task.status==='failed') {
       assert.equal(lastProfileDiagnostics.profile,profileId);
-      assert.match(lastProfileDiagnostics.output,expectBlockedPattern,'Expected proven native AppContainer boundary diagnostic');
       assert.equal(fs.existsSync(path.join(workspace,output)),false,'Blocked profile must not publish output');
-      assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
+      assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),true,'Failed staged profile must quarantine writer fence');
       assert.deepEqual(fs.readdirSync(spoolRoot),[]);
-      return;
+      const replayRes=await fetch('http://127.0.0.1:'+gateway.httpServer.address().port+'/mcp',{
+        method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+        body:JSON.stringify({jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'local_staged_toolchain',
+          arguments:{targetDeviceId:dev.deviceId,clientRequestId:'native-artifact-fence-check-'+profileId,projectId:'fixture',profileId}}})
+      });
+      const replaySub=await replayRes.json();
+      assert.equal(replayRes.status,200,JSON.stringify(replaySub));
+      const replayTask=JSON.parse(replaySub.result.content[0].text);
+      const replayDone=await gateway.taskStore.waitForTask(replayTask.taskId,{timeoutMs:10000});
+      assert.equal(replayDone.timedOut,false);
+      assert.equal(replayDone.task.status,'failed');
+      assert.equal(replayDone.task.error?.code,'GIT_MUTATION_FENCE_HELD');
+      const replayAckDeadline=Date.now()+5000;
+      while(agent.hasInFlightTasks()&&Date.now()<replayAckDeadline)await new Promise(resolve=>setTimeout(resolve,25));
+      assert.equal(agent.hasInFlightTasks(),false,'Fence rejection replay must drain');
+      return allowBlockedClassifier({
+        status: completed.task.status,
+        errorCode: completed.task.error?.code,
+        diagnostics: lastProfileDiagnostics.output,
+      });
     }
     assert.equal(completed.task.status,'succeeded',JSON.stringify(completed.task.error));
     assert.equal(completed.task.artifacts.length,1);
@@ -648,11 +684,9 @@ async function main() {
     assert.equal(completed.task.attempts.length,1);
     assert.equal(completed.task.result.artifactReceipt.attemptId,completed.task.attempts[0].id);
     assert.equal(fs.existsSync(path.join(fenceRoot,'git-mutation.lock')),false);
-    const ackDeadline=Date.now()+5000;
-    while(agent.hasInFlightTasks()&&Date.now()<ackDeadline)await new Promise(resolve=>setTimeout(resolve,25));
-    assert.equal(agent.hasInFlightTasks(),false,'Agent terminal ACK and cleanup must complete');
     assert.deepEqual(fs.readdirSync(spoolRoot),[]);
     console.log('STAGED_REAL_PROFILE_MCP_ARTIFACT PASS',profileId,process.arch);
+    return { status: 'PASS' };
     }
     await submitProfile('node_version');
     console.log('STAGED_TOOLCHAIN_NATIVE_MCP_AGENT PASS',process.arch);
@@ -669,12 +703,20 @@ async function main() {
     console.log('PHASE4_REAL_PYTHON_PYTEST_MCP PASS',process.arch,py.version);
     recordItem('ac_python_pytest', 'PASS', { pythonVersion: py.version });
     await submitProfile('java_version');
-    // Independently verify that the same package cannot modify the staged JDK.
+    // Independently verify that the same package cannot modify the staged JDK or Gradle SDK.
     const writeProbe=await toolchainExecutor.runStagedToolchainCandidate(tool,['-e',
       "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'denied',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('JDK_WRITE_DENIED')}",
       path.join(jdk.destination,'java-write-denied.txt')],workspace,10000,context);
     assert.match(writeProbe.stdout,/JDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(jdk.destination,'java-write-denied.txt')),false);
+    acSecurityProbes.jdkWriteDenied=true;
+    const gradleSdkDir=canon(path.join(offline,'sdk','gradle'));
+    const gradleWriteProbe=await toolchainExecutor.runStagedToolchainCandidate(tool,['-e',
+      "const fs=require('node:fs');try{fs.writeFileSync(process.argv[1],'denied',{flag:'wx'});process.exitCode=9}catch(e){if(!['EACCES','EPERM'].includes(e.code))throw e;console.log('GRADLE_SDK_WRITE_DENIED')}",
+      path.join(gradleSdkDir,'gradle-write-denied.txt')],workspace,10000,context);
+    assert.match(gradleWriteProbe.stdout,/GRADLE_SDK_WRITE_DENIED/);
+    assert.equal(fs.existsSync(path.join(gradleSdkDir,'gradle-write-denied.txt')),false);
+    acSecurityProbes.gradleSdkWriteDenied=true;
     console.log('PHASE4_REAL_JAVA_VERSION_MCP PASS',process.arch);
     recordItem('ac_java_version', 'PASS', { jdkVersion: jdk.expected.trim() });
     if(android.status==='native') {
@@ -685,17 +727,14 @@ async function main() {
       console.log('PHASE4_ANDROID_PLATFORM_TOOLS',android.status,'(not PASS)',android.architecture||android.arch,process.arch);
       recordItem('ac_android_platform_tools', 'BLOCKED', { reason: android.status, binaryArch: android.architecture || android.arch });
     }
-    if(appContainerDosPathAvailable) {
-      // OpenJDK 21 java.io.File.createTempFile calls WinNTFileSystem.getNameMax0 ->
-      // GetVolumeInformationW("C:\") which fails with win32_err=5 inside AppContainer
-      // when C:\ drive-root access is withheld (GradleUserHomeServices.createVirtualFileSystem).
-      await submitProfile('gradle_test',/BuildLifecycleAwareVirtualFileSystem|GenericFileSystem|java\.io\.IOException|Gradle could not start your build/);
-      console.log('PHASE4_APPCONTAINER_GRADLE_TEST BLOCKED_VOLUME_INFO_ACCESS_DENIED (not PASS)',process.arch);
-      recordItem('ac_gradle_test', 'BLOCKED', { reason: 'GRADLE_APPCONTAINER_VOLUME_INFO_ACCESS_DENIED' });
+    const gradleOutcome=await submitProfile('gradle_test',({status,errorCode,diagnostics})=>
+      classifyGradleOutcome({status,errorCode,diagnostics,appContainerDosPathAvailable,probes:acSecurityProbes}));
+    if(gradleOutcome.status==='PASS') {
+      console.log('PHASE4_REAL_GRADLE_TEST_MCP PASS',process.arch);
+      recordItem('ac_gradle_test','PASS');
     } else {
-      await assert.rejects(()=>toolchainExecutor.runStagedToolchainCandidate(gradle.wrapper,['--offline','--no-daemon','test'],workspace,120000,{root:offline,toolDirectories:[jdk.toolDirectory]}));
-      console.log('PHASE4_APPCONTAINER_GRADLE_TEST BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
-      recordItem('ac_gradle_test', 'BLOCKED', { reason: 'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED' });
+      console.log('PHASE4_APPCONTAINER_GRADLE_TEST',gradleOutcome.reason,'(not PASS)',process.arch);
+      recordItem('ac_gradle_test','BLOCKED',{reason:gradleOutcome.reason,driveRootListDenied:acSecurityProbes.driveRootListDenied,dosCanonicalizationError:acSecurityProbes.dosCanonicalizationError});
     }
   } finally {
     activeProfile=undefined;
@@ -728,10 +767,18 @@ async function main() {
     const observation=JSON.parse(matches[0].slice('IPC_BOUNDARY_OBSERVATION '.length));
     assert.equal(observation.arch,process.arch);assert.equal(observation.stdio,'ok');
     assert.equal(observation.schemaVersion,1);
-    for(const field of ['pipe','tcp']){
+    for(const field of ['pipe','globalPipe','tcp']){
       assert.ok(['listen','connect'].includes(observation[field].stage));
       assert.match(observation[field].status,/^[a-zA-Z0-9_-]{1,64}$/);
     }
+    assert.equal(observation.globalPipe.stage,'listen');
+    assert.equal(observation.globalPipe.preExisting,false);
+    // Note: libuv uv_pipe_bind passes FILE_FLAG_FIRST_PIPE_INSTANCE and maps ERROR_ACCESS_DENIED (5) to EADDRINUSE.
+    assert.ok(['EACCES','EPERM','EADDRINUSE'].includes(observation.globalPipe.status),
+      'Global named pipe namespace must be denied inside AppContainer: '+JSON.stringify(observation.globalPipe));
+    acSecurityProbes.localPipeAllowed=observation.pipe.status==='ok';
+    acSecurityProbes.globalPipeDenied=observation.globalPipe.preExisting===false&&['EACCES','EPERM','EADDRINUSE'].includes(observation.globalPipe.status);
+    acSecurityProbes.globalPipeError=observation.globalPipe.status;
     assert.match(observation.host,/^[a-zA-Z0-9_-]{1,64}$/);
     // A same-package transport observation is not Flutter/Gradle acceptance.
     console.log('PHASE4_NATIVE_IPC_OBSERVATION',JSON.stringify(observation));
@@ -750,13 +797,21 @@ async function main() {
         workingRelativePath:'dart-fixture',allowDependencyMutation:true},approvedArtifacts:{dart_pub_get_offline:['dart-fixture/pubspec.lock']}};
     const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
     const originalDartRun=executor.executeProcessWithoutShell.bind(executor);
+    let lastDartOutcome={exitCode:null,errorCode:null,output:''};
     executor.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
       const diagnostics=[];let size=0;
-      try{return await originalDartRun(exe,args,cwd,extra,line=>{
-        if(size<4096){const part=String(line).slice(0,4096-size);diagnostics.push(part.split(root).join('<FIXTURE_ROOT>'));size+=part.length;}
-        onLog(line);
-      },timeout,signal,stdoutOnly,stagedContext);}
-      catch(error){console.error('STAGED_DART_NATIVE_DIAGNOSTICS',diagnostics.join('\n'));throw error;}
+      try{
+        const res=await originalDartRun(exe,args,cwd,extra,line=>{
+          if(size<4096){const part=String(line).slice(0,4096-size);diagnostics.push(part.split(root).join('<FIXTURE_ROOT>'));size+=part.length;}
+          onLog(line);
+        },timeout,signal,stdoutOnly,stagedContext);
+        lastDartOutcome={exitCode:res.exitCode,errorCode:null,output:diagnostics.join('\n')};
+        return res;
+      } catch(error){
+        lastDartOutcome={exitCode:error?.exitCode??null,errorCode:error?.code||null,output:diagnostics.join('\n')};
+        console.error('STAGED_DART_NATIVE_DIAGNOSTICS',lastDartOutcome.output);
+        throw error;
+      }
     };
     // Negative write test: use the already staged native Node probe, not
     // user-controlled Dart code or a host-side permission simulation.
@@ -766,32 +821,59 @@ async function main() {
       path.join(dart.destination,'write-denied.txt')],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
     assert.match(denied.stdout,/DART_SDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(dart.destination,'write-denied.txt')),false);
-    if(!appContainerDosPathAvailable) {
-      const dartVer=await executor.runStagedToolchainCandidate(dart.dart,['--version'],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
-      assert.equal(dartVer.exitCode,0);
-      assert.match(dartVer.stdout+dartVer.stderr,/3\.11\.5/);
-      await assert.rejects(()=>executor.runStagedToolchainCandidate(dart.dart,['pub','get','--offline'],dart.workdir,15000,{root:offline,toolDirectories:[dart.toolDirectory]}),/Failed|exit/i);
+    acSecurityProbes.dartSdkWriteDenied=true;
+    const dartVer=await executor.runStagedToolchainCandidate(dart.dart,['--version'],dart.workdir,10000,{root:offline,toolDirectories:[dart.toolDirectory]});
+    assert.equal(dartVer.exitCode,0);
+    assert.match(dartVer.stdout+dartVer.stderr,/3\.11\.5/);
+    const run=profileId=>executeStagedToolchainProfile({projectId:'dart-fixture',profileId},policy,executor);
+    let pub;
+    try {
+      pub=await run('dart_pub_get_offline');
+    } catch(error) {
       assert.equal(fs.existsSync(path.join(dart.workdir,'pubspec.lock')),false);
-      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
-      console.log('PHASE4_APPCONTAINER_DART BLOCKED_DOS_CANONICALIZATION (not PASS)',process.arch);
-      recordItem('ac_dart','BLOCKED',{reason:'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED',versionWorks:true});
+      assert.equal(fs.existsSync(path.join(dart.workdir,'.dart_tool','package_config.json')),false);
+      assert.deepEqual(fs.readdirSync(spool),[]);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Failed dart_pub_get_offline must quarantine writer fence');
+      await assert.rejects(()=>run('dart_pub_get_offline'),/GIT_MUTATION_FENCE_HELD/);
+      const pubClassified=classifyDartPubOutcome({
+        status:'failed',
+        errorCode:error?.code||lastDartOutcome.errorCode,
+        diagnostics:lastDartOutcome.output,
+        appContainerDosPathAvailable,
+        probes:acSecurityProbes,
+      });
+      console.log('PHASE4_APPCONTAINER_DART',pubClassified.reason,'(not PASS)',process.arch);
+      recordItem('ac_dart','BLOCKED',{reason:pubClassified.reason,versionWorks:true,dosCanonicalizationError:acSecurityProbes.dosCanonicalizationError});
       return;
     }
-    const run=profileId=>executeStagedToolchainProfile({projectId:'dart-fixture',profileId},policy,executor);
-    const pub=await run('dart_pub_get_offline');
     assert.equal(pub.exitCode,0);assert.equal(pub.artifacts.length,1);
     const exported=readPublishedStagedArtifact(canon(spool),pub.artifactReceipt,0);
     const lock=dart.verifyPub(exported);
+    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
     const format=await run('dart_format_check');
     assert.equal(format.exitCode,0);assert.match(format.stdout,/0 changed/);
-    // Dart analyze spawns analysis_server via Dart VM Process.start (runtime/bin/process_win.cc)
-    // which hardcodes CreateNamedPipeW("\\.\Pipe\dart...") in the global pipe namespace (win32_err=5).
-    await assert.rejects(()=>run('dart_analyze'),/Process failed with exit code 1.*Analyzing dart-fixture/s);
-    dart.verifyUnchanged(lock);
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
-    console.log('PHASE4_REAL_DART_OFFLINE_PUB_FORMAT PASS',process.arch);
-    console.log('PHASE4_APPCONTAINER_DART_ANALYZE BLOCKED_GLOBAL_NAMED_PIPE (not PASS)',process.arch);
-    recordItem('ac_dart','BLOCKED',{reason:'DART_ANALYZE_GLOBAL_NAMED_PIPE_DENIED',pubGetOfflineWorks:true,formatCheckWorks:true});
+    try {
+      const analyzed=await run('dart_analyze');
+      assert.equal(analyzed.exitCode,0);
+      dart.verifyUnchanged(lock);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+      console.log('PHASE4_REAL_DART_OFFLINE_PUB_FORMAT_ANALYZE PASS',process.arch);
+      recordItem('ac_dart','PASS',{versionWorks:true,pubGetOfflineWorks:true,formatCheckWorks:true,analyzeWorks:true});
+    } catch(error) {
+      dart.verifyUnchanged(lock);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Failed dart_analyze must quarantine writer fence');
+      await assert.rejects(()=>run('dart_analyze'),/GIT_MUTATION_FENCE_HELD/);
+      const analyzeClassified=classifyDartAnalyzeOutcome({
+        status:'failed',
+        errorCode:error?.code||lastDartOutcome.errorCode,
+        diagnostics:lastDartOutcome.output,
+        probes:acSecurityProbes,
+      });
+      console.log('PHASE4_REAL_DART_OFFLINE_PUB_FORMAT PASS',process.arch);
+      console.log('PHASE4_APPCONTAINER_DART_ANALYZE',analyzeClassified.reason,'(not PASS)',process.arch);
+      recordItem('ac_dart','BLOCKED',{reason:analyzeClassified.reason,pubGetOfflineWorks:true,formatCheckWorks:true,globalPipeError:acSecurityProbes.globalPipeError});
+    }
   });
   await verify('STAGED_FLUTTER_REAL_VERSION',async()=>{
     assert.ok(['x64','arm64'].includes(process.arch));
@@ -805,13 +887,21 @@ async function main() {
     const gitDirectory=canon(path.join(offline,'tools','git-dist',prefix,'bin'));
     const flutterExecutor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
     const originalFlutterRun=flutterExecutor.executeProcessWithoutShell.bind(flutterExecutor);
+    let lastFlutterOutcome={exitCode:null,errorCode:null,output:''};
     flutterExecutor.executeProcessWithoutShell=async(exe,args,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
       const diagnostics=[];let size=0;
-      try{return await originalFlutterRun(exe,args,cwd,extra,line=>{
-        if(size<4096){const part=String(line).slice(0,4096-size);diagnostics.push(part.split(root).join('<FIXTURE_ROOT>'));size+=part.length;}
-        onLog(line);
-      },timeout,signal,stdoutOnly,stagedContext);}
-      catch(error){console.error('STAGED_FLUTTER_NATIVE_DIAGNOSTICS',diagnostics.join('\n'));throw error;}
+      try{
+        const res=await originalFlutterRun(exe,args,cwd,extra,line=>{
+          if(size<4096){const part=String(line).slice(0,4096-size);diagnostics.push(part.split(root).join('<FIXTURE_ROOT>'));size+=part.length;}
+          onLog(line);
+        },timeout,signal,stdoutOnly,stagedContext);
+        lastFlutterOutcome={exitCode:res.exitCode,errorCode:null,output:diagnostics.join('\n')};
+        return res;
+      } catch(error){
+        lastFlutterOutcome={exitCode:error?.exitCode??null,errorCode:error?.code||null,output:diagnostics.join('\n')};
+        console.error('STAGED_FLUTTER_NATIVE_DIAGNOSTICS',lastFlutterOutcome.output);
+        throw error;
+      }
     };
     const node=canon(path.join(offline,'tools','node.exe'));
     const denied=await flutterExecutor.runStagedToolchainCandidate(node,['-e',
@@ -819,25 +909,37 @@ async function main() {
       path.join(plan.sdk,'bin','cache','unauthorized.txt')],canon(path.join(offline,'work')),10000,{root:offline,toolDirectories:[gitDirectory]});
     assert.match(denied.stdout,/FLUTTER_SDK_WRITE_DENIED/);
     assert.equal(fs.existsSync(path.join(plan.sdk,'bin','cache','unauthorized.txt')),false);
+    acSecurityProbes.flutterSdkWriteDenied=true;
     const policy={root:offline,protectedFenceDirectory:canon(fence),toolDirectories:[gitDirectory],seal:plan.seal,allowDependencyMutation:true};
     await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_pub_get_offline',{...policy,allowDependencyMutation:false},flutterExecutor),/MUTATION_DENIED/);
     await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED/);
     console.log('PHASE4_FLUTTER_TEST BLOCKED_PREPARED_SANDBOX (not PASS)');
     recordItem('ac_flutter_test_profile','BLOCKED',{reason:appContainerDosPathAvailable?'FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED':'P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED'});
-    // Clean AppContainer blocks Dart _Platform.resolvedExecutable (!appContainerDosPathAvailable),
-    // and even with DOS path lease, flutter --version --machine calls Process.runSync('git') via global
-    // \\.\Pipe\dart... (win32_err=5) and writes into the read-only SDK directory.
-    await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
-      toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/Process failed|FLUTTER_PREPARED_RESULT_UNCERTAIN/);
-    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Uncertain Flutter child must quarantine writer fence');
-    await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
-      toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/GIT_MUTATION_FENCE_HELD/);
-    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
-    const flutterBlockReason=appContainerDosPathAvailable
-      ?'FLUTTER_APPCONTAINER_NAMED_PIPE_AND_CACHE_WRITE_DENIED'
-      :'P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED';
-    console.log('PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED (not PASS)',process.arch,flutterBlockReason);
-    recordItem('ac_flutter_snapshot','BLOCKED',{reason:flutterBlockReason});
+    try {
+      const diag=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+        toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor);
+      assert.equal(diag.exitCode,0);
+      assert.equal(diag.diagnostic.frameworkVersion,P.flutterVersion);
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+      assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+      console.log('PHASE4_REAL_FLUTTER_SNAPSHOT PASS',process.arch,diag.diagnostic.frameworkVersion);
+      recordItem('ac_flutter_snapshot','PASS',{flutterVersion:diag.diagnostic.frameworkVersion,dartSdkVersion:diag.diagnostic.dartSdkVersion});
+    } catch(error) {
+      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Uncertain Flutter child must quarantine writer fence');
+      await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+        toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor),/GIT_MUTATION_FENCE_HELD/);
+      assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+      const flutterClassified=classifyFlutterDiagnosticOutcome({
+        status:'failed',
+        errorCode:error?.code||lastFlutterOutcome.errorCode,
+        thrownMessage:error?.message,
+        diagnostics:lastFlutterOutcome.output,
+        appContainerDosPathAvailable,
+        probes:acSecurityProbes,
+      });
+      console.log('PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED (not PASS)',process.arch,flutterClassified.reason);
+      recordItem('ac_flutter_snapshot','BLOCKED',{reason:flutterClassified.reason,dosCanonicalizationError:acSecurityProbes.dosCanonicalizationError,globalPipeError:acSecurityProbes.globalPipeError});
+    }
   });
   for(const failedLabel of failures) {
     recordItem('ac_failed_'+failedLabel.toLowerCase(),'FAIL',{label:failedLabel});

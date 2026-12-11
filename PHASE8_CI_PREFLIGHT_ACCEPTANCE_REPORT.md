@@ -64,3 +64,31 @@ The local host is **Windows 11 ARM64 (`28000`) with Node `v22.23.2` only**. The 
    - Both Node 22 and 24 `macos-latest` jobs were cancelled during runner acquisition in Root CI `48508300704` (`BlobNotFound`), and no macOS host is available locally.
 4. **Linux (`ubuntu-latest`)**:
    - `verify-vnext` on Linux passed in prior CI (`48508300690`), but re-verification after this commit on `ubuntu-latest` (`git diff --exit-code -- dist` & `bash -n install.sh`) requires a Linux runner.
+
+---
+
+## 4. Phase 8.1 Closure Gate Remediation (F01 & F02)
+
+### F01 — Evidence Integrity Reconciliation
+
+- **Root Cause**: `vnext/validation-evidence/logs/phase8/` previously lacked a `.gitattributes` `-text` rule while Windows `core.autocrlf=true` converted CRLF to LF on `git add` in base commit `8373943abc2430a10c8c3c0b3d3c4276fd540e70`.
+  - The 14 pure-LF files matched `evidence-sha256.txt` in `8373943` Git blobs, though `core.autocrlf=true` altered them on Windows checkouts.
+  - `phase4-local-arm64-acceptance-summary.json` (7,810 B, 281 CRLF lines) matched `79b12f58faab116c719ab8ec5695dd9fb1dbb4a3bb009a63046ce42a4389a65b` after LF→CRLF conversion (`8373943` blob `4985ed8b61071c35c5b39ac5c613a4aaae5f79691de0fec92c3b0e0acf923f87`, 7,529 B).
+  - `p0-appcontainer-dos-canonicalization-rca.txt` (8,093 B, 185 CRLF + 26 LF lines -> `b29f80ef29f429dc0d5475c996e3361f7ff9be52c99b83518fe02fa545e4ab95`) and `p0-p1-p2-probes-report.json` (1,693 B, 49 CRLF + 1 LF line -> `ea831969c0d1d598dfea2ba3f7ff9aaac504d0270ac266be9835564f1bc92cd6`) had mixed line endings from Windows child stdout + PowerShell/.NET writers, so neither `8373943` LF blobs (`359cf5317d3e78a652bcd3e0e6a6855dd6aa6fa66aabd5e223b87b6edb389221`, `49ee7e2da99bd7b35adc500d295b8ded72767df4a22a027530e943bfa1d66efc`) nor all-CRLF checkouts reproduced the original SHA-256. For **all 17** files, normalizing original CRLF→LF equals the `8373943` Git blob byte-for-byte (`non-EOL content diff = 0`).
+- **Remediation**:
+  - Kept `vnext/validation-evidence/logs/phase8/evidence-sha256.txt` unchanged (no hash edits to mask content differences).
+  - Added `vnext/validation-evidence/logs/phase8/.gitattributes` (`*.log -text`, `*.txt -text`, `*.json -text`, `*.ndjson -text`) and restored the exact original raw bytes of all 17 files so both disk and Git blobs match `evidence-sha256.txt` across platforms.
+  - Added `vnext/validation-evidence/logs/phase8/evidence-integrity-manifest.json` explicitly distinguishing original raw SHA-256, Base `8373943` Git blob SHA-256, `core.autocrlf=true` checkout SHA-256, and EOL reconciliation counts.
+  - Added standalone verification test `vnext/tests/phase8-evidence-integrity.test.cjs` (`PHASE8_EVIDENCE_INTEGRITY PASS disk=17 git=17 baseReconciled=17`).
+
+### F02 — Strict `BLOCKED` Classification & Negative AppContainer Probes
+
+- **Remediation**:
+  - Extracted strict classifiers into `vnext/tests/windows-blocked-classification.cjs` (`classifyGradleOutcome`, `classifyDartPubOutcome`, `classifyDartAnalyzeOutcome`, `classifyFlutterDiagnosticOutcome`), requiring **both** same-environment negative AppContainer probes (`DRIVE_ROOT_LIST_DENIED`, `DOS canonicalization EPERM/EACCES` when `!appContainerDosPathAvailable`, `global named pipe \\.\pipe\*` denial verified alongside `\\.\pipe\LOCAL\*` success in `vnext/tests/windows-staged-ipc-probe.cjs`, and SDK read-only write denial) **and** specific boundary error evidence in captured stdout/stderr diagnostics.
+  - Rejected generic `Process failed`, bare `java.io.IOException`, bare `Gradle could not start your build`, bare `Analyzing dart-fixture...`, `FLUTTER_PREPARED_RESULT_UNCERTAIN` without specific boundary error, and `LOCAL_PROCESS_TREE_UNCERTAIN` (all must **FAIL**).
+  - Unified `gradle_test` and `dart_pub_get_offline` / `dart_analyze` / `flutter_tools.snapshot` under full fence quarantine/replay (`GIT_MUTATION_FENCE_HELD`), spool emptiness, output absence, process drain, and SDK seal checks on failure, while preserving original `PASS` verification assertions if any toolchain succeeds.
+- **Targeted Verification (Post-F01/F02; 803 full suite not re-run per scope)**:
+  - `node vnext/tests/phase8-evidence-integrity.test.cjs`: **PASS** (`disk=17 git=17 baseReconciled=17`)
+  - `node vnext/tests/windows-blocked-classification.test.cjs`: **PASS** (positive, localized zh-TW/en-US, negative generic-message rejections, and missing-probe rejections)
+  - `vnext/scripts/windows/run-phase4-local-acceptance.ps1` (ARM64 Build `28000`, `runId=d6e1f4e181284f96a9c6398d1a88a9e3`): **PASS=22, FAIL=0, BLOCKED=10** (`overallStatus: BLOCKED`; archived under `vnext/validation-evidence/logs/phase8-1/` with `.gitattributes -text` and `evidence-sha256.txt`).
+  - Native Windows `x64` (`windows-latest`), `macos-latest`, and Node `24.x`/`26.x` remain deferred for the next centralized CI pass.
