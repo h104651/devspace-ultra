@@ -1,0 +1,373 @@
+name: Phase 8 isolated native diagnostics
+on:
+  push:
+    branches:
+      - 'validation/phase8-native-diagnostic-r4'
+permissions:
+  contents: read
+jobs:
+  verify-windows-runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            arch: x64
+          - os: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    defaults:
+      run:
+        working-directory: vnext
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.x'
+          architecture: ${{ matrix.arch }}
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: TypeScript build
+        run: npm run build
+      - name: Verify native Node architecture (no emulation)
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: node -e "if(process.arch!==process.env.EXPECTED_ARCH) throw new Error('Expected native Node architecture'); console.log(process.arch)"
+      - name: Compiled Windows runner smoke
+        run: node tests/windows-runner-smoke.cjs
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify native .NET architecture
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $info = dotnet --info | Out-String
+          Write-Host $info
+          $pattern = '(?im)^\s*Architecture:\s*' + [regex]::Escape($env:EXPECTED_ARCH) + '\s*$'
+          if ($info -notmatch $pattern) { throw 'Expected native .NET host architecture' }
+      - name: Native Windows Job Object process-tree fixture
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $output = dotnet run --project tests/windows-job-fixture/WindowsJobFixture.csproj --configuration Release
+          $code = $LASTEXITCODE
+          $output | Write-Host
+          if ($code -ne 0 -or ($output -join "`n") -notmatch ('architecture=' + $env:EXPECTED_ARCH)) { throw 'Native Job Object fixture or architecture failed' }
+      - name: Build native Windows runner candidate
+        timeout-minutes: 3
+        run: dotnet build native/windows-job-runner/WindowsJobRunner.csproj --configuration Release
+      - name: Native runner integration (deadline, cancel, descendant drain)
+        timeout-minutes: 3
+        run: node tests/windows-job-runner-smoke.cjs native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+      - name: Prepare native Python and pinned pytest fixture on trusted host
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $python = (& python -I -c "import sys; print(sys.executable)").Trim()
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) { throw 'Native Python unavailable' }
+          $bytes = [System.IO.File]::ReadAllBytes($python)
+          if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d) { throw 'Python PE header missing' }
+          $pe = [BitConverter]::ToInt32($bytes,0x3c)
+          $machine = if ($env:EXPECTED_ARCH -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          if ($pe -lt 0 -or $pe -gt ($bytes.Length-6) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550 -or [BitConverter]::ToUInt16($bytes,$pe+4) -ne $machine) { throw 'Native Python architecture mismatch' }
+          $packages = Join-Path $env:RUNNER_TEMP ('dsu-pytest-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $packages -ErrorAction Stop | Out-Null
+          & $python -I -m pip --isolated --disable-pip-version-check --no-input --no-cache-dir install --only-binary=:all: --no-deps --target "$packages" pytest==8.4.2 pluggy==1.6.0 packaging==25.0 iniconfig==2.1.0 pygments==2.19.2 colorama==0.4.6
+          if ($LASTEXITCODE -ne 0) { throw 'Trusted host pytest fixture provisioning failed' }
+          $version = (& $python --version).Trim()
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^Python 3\.13\.[0-9]+$') { throw 'Unexpected Python version' }
+          "DSU_FIXTURE_PYTHON_EXE=$python" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DSU_FIXTURE_PYTHON_PACKAGES=$packages" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DSU_FIXTURE_PYTHON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_NATIVE_PYTHON_PROVISIONED $env:EXPECTED_ARCH $version"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: '21.0.11'
+          architecture: ${{ matrix.arch }}
+          overwrite-settings: false
+      - name: Record pinned native JDK fixture root
+        shell: pwsh
+        run: |
+          if (-not $env:JAVA_HOME -or -not (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf)) { throw 'Pinned JDK unavailable' }
+          "DSU_FIXTURE_JAVA_HOME=$env:JAVA_HOME" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare pinned Gradle Wrapper distribution on trusted host
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-gradle-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $zip = Join-Path $root 'gradle-9.9.3-bin.zip'
+          $jar = Join-Path $root 'gradle-wrapper.jar'
+          $bat = Join-Path $root 'gradlew.bat'
+          Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-9.9.3-bin.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79694cd2b1e4b') { throw 'Gradle ZIP checksum mismatch' }
+          $upstream = 'https://raw.githubusercontent.com/gradle/gradle/0dd6ee0b627383856db81ba6635c3fc6718160ce'
+          Invoke-WebRequest -Uri "$upstream/gradle/wrapper/gradle-wrapper.jar" -OutFile $jar
+          if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne '621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8') { throw 'Gradle wrapper checksum mismatch' }
+          Invoke-WebRequest -Uri "$upstream/gradlew.bat" -OutFile $bat
+          "DSU_FIXTURE_GRADLE_SOURCE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare fixed native Dart SDK on trusted host
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-dart-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $arch = $env:EXPECTED_ARCH
+          if ($arch -notin @('x64','arm64')) { throw 'Unsupported Dart architecture' }
+          $name = "dartsdk-windows-$arch-release.zip"
+          $uri = "https://storage.googleapis.com/dart-archive/channels/stable/release/3.11.5/sdk/$name"
+          $zip = Join-Path $root $name
+          # Official checksum sidecar: fail closed if absent/invalid. The
+          # checksum is independently pinned in a future release manifest,
+          # not asserted to have been reviewed before this hosted run.
+          # PowerShell may expose application/octet-stream as byte[] instead of text.
+          # Download exact bytes, then decode explicitly and validate one checksum.
+          $sidecarPath = Join-Path $root ($name + '.sha256sum')
+          Invoke-WebRequest -Uri ($uri + '.sha256sum') -OutFile $sidecarPath -ErrorAction Stop
+          if ((Get-Item -LiteralPath $sidecarPath).Length -gt 4096) { throw 'Dart checksum sidecar too large' }
+          $sidecar = [System.IO.File]::ReadAllText($sidecarPath, [System.Text.Encoding]::UTF8)
+          if ($sidecar -notmatch '^\s*([a-fA-F0-9]{64})(?:[ \t]+\*?([^\r\n]+?))?\s*$') { throw 'Dart checksum sidecar invalid' }
+          $expected = $Matches[1].ToLowerInvariant()
+          if ($Matches.ContainsKey(2) -and $Matches[2].Trim() -cne $name) { throw 'Dart checksum sidecar filename mismatch' }
+          if ($arch -eq 'arm64' -and $expected -ne 'e386a4820174d56d528778f1fe20565673900e352652d718c35bebe0be211418') { throw 'Dart ARM64 checksum differs from accepted WS1/WS2 evidence' }
+          if ($arch -eq 'x64' -and $expected -ne '044b9c58f45c7e8b67467395eaad469f67cd8797a73fbd1d2bb8a89a53b2dcba') { throw 'Dart x64 checksum differs from hosted run 48508300690 evidence' }
+          Invoke-WebRequest -Uri $uri -OutFile $zip
+          if ((Get-Item -LiteralPath $zip).Length -gt 512MB -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'Dart SDK checksum or size mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $root
+          $sdk = Join-Path $root 'dart-sdk'
+          if (-not (Test-Path -LiteralPath (Join-Path $sdk 'bin\dart.exe') -PathType Leaf)) { throw 'Native Dart SDK unavailable' }
+          "DSU_FIXTURE_DART_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_DART_ARCHIVE_VERIFIED $arch $expected"
+      - name: Flutter pinned official base archive (trusted host only)
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP ('dsu-flutter-' + [Guid]::NewGuid().ToString('N') + '.zip')
+          Invoke-WebRequest -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.44.9-stable.zip' -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -gt 3GB -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne '8ef1107d226654736755bc51b969d6bd46787ff0241650f942e774fb0ca7d0ac') { throw 'Flutter archive checksum or size mismatch' }
+          "DSU_FIXTURE_FLUTTER_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Fetch engine-matched native ARM64 Dart archive (trusted host only)
+        if: matrix.arch == 'arm64'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $uri = 'https://storage.googleapis.com/flutter_infra_release/flutter/5a2a6a42cce67f965cf540fcecf616faca624aa1/dart-sdk-windows-arm64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP ('dsu-flutter-arm64-dart-' + [Guid]::NewGuid().ToString('N') + '.zip')
+          # Upstream engine-addressed binary, not a standalone Dart release.
+          # Validate publisher object metadata over TLS, and record observed
+          # SHA-256 for this run. This is not an independently pinned digest.
+          $head = Invoke-WebRequest -Uri $uri -Method Head -MaximumRedirection 0 -ErrorAction Stop
+          $hash = (@($head.Headers['x-goog-hash']) -join ',')
+          if ($hash -notmatch '(?:^|[,\s])md5=([A-Za-z0-9+/]{22}==)(?:$|[,\s])') { throw 'Native ARM64 Dart object MD5 unavailable' }
+          $md5 = [Convert]::ToHexString([Convert]::FromBase64String($Matches[1])).ToLowerInvariant()
+          $length = [long](@($head.Headers['Content-Length'])[0])
+          if ($length -le 0 -or $length -gt 512MB) { throw 'Native ARM64 Dart object size invalid' }
+          Invoke-WebRequest -Uri $uri -OutFile $archive -MaximumRedirection 0 -ErrorAction Stop
+          if ((Get-Item -LiteralPath $archive).Length -ne $length -or (Get-FileHash -LiteralPath $archive -Algorithm MD5).Hash.ToLowerInvariant() -ne $md5) { throw 'Native ARM64 Dart object mismatch' }
+          $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "DSU_FIXTURE_FLUTTER_ARM64_DART_ARCHIVE=$archive" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "DSU_FIXTURE_FLUTTER_ARM64_DART_SHA256=$sha" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_FLUTTER_ARM64_ENGINE_DART_OBJECT_VERIFIED $length $sha"
+      - name: Prepare fixed Android Platform-Tools from publisher metadata
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $base = 'https://dl.google.com/android/repository/'
+          $metadata = Invoke-WebRequest -Uri ($base + 'repository2-1.xml') -ErrorAction Stop
+          if ($metadata.Content.Length -gt 32MB) { throw 'Android repository metadata too large' }
+          [xml]$xml = $metadata.Content
+          $pkgs = @($xml.SelectNodes("//*[local-name()='remotePackage' and @path='platform-tools']"))
+          $pinned = @($pkgs | Where-Object { $_.revision.major -eq '37' -and $_.revision.minor -eq '0' -and $_.revision.micro -eq '3' })
+          if ($pinned.Count -ne 1) { throw 'Pinned Android Platform-Tools metadata unavailable' }
+          $windows = @($pinned[0].archives.archive | Where-Object { $_.'host-os' -eq 'windows' -and $_.complete.url -eq 'platform-tools_r37.0.3-win.zip' })
+          if ($windows.Count -ne 1) { throw 'Pinned Windows Platform-Tools archive ambiguous or unavailable' }
+          $expected = [string]$windows[0].complete.checksum
+          $length = [long]$windows[0].complete.size
+          if ($expected -notmatch '^[a-fA-F0-9]{40}$' -or $length -le 0 -or $length -gt 128MB) { throw 'Android publisher archive metadata invalid' }
+          $root = Join-Path $env:RUNNER_TEMP ('dsu-android-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
+          $zip = Join-Path $root 'platform-tools_r37.0.3-win.zip'
+          Invoke-WebRequest -Uri ($base + 'platform-tools_r37.0.3-win.zip') -OutFile $zip -ErrorAction Stop
+          if ((Get-Item -LiteralPath $zip).Length -ne $length -or (Get-FileHash -LiteralPath $zip -Algorithm SHA1).Hash.ToLowerInvariant() -ne $expected.ToLowerInvariant()) { throw 'Android archive publisher checksum mismatch' }
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          # Extract only four exact entries, not arbitrary paths in the archive.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $dest = Join-Path $root 'platform-tools'
+          New-Item -ItemType Directory -Path $dest -ErrorAction Stop | Out-Null
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            foreach ($name in @('adb.exe','AdbWinApi.dll','AdbWinUsbApi.dll','source.properties')) {
+              $entries = @($archive.Entries | Where-Object { $_.FullName -ceq ('platform-tools/' + $name) })
+              if ($entries.Count -ne 1 -or $entries[0].Length -le 0 -or $entries[0].Length -gt 128MB -or ($entries[0].ExternalAttributes -band 0x400) -ne 0 -or (($entries[0].ExternalAttributes -shr 16) -band 0xf000) -notin @(0,0x8000)) { throw 'Android archive entry invalid' }
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0],(Join-Path $dest $name),$false)
+            }
+          } finally { $archive.Dispose() }
+          "DSU_FIXTURE_ANDROID_PLATFORM_TOOLS=$dest" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_ANDROID_PLATFORM_TOOLS_ARCHIVE_VERIFIED $length $sha"
+      - name: Prepare pinned Android platform and build-tools on hosted owner
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          $base = 'https://dl.google.com/android/repository/'
+          $metadata = Invoke-WebRequest -Uri ($base + 'repository2-1.xml') -ErrorAction Stop
+          if ($metadata.Content.Length -gt 32MB) { throw 'Android repository metadata too large' }
+          [xml]$xml = $metadata.Content
+
+          function Get-VerifiedPackageArchive($pkgPath, $revMajor, $revMinor, $revMicro, $fileName, $expectedSha256, $maxBytes) {
+            $pkgs = @($xml.SelectNodes("//*[local-name()='remotePackage' and @path='$pkgPath']"))
+            $pinned = @($pkgs | Where-Object {
+              $_.revision.major -eq $revMajor -and
+              ([string]$_.revision.minor -eq $revMinor -or (-not $revMinor -and -not $_.revision.minor)) -and
+              ([string]$_.revision.micro -eq $revMicro -or (-not $revMicro -and -not $_.revision.micro))
+            })
+            if ($pinned.Count -ne 1) { throw "Pinned Android package metadata unavailable: $pkgPath" }
+            $windows = @($pinned[0].archives.archive | Where-Object {
+              (-not $_.'host-os' -or $_.'host-os' -eq 'windows') -and $_.complete.url -eq $fileName
+            })
+            if ($windows.Count -ne 1) { throw "Pinned Android archive metadata ambiguous: $fileName" }
+            $expectedSha1 = [string]$windows[0].complete.checksum
+            $length = [long]$windows[0].complete.size
+            if ($expectedSha1 -notmatch '^[a-fA-F0-9]{40}$' -or $length -le 0 -or $length -gt $maxBytes) {
+              throw "Android publisher archive metadata invalid: $fileName"
+            }
+            $zip = Join-Path $dlRoot $fileName
+            Invoke-WebRequest -Uri ($base + $fileName) -OutFile $zip -ErrorAction Stop
+            if ((Get-Item -LiteralPath $zip).Length -ne $length -or (Get-FileHash -LiteralPath $zip -Algorithm SHA1).Hash.ToLowerInvariant() -ne $expectedSha1.ToLowerInvariant()) {
+              throw "Android archive publisher SHA-1/size mismatch: $fileName"
+            }
+            $actualSha256 = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualSha256 -ne $expectedSha256) {
+              throw "Android archive pinned SHA-256 mismatch: $fileName ($actualSha256)"
+            }
+            return $zip
+          }
+
+          $dlRoot = Join-Path $env:RUNNER_TEMP ('dsu-android-dl-' + [Guid]::NewGuid().ToString('N'))
+          $sdkRoot = Join-Path $env:RUNNER_TEMP ('dsu-android-sdk-' + [Guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $dlRoot, $sdkRoot -ErrorAction Stop | Out-Null
+
+          $btZip = Get-VerifiedPackageArchive 'build-tools;36.0.0' '36' '0' '0' 'build-tools_r36_windows.zip' 'aa1095cb14d83e483818a748a2c06faaeb8e601561b06a356a119a1b2ca280d3' 128MB
+          $pfZip = Get-VerifiedPackageArchive 'platforms;android-36' '2' '' '' 'platform-36_r02.zip' '37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e' 128MB
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Extract-ExactEntries($zipPath, $destBase, $entryMap) {
+            $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+            try {
+              foreach ($kv in $entryMap.GetEnumerator()) {
+                $matches = @($archive.Entries | Where-Object { $_.FullName -ceq $kv.Key })
+                if ($matches.Count -ne 1) { throw "Expected exact entry $($kv.Key) in $zipPath" }
+                $e = $matches[0]
+                if ($e.Length -le 0 -or $e.Length -gt 128MB -or ($e.ExternalAttributes -band 0x400) -ne 0 -or (($e.ExternalAttributes -shr 16) -band 0xf000) -notin @(0, 0x8000)) {
+                  throw "Invalid archive entry $($kv.Key)"
+                }
+                $outPath = Join-Path $destBase $kv.Value
+                $outDir = Split-Path -Path $outPath -Parent
+                if (-not (Test-Path -LiteralPath $outDir)) {
+                  New-Item -ItemType Directory -Path $outDir -ErrorAction Stop | Out-Null
+                }
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $outPath, $false)
+              }
+            } finally { $archive.Dispose() }
+          }
+
+          # Extract only verified regular build-tools/platform files into a canonical root
+          # (avoids hosted C:\Android\android-sdk junction and non-native x86 RenderScript DLLs).
+          Extract-ExactEntries $btZip (Join-Path $sdkRoot 'build-tools\36.0.0') @{
+            'android-16/aapt2.exe' = 'aapt2.exe'
+            'android-16/source.properties' = 'source.properties'
+            'android-16/lib/d8.jar' = 'lib\d8.jar'
+          }
+          Extract-ExactEntries $pfZip (Join-Path $sdkRoot 'platforms\android-36') @{
+            'android-36/android.jar' = 'android.jar'
+            'android-36/source.properties' = 'source.properties'
+          }
+          $canonSdk = (node -e "console.log(require('node:fs').realpathSync.native(process.argv[1]))" $sdkRoot).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $canonSdk) { throw 'Failed to canonicalize Android build SDK root' }
+          "DSU_FIXTURE_ANDROID_BUILD_SDK=$canonSdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "PHASE4_ANDROID_BUILD_SDK_VERIFIED $canonSdk"
+      - name: Phase 8 evidence integrity and strict BLOCKED classification contracts
+        env:
+          DSU_REQUIRE_EVIDENCE_BASE: '1'
+        run: |
+          node tests/phase8-evidence-integrity.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/windows-blocked-classification.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Android Platform-Tools and APK contract checks
+        run: |
+          node tests/android-platform-tools-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Android platform-tools contract failed' }
+          node tests/android-apk-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Android APK contract failed' }
+      - name: Pure Flutter snapshot contract checks
+        run: |
+          node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter snapshot contract failed' }
+          node -r ts-node/register tests/unit/flutter-project-profile.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter project profile contract failed' }
+      - name: Zero-capability AppContainer offline boundary and real Git fixture
+        id: native-git-fixture
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          $osVersion = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          Write-Host ('APPCONTAINER_HOST_OS_BUILD ' + $osVersion.CurrentBuild + '.' + $osVersion.UBR)
+          $node = (Get-Command node.exe -ErrorAction Stop).Source
+          $hostPath = (Resolve-Path native/windows-job-runner/bin/Release/net8.0/WindowsJobRunner.exe).Path
+          $integration = (Resolve-Path tests/windows-offline-executor-smoke.cjs).Path
+          # Resolve the real native image, not a Git command wrapper.
+          $gitCommand = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+          $gitExecPath = (& $gitCommand --exec-path).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $gitExecPath) { throw 'Hosted Git exec path unavailable' }
+          Write-Host "Hosted Git command: $gitCommand; exec-path: $gitExecPath"
+          $expectedMachine = if ('${{ matrix.arch }}' -eq 'arm64') { 0xaa64 } else { 0x8664 }
+          $prefixes = if ('${{ matrix.arch }}' -eq 'arm64') { @('clangarm64','mingw64') } else { @('mingw64','ucrt64','clang64') }
+          $roots = @()
+          foreach ($start in @((Split-Path $gitCommand -Parent), $gitExecPath)) {
+            $current = [System.IO.Path]::GetFullPath($start)
+            for ($i=0; $i -lt 4; $i++) {
+              if (-not $roots.Contains($current)) { $roots += $current }
+              $parent = Split-Path $current -Parent
+              if (-not $parent -or $parent -eq $current) { break }
+              $current = $parent
+            }
+          }
+          $git = $null
+          foreach ($root in $roots) {
+            foreach ($prefix in $prefixes) {
+              $candidate = Join-Path $root "$prefix\bin\git.exe"
+              if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+              $item = Get-Item -LiteralPath $candidate
+              $bytes = [System.IO.File]::ReadAllBytes($item.FullName)
+              if ($bytes.Length -lt 64 -or [BitConverter]::ToUInt16($bytes,0) -ne 0x5a4d) { continue }
+              $pe = [BitConverter]::ToInt32($bytes,0x3c)
+              if ($pe -lt 0 -or $pe -gt ($bytes.Length-6) -or [BitConverter]::ToUInt32($bytes,$pe) -ne 0x4550) { continue }
+              if ([BitConverter]::ToUInt16($bytes,$pe+4) -ne $expectedMachine) { continue }
+              $git = $item.FullName
+              break
+            }
+            if ($git) { break }
+          }
+          if (-not $git) { throw 'No native Git executable in known hosted distribution layouts' }
+          Write-Host "Selected native Git image: $git"
+          dotnet run --project tests/windows-appcontainer-fixture/WindowsAppContainerFixture.csproj --configuration Release -- "$node" "$hostPath" "$integration" "$git"
+          if ($LASTEXITCODE -ne 0) { throw 'AppContainer boundary fixture failed' }
+
