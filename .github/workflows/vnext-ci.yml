@@ -443,6 +443,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not $canonSdk) { throw 'Failed to canonicalize Android build SDK root' }
           "DSU_FIXTURE_ANDROID_BUILD_SDK=$canonSdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Write-Host "PHASE4_ANDROID_BUILD_SDK_VERIFIED $canonSdk"
+      - name: Phase 8 evidence integrity and strict BLOCKED classification contracts
+        run: |
+          node tests/phase8-evidence-integrity.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/windows-blocked-classification.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Android Platform-Tools and APK contract checks
         run: |
           node tests/android-platform-tools-contract.test.cjs

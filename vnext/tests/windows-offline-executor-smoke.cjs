@@ -855,7 +855,7 @@ async function main() {
     assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
     try {
       const analyzed=await run('dart_analyze');
-      assert.equal(analyzed.exitCode,0);
+      assert.equal(analyzed.exitCode,0);assert.match(analyzed.stdout,/No issues found!/);
       dart.verifyUnchanged(lock);
       assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
       console.log('PHASE4_REAL_DART_OFFLINE_PUB_FORMAT_ANALYZE PASS',process.arch);
@@ -915,15 +915,10 @@ async function main() {
     await assert.rejects(()=>executePreparedFlutterProjectProfile('flutter_test',policy,flutterExecutor),/FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED/);
     console.log('PHASE4_FLUTTER_TEST BLOCKED_PREPARED_SANDBOX (not PASS)');
     recordItem('ac_flutter_test_profile','BLOCKED',{reason:appContainerDosPathAvailable?'FLUTTER_TEST_PREPARED_SANDBOX_BLOCKED':'P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED'});
+    let diag;
     try {
-      const diag=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
+      diag=await executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
         toolDirectories:[gitDirectory],seal:plan.seal},flutterExecutor);
-      assert.equal(diag.exitCode,0);
-      assert.equal(diag.diagnostic.frameworkVersion,P.flutterVersion);
-      assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
-      assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
-      console.log('PHASE4_REAL_FLUTTER_SNAPSHOT PASS',process.arch,diag.diagnostic.frameworkVersion);
-      recordItem('ac_flutter_snapshot','PASS',{flutterVersion:diag.diagnostic.frameworkVersion,dartSdkVersion:diag.diagnostic.dartSdkVersion});
     } catch(error) {
       assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),true,'Uncertain Flutter child must quarantine writer fence');
       await assert.rejects(()=>executePreparedFlutterDiagnostic({root:offline,protectedFenceDirectory:canon(fence),
@@ -939,7 +934,39 @@ async function main() {
       });
       console.log('PHASE4_APPCONTAINER_FLUTTER_SNAPSHOT BLOCKED (not PASS)',process.arch,flutterClassified.reason);
       recordItem('ac_flutter_snapshot','BLOCKED',{reason:flutterClassified.reason,dosCanonicalizationError:acSecurityProbes.dosCanonicalizationError,globalPipeError:acSecurityProbes.globalPipeError});
+      return;
     }
+    // A successful version probe is not full project acceptance. Restore the
+    // original positive checks, including the normalized JSON contract.
+    assert.equal(diag.exitCode,0);
+    const version=JSON.parse(diag.diagnostic);
+    assert.equal(version.flutter,P.flutter);assert.equal(version.dart,P.dart);
+    assert.equal(version.frameworkRevision,P.framework);assert.equal(version.channel,'stable');
+    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+    console.log('PHASE4_FLUTTER_REAL_NATIVE_SNAPSHOT_VERSION PASS',process.arch);
+    const project=canon(path.join(offline,'work','flutter-fixture'));
+    const source=path.join(project,'lib','fixture.dart'),manifest=path.join(project,'pubspec.yaml');
+    const sourceBefore=fs.readFileSync(source),manifestBefore=fs.readFileSync(manifest);
+    const lock=path.join(project,'pubspec.lock'),config=path.join(project,'.dart_tool','package_config.json');
+    assert.equal(fs.existsSync(lock),false);assert.equal(fs.existsSync(config),false);
+    const pub=await executePreparedFlutterProjectProfile('flutter_pub_get_offline',policy,flutterExecutor);
+    assert.equal(pub.exitCode,0);
+    const lockBytes=fs.readFileSync(lock);
+    assert.deepEqual(lockBytes,fs.readFileSync(path.join(root,'protected','flutter-fixture-expected.lock')));
+    const packageConfig=JSON.parse(fs.readFileSync(config,'utf8'));
+    assert.equal(packageConfig.configVersion,2);
+    assert.ok(packageConfig.packages.some(p=>p.name==='flutter'));
+    assert.ok(packageConfig.packages.some(p=>p.name==='dsu_flutter_fixture'));
+    const analyze=await executePreparedFlutterProjectProfile('flutter_analyze',policy,flutterExecutor);
+    assert.equal(analyze.exitCode,0);assert.match(analyze.stdout,/No issues found!/);
+    assert.deepEqual(fs.readFileSync(source),sourceBefore);
+    assert.deepEqual(fs.readFileSync(manifest),manifestBefore);
+    assert.deepEqual(fs.readFileSync(lock),lockBytes);
+    assert.deepEqual(inspectPreparedFlutterSnapshot(offline,process.arch,plan.seal).seal,plan.seal);
+    assert.equal(fs.existsSync(path.join(fence,'git-mutation.lock')),false);
+    console.log('PHASE4_FLUTTER_REAL_OFFLINE_PUB_ANALYZE PASS',process.arch);
+    recordItem('ac_flutter_snapshot','PASS',{flutterVersion:version.flutter,dartSdkVersion:version.dart});
   });
   for(const failedLabel of failures) {
     recordItem('ac_failed_'+failedLabel.toLowerCase(),'FAIL',{label:failedLabel});
