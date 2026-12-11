@@ -65,22 +65,39 @@ async function runAndroidApkFixture(root,executor) {
     const apk=path.join(work,'fixture-unsigned.apk'),androidJar=path.join(platform,'android.jar');
     assert.equal(fs.existsSync(apk),false);
     disposition='quarantine';
-    const run=async(exe,args)=>{
-      const result=await executor.runStagedToolchainCandidate(canon(exe),args,canon(work),120000,{root:offline,toolDirectories:[canon(tools),javaBin]});
-      assert.equal(result.exitCode,0);assert.equal(result.outputTruncated,false);
-      return result.stdout;
+    // Fixture-only capture: label each native step and retain bounded
+    // stdout/stderr on failure. Never reinterpret an unknown error as BLOCKED.
+    const originalRun=executor.executeProcessWithoutShell.bind(executor);
+    const run=async(label,exe,args)=>{
+      const diagnostics=[];let size=0;
+      executor.executeProcessWithoutShell=async(executable,argv,cwd,extra,onLog,timeout,signal,stdoutOnly,stagedContext)=>{
+        return originalRun(executable,argv,cwd,extra,line=>{
+          if(size<8192){const part=String(line).slice(0,8192-size);diagnostics.push(part.split(root).join('<FIXTURE_ROOT>'));size+=part.length;}
+          onLog(line);
+        },timeout,signal,stdoutOnly,stagedContext);
+      };
+      console.log('PHASE8_ANDROID_APK_STEP BEGIN',process.arch,label);
+      try{
+        const result=await executor.runStagedToolchainCandidate(canon(exe),args,canon(work),120000,{root:offline,toolDirectories:[canon(tools),javaBin]});
+        assert.equal(result.exitCode,0);assert.equal(result.outputTruncated,false);
+        console.log('PHASE8_ANDROID_APK_STEP PASS',process.arch,label);
+        return result.stdout;
+      }catch(error){
+        console.error('PHASE8_ANDROID_APK_STEP FAIL',process.arch,label,error?.code,error?.exitCode,diagnostics.join('\n'));
+        throw error;
+      }finally{executor.executeProcessWithoutShell=originalRun;}
     };
     const aapt2=path.join(tools,'aapt2.exe');
-    await run(aapt2,['compile','--dir','res','-o','compiled.zip']);
-    await run(aapt2,['link','-I',androidJar,'--manifest','AndroidManifest.xml','--min-sdk-version','23','--target-sdk-version','36','-o','fixture-unsigned.apk','compiled.zip']);
-    await run(path.join(javaBin,'javac.exe'),['--release','8','-classpath',androidJar,'-d','classes','MainActivity.java']);
+    await run('aapt2_compile',aapt2,['compile','--dir','res','-o','compiled.zip']);
+    await run('aapt2_link',aapt2,['link','-I',androidJar,'--manifest','AndroidManifest.xml','--min-sdk-version','23','--target-sdk-version','36','-o','fixture-unsigned.apk','compiled.zip']);
+    await run('javac',path.join(javaBin,'javac.exe'),['--release','8','-classpath',androidJar,'-d','classes','MainActivity.java']);
     const compiled=path.join(work,'classes','org','devspace','fixture','MainActivity.class');
     assert.equal(regular(compiled,65536).readUInt32BE(0),0xcafebabe);
-    await run(path.join(javaBin,'java.exe'),['-cp',path.join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--debug','--min-api','23','--lib',androidJar,'--output','dex',compiled]);
+    await run('d8',path.join(javaBin,'java.exe'),['-cp',path.join(tools,'lib','d8.jar'),'com.android.tools.r8.D8','--debug','--min-api','23','--lib',androidJar,'--output','dex',compiled]);
     const dex=regular(path.join(work,'dex','classes.dex'),16*1024*1024);
     assert.match(dex.subarray(0,8).toString('latin1'),/^dex\n0[0-9]{2}\x00$/);
-    await run(path.join(javaBin,'jar.exe'),['--update','--file','fixture-unsigned.apk','--no-manifest','-C','dex','classes.dex']);
-    const badging=await run(aapt2,['dump','badging','fixture-unsigned.apk']);
+    await run('jar_update',path.join(javaBin,'jar.exe'),['--update','--file','fixture-unsigned.apk','--no-manifest','-C','dex','classes.dex']);
+    const badging=await run('aapt2_badging',aapt2,['dump','badging','fixture-unsigned.apk']);
     assert.match(badging,/package: name='org\.devspace\.fixture'/);
     assert.match(badging,/sdkVersion:'23'/);assert.match(badging,/targetSdkVersion:'36'/);
     const bytes=regular(apk,16*1024*1024),receipt=inspectFixtureApk(bytes);

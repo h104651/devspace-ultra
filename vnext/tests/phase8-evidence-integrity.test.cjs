@@ -35,6 +35,8 @@ function main() {
   const byPath = new Map(integrity.files.map((entry) => [entry.path, entry]));
   const hasBaseCommit = Boolean(gitBlobOrNull(`${integrity.baseCommitSha}:${phase8Rel}/evidence-sha256.txt`));
 
+  if (process.env.DSU_REQUIRE_EVIDENCE_BASE === '1') assert.equal(hasBaseCommit, true, 'Full evidence base history required');
+
   let verifiedDisk = 0;
   let verifiedGitObject = 0;
   let verifiedBaseReconciliation = 0;
@@ -81,6 +83,10 @@ function main() {
     }
   }
 
+  if (process.env.DSU_REQUIRE_EVIDENCE_BASE === '1') {
+    assert.equal(verifiedGitObject, 17);
+    assert.equal(verifiedBaseReconciliation, 17);
+  }
   console.log(
     `PHASE8_EVIDENCE_INTEGRITY PASS disk=${verifiedDisk} git=${verifiedGitObject} baseReconciled=${verifiedBaseReconciliation}`
   );

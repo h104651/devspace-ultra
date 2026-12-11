@@ -18,7 +18,10 @@ export interface PreparedFlutterDiagnosticPolicy {
 export async function executePreparedFlutterDiagnostic(policy:PreparedFlutterDiagnosticPolicy,executor:TaskExecutor,signal?:AbortSignal) {
   if(process.platform!=='win32'||executor.isHostExecutionBlocked())throw new Error('LOCAL_EXECUTION_RUNTIME_BLOCKED');
   if(!policy.seal||typeof policy.seal!=='object')throw new Error('FLUTTER_PREPARED_SEAL_REQUIRED');
-  const root=directFlutterDirectory(policy.root),work=directFlutterDirectory(path.join(root,'work'));
+  // Flutter 3.44.9 findProjectRoot climbs ancestors until pubspec.yaml.
+  // Use the already prepared fixed project, not its non-project parent;
+  // the latter walks outside the fixture and encounters the denied host Temp.
+  const root=directFlutterDirectory(policy.root),work=directFlutterDirectory(path.join(root,'work','flutter-fixture'));
   const fenceDir=directFlutterDirectory(policy.protectedFenceDirectory);
   const inside=(a:string,b:string)=>{const r=path.relative(a,b);return r===''||(!path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep));};
   if(inside(root,fenceDir)||inside(fenceDir,root))throw new Error('FLUTTER_PREPARED_FENCE_DENIED');
