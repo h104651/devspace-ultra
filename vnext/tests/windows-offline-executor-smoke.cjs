@@ -748,7 +748,7 @@ async function main() {
     const executor=new TaskExecutor({projects:[],windowsJobRunnerPath:host,windowsAppContainerSid:sid});
     const apkOutcome=await require('./windows-staged-android-apk-fixture.cjs').runAndroidApkFixture(root,executor);
     if(apkOutcome?.status==='BLOCKED') {
-      recordItem('ac_android_apk','BLOCKED',{reason:apkOutcome.reason,aapt2Arch:apkOutcome.aapt2Arch});
+      recordItem('ac_android_apk','BLOCKED',{reason:apkOutcome.reason,aapt2Arch:apkOutcome.aapt2Arch,aapt2CompileLinkPassed:apkOutcome.aapt2CompileLinkPassed,zipfsProbeConfirmed:apkOutcome.zipfsProbeConfirmed,partialApkQuarantined:apkOutcome.partialApkQuarantined});
     } else {
       recordItem('ac_android_apk','PASS',{receipt:apkOutcome?.receipt});
     }

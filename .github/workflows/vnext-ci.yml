@@ -458,6 +458,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Android platform-tools contract failed' }
           node tests/android-apk-contract.test.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Android APK contract failed' }
+          node tests/android-javac-boundary.test.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Android javac boundary contract failed' }
       - name: Pure Flutter snapshot contract checks
         run: |
           node -r ts-node/register tests/unit/flutter-snapshot-contract.test.cjs
