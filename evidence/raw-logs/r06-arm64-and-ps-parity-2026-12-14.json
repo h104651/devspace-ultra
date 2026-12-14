@@ -1,0 +1,66 @@
+{
+  "recordedAtUtc": "2026-12-14T05:30:38.6572918Z",
+  "platform": "win32",
+  "arch": "arm64",
+  "nodeVersion": "v22.24.0",
+  "nodePeMachineHex": "0xaa64",
+  "distParityExitCode": 0,
+  "powershellSyntaxChecks": [
+    {
+      "file": "build-shutdown-watcher.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "check-status.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "ipc-private-acl.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "migrate-private-dir-acl.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "provision-native-helper.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "register-agent-task.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "register-health-monitor-task.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "restart-agent.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "run-phase4-local-acceptance.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "service-common.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "start-agent.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "stop-agent.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "unregister-agent-task.ps1",
+      "parseErrors": 0
+    },
+    {
+      "file": "verify-health-monitor.ps1",
+      "parseErrors": 0
+    }
+  ]
+}

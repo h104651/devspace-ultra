@@ -10,6 +10,7 @@ function validateWindowsAcl(target, kind, create = false, options = {}) {
   const args = ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ipc-private-acl.ps1'), '-LiteralPath', target, '-Kind', kind];
   if (create) args.push('-Create');
   if (options.allowTrustedInherited) args.push('-AllowTrustedInherited');
+  if (options.checkParentOnly) args.push('-CheckParentOnly');
   // Windows PowerShell 5.1 must never inherit PowerShell 7 module search paths.
   // Normalize the key case too: Windows environment variable names are case-insensitive.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PSMODULEPATH'));
@@ -33,6 +34,30 @@ function assertPrivateDirectory(target, create = false, options = {}) {
     }
   }
   return target;
+}
+
+function assertSafeMissingDirectoryParent(target) {
+  target = path.resolve(target);
+  if (process.platform === 'win32') {
+    validateWindowsAcl(target, 'Directory', false, { checkParentOnly: true });
+    return target;
+  }
+  let cur = path.dirname(target);
+  while (cur && cur !== path.dirname(cur)) {
+    try {
+      const stat = fs.lstatSync(cur);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('IPC_ACL_INVALID: invalid ancestor');
+      if (stat.uid !== process.getuid() && stat.uid !== 0) throw new Error('IPC_ACL_INVALID: untrusted ancestor owner');
+      return target;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        cur = path.dirname(cur);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('IPC_ACL_INVALID: parent directory not found');
 }
 
 function assertPrivateFile(target) {
@@ -92,4 +117,4 @@ async function sendMailboxRequest(endpoint, payload, timeoutMs) {
   }
 }
 
-module.exports = { assertPrivateDirectory, assertPrivateFile, atomicJson, readBoundedJson, mailboxPath, sendMailboxRequest };
+module.exports = { assertPrivateDirectory, assertSafeMissingDirectoryParent, assertPrivateFile, atomicJson, readBoundedJson, mailboxPath, sendMailboxRequest };

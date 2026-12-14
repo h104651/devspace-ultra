@@ -29,6 +29,87 @@ function readDeviceIdFromEnv(envPath) {
   return undefined;
 }
 
+function readVerifiedLastKnownHealth(controlDir, hash, deviceId) {
+  try {
+    const healthPath = path.join(controlDir, `${hash}.health.json`);
+    assertPrivateDirectory(controlDir);
+    assertPrivateFile(healthPath);
+    const health = readBoundedJson(healthPath, 4096);
+    if (health && typeof health === 'object' && !Array.isArray(health) &&
+        health.version === 1 && typeof health.deviceId === 'string' && health.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+        ['STARTING', 'WORKER_RUNNING', 'RESTART_BACKOFF', 'FAIL_CLOSED', 'CIRCUIT_BREAKER', 'STOPPED', 'STOPPED_UNCLEAN'].includes(health.phase) &&
+        typeof health.reason === 'string' && /^[A-Z0-9_.:-]{1,120}$/.test(health.reason) &&
+        typeof health.recordedAt === 'string' && Number.isFinite(Date.parse(health.recordedAt)) &&
+        (health.instanceId === undefined || /^[a-f0-9]{32}$/.test(health.instanceId))) {
+      return {
+        deviceId: health.deviceId,
+        phase: health.phase,
+        reason: health.reason,
+        recordedAt: new Date(health.recordedAt).toISOString(),
+        exitCode: Number.isInteger(health.exitCode) ? health.exitCode : null,
+        ...(typeof health.instanceId === 'string' ? { instanceId: health.instanceId } : {})
+      };
+    }
+  } catch { /* Missing or unverifiable diagnostics must never hide offline status. */ }
+  return undefined;
+}
+
+function readVerifiedRecoveryDiagnostic(controlDir, hash, deviceId) {
+  try {
+    const diagPath = path.join(controlDir, `${hash}.recovery-diagnostic.json`);
+    assertPrivateDirectory(controlDir);
+    assertPrivateFile(diagPath);
+    const diag = readBoundedJson(diagPath, 8192);
+    if (diag && typeof diag === 'object' && !Array.isArray(diag) &&
+        diag.version === 1 && typeof diag.deviceId === 'string' && diag.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+        ['RECOVERY_PENDING_GATEWAY', 'FAIL_CLOSED', 'COMMITTED'].includes(diag.state) &&
+        typeof diag.reason === 'string' && /^[A-Z0-9_.:-]{1,120}$/.test(diag.reason) &&
+        typeof diag.recordedAt === 'string' && Number.isFinite(Date.parse(diag.recordedAt)) &&
+        (diag.bootEpochFingerprint === undefined || /^[a-f0-9]{64}$/.test(diag.bootEpochFingerprint)) &&
+        (diag.attemptInstanceId === undefined || /^[a-f0-9]{32}$/.test(diag.attemptInstanceId)) &&
+        (diag.newInstanceId === undefined || /^[a-f0-9]{32}$/.test(diag.newInstanceId)) &&
+        (diag.previousInstanceId === undefined || /^[a-f0-9]{32}$/.test(diag.previousInstanceId)) &&
+        (diag.backupDirName === undefined || (typeof diag.backupDirName === 'string' && diag.backupDirName.length <= 128 && !/[\\/]/.test(diag.backupDirName)))) {
+      return {
+        deviceId: diag.deviceId,
+        state: diag.state,
+        reason: diag.reason,
+        recordedAt: new Date(diag.recordedAt).toISOString(),
+        ...(typeof diag.bootEpochFingerprint === 'string' ? { bootEpochFingerprint: diag.bootEpochFingerprint } : {}),
+        ...(typeof diag.attemptInstanceId === 'string' ? { attemptInstanceId: diag.attemptInstanceId } : {}),
+        ...(typeof diag.newInstanceId === 'string' ? { newInstanceId: diag.newInstanceId } : {}),
+        ...(typeof diag.previousInstanceId === 'string' ? { previousInstanceId: diag.previousInstanceId } : {}),
+        ...(typeof diag.backupDirName === 'string' ? { backupDirName: diag.backupDirName } : {})
+      };
+    }
+  } catch { /* Missing or unverifiable recovery diagnostics must never hide offline status. */ }
+  return undefined;
+}
+
+function attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ownerContext = null) {
+  const lastKnownHealth = readVerifiedLastKnownHealth(controlDir, hash, deviceId);
+  if (lastKnownHealth) {
+    result.lastKnownHealth = lastKnownHealth;
+  }
+  const diag = readVerifiedRecoveryDiagnostic(controlDir, hash, deviceId);
+  if (diag) {
+    const diagMs = Date.parse(diag.recordedAt);
+    const diagAttempt = diag.attemptInstanceId || diag.newInstanceId;
+    const staleAgainstOwner = ownerContext && Number.isFinite(ownerContext.startedAt) &&
+      diagMs < ownerContext.startedAt && diagAttempt !== ownerContext.instanceId;
+    const staleAgainstHealth = lastKnownHealth &&
+      Date.parse(lastKnownHealth.recordedAt) > diagMs &&
+      (!lastKnownHealth.instanceId || !diagAttempt || lastKnownHealth.instanceId !== diagAttempt);
+    if (!staleAgainstOwner && !staleAgainstHealth) {
+      result.recoveryDiagnostic = diag;
+    }
+  }
+  if (ownerContext) {
+    result.ownerContext = ownerContext;
+  }
+  return result;
+}
+
 function resolveControlFile(opts) {
   const controlDir = process.env.DEVSPACE_AGENT_CONTROL_DIR
     ? path.resolve(process.env.DEVSPACE_AGENT_CONTROL_DIR)
@@ -49,34 +130,7 @@ function resolveControlFile(opts) {
       const result = { error: `CONTROL_NOT_FOUND: No active control record for device '${deviceId}' at '${controlPath}'.` };
       // Historical diagnostic only; never make an offline control request successful.
       if (opts.command === 'status') {
-        try {
-          const healthPath = path.join(controlDir, `${hash}.health.json`);
-          assertPrivateDirectory(controlDir);
-          assertPrivateFile(healthPath);
-          const health = readBoundedJson(healthPath, 4096);
-          if (health.version === 1 && typeof health.deviceId === 'string' && health.deviceId.toLowerCase() === deviceId.toLowerCase() &&
-              ['STARTING', 'WORKER_RUNNING', 'RESTART_BACKOFF', 'FAIL_CLOSED', 'CIRCUIT_BREAKER', 'STOPPED', 'STOPPED_UNCLEAN'].includes(health.phase) &&
-              typeof health.reason === 'string' && /^[A-Z0-9_]{1,80}$/.test(health.reason) &&
-              typeof health.recordedAt === 'string' && Number.isFinite(Date.parse(health.recordedAt))) {
-            result.lastKnownHealth = { phase: health.phase, reason: health.reason, recordedAt: new Date(health.recordedAt).toISOString(), exitCode: Number.isInteger(health.exitCode) ? health.exitCode : null };
-          }
-        } catch { /* Missing or unverifiable diagnostics must never hide offline status. */ }
-        try {
-          const diagPath = path.join(controlDir, `${hash}.recovery-diagnostic.json`);
-          assertPrivateDirectory(controlDir);
-          assertPrivateFile(diagPath);
-          const diag = readBoundedJson(diagPath, 8192);
-          if (diag.version === 1 && typeof diag.deviceId === 'string' && diag.deviceId.toLowerCase() === deviceId.toLowerCase() &&
-              ['RECOVERY_PENDING_GATEWAY', 'FAIL_CLOSED', 'COMMITTED'].includes(diag.state) &&
-              typeof diag.reason === 'string' && typeof diag.recordedAt === 'string' && Number.isFinite(Date.parse(diag.recordedAt))) {
-            result.recoveryDiagnostic = {
-              state: diag.state,
-              reason: diag.reason,
-              recordedAt: new Date(diag.recordedAt).toISOString(),
-              ...(typeof diag.backupDirName === 'string' ? { backupDirName: diag.backupDirName } : {})
-            };
-          }
-        } catch { /* Missing or unverifiable recovery diagnostics must never hide offline status. */ }
+        attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId);
       }
       return result;
     }
@@ -91,7 +145,18 @@ function resolveControlFile(opts) {
         !Number.isInteger(control.daemonPid) || control.daemonPid <= 0 || !/^[a-f0-9]{64}$/.test(control.ipcSecret || '')) {
       return { error: 'IPC_IDENTITY_INVALID: control ownership not verified.' };
     }
-    try { process.kill(control.daemonPid, 0); } catch { return { error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.' }; }
+    try { process.kill(control.daemonPid, 0); } catch {
+      const result = { error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.' };
+      if (opts.command === 'status') {
+        const ownerContext = {
+          instanceId: control.instanceId,
+          ...(typeof control.bootEpochFingerprint === 'string' ? { bootEpochFingerprint: control.bootEpochFingerprint } : {}),
+          ...(Number.isFinite(control.startedAt) ? { startedAt: control.startedAt } : {})
+        };
+        attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ownerContext);
+      }
+      return result;
+    }
     if (process.platform === 'win32') {
       if (control.ipcTransport !== 'mailbox' || path.resolve(control.ipcEndpoint) !== mailboxPath(controlDir, hash, control.instanceId)) return { error: 'IPC_ENDPOINT_INVALID' };
       assertPrivateDirectory(control.ipcEndpoint);
@@ -158,7 +223,8 @@ async function main() {
       ok: false,
       error: resolved.error,
       ...(resolved.lastKnownHealth ? { lastKnownHealth: resolved.lastKnownHealth } : {}),
-      ...(resolved.recoveryDiagnostic ? { recoveryDiagnostic: resolved.recoveryDiagnostic } : {})
+      ...(resolved.recoveryDiagnostic ? { recoveryDiagnostic: resolved.recoveryDiagnostic } : {}),
+      ...(resolved.ownerContext ? { ownerContext: resolved.ownerContext } : {})
     }));
     else {
       console.error(resolved.error);

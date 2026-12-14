@@ -18,6 +18,7 @@ const {
   classifyProcessIdentity
 } = require('./windows-boot-identity');
 const { acquireOsLifecycleGuard } = require('./lifecycle-guard');
+const os = require('os');
 
 const MAX_PREFLIGHT_WAIT_MS = 120_000;
 const MAX_SESSION_RECOVERY_COOLDOWN_MS = 300_000;
@@ -28,6 +29,18 @@ const CLEAN_STOP_TRIGGERS = new Set(['IPC_SHUTDOWN', 'OS_WM_ENDSESSION', 'SIGNAL
 
 function sleepMs(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function readEnvCaseInsensitive(env, key) {
+  if (!env || typeof env !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(env, key) && typeof env[key] === 'string') {
+    return env[key];
+  }
+  const target = key.toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === target && typeof v === 'string') return v;
+  }
+  return undefined;
 }
 
 function assertSafeLockDirectory(lockDir) {
@@ -70,14 +83,67 @@ function writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, state, reason
   }
 }
 
-function defaultBackupRoot(controlDir) {
-  if (process.env.DEVSPACE_AGENT_BACKUP_DIR) {
-    return path.resolve(process.env.DEVSPACE_AGENT_BACKUP_DIR);
+function resolveBackupRoot(controlDir, env = process.env) {
+  const explicit = readEnvCaseInsensitive(env, 'DEVSPACE_AGENT_BACKUP_DIR');
+  if (explicit && explicit.trim()) {
+    return path.resolve(explicit.trim());
   }
-  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
-    return path.join(path.resolve(process.env.LOCALAPPDATA), 'devspace-ultra-backups');
+  if (process.platform === 'win32') {
+    const localAppData = readEnvCaseInsensitive(env, 'LOCALAPPDATA') || process.env.LOCALAPPDATA;
+    if (localAppData && localAppData.trim()) {
+      return path.join(path.resolve(localAppData.trim()), 'devspace-ultra-backups');
+    }
   }
-  return path.join(path.dirname(controlDir), 'devspace-ultra-backups');
+  return path.join(path.dirname(path.resolve(controlDir)), 'devspace-ultra-backups');
+}
+
+function defaultBackupRoot(controlDir, env = process.env) {
+  return resolveBackupRoot(controlDir, env);
+}
+
+function resolveServiceDirectories(options = {}) {
+  const processEnv = options.processEnv || process.env;
+  const fileEnv = options.fileEnv || {};
+  const explicitControl = options.controlDir || readEnvCaseInsensitive(processEnv, 'DEVSPACE_AGENT_CONTROL_DIR');
+  const controlDir = explicitControl && String(explicitControl).trim()
+    ? path.resolve(String(explicitControl).trim())
+    : path.join(os.homedir(), '.devspace-ultra', 'agent-control');
+
+  const explicitLock = options.lockDir ||
+    readEnvCaseInsensitive(fileEnv, 'DEVSPACE_AGENT_LOCK_DIR') ||
+    readEnvCaseInsensitive(processEnv, 'DEVSPACE_AGENT_LOCK_DIR');
+  const lockDir = explicitLock && String(explicitLock).trim()
+    ? path.resolve(String(explicitLock).trim())
+    : path.join(os.homedir(), '.devspace-ultra', 'agent-locks');
+
+  const explicitBackup = options.backupRoot ||
+    readEnvCaseInsensitive(fileEnv, 'DEVSPACE_AGENT_BACKUP_DIR') ||
+    readEnvCaseInsensitive(processEnv, 'DEVSPACE_AGENT_BACKUP_DIR');
+  const backupEnv = {
+    ...(readEnvCaseInsensitive(processEnv, 'LOCALAPPDATA') ? { LOCALAPPDATA: readEnvCaseInsensitive(processEnv, 'LOCALAPPDATA') } : {}),
+    ...(explicitBackup && String(explicitBackup).trim() ? { DEVSPACE_AGENT_BACKUP_DIR: String(explicitBackup).trim() } : {})
+  };
+  const backupRoot = resolveBackupRoot(controlDir, backupEnv);
+  return { controlDir, lockDir, backupRoot };
+}
+
+function assertSafeBackupRoot(backupRoot, createIfMissing = false) {
+  const resolved = path.resolve(backupRoot);
+  let exists = false;
+  try {
+    fs.lstatSync(resolved);
+    exists = true;
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      throw new Error('IPC_ACL_INVALID_BACKUP_DIR');
+    }
+  }
+  try {
+    assertPrivateDirectory(resolved, !exists && createIfMissing);
+  } catch {
+    throw new Error('IPC_ACL_INVALID_BACKUP_DIR');
+  }
+  return resolved;
 }
 
 function readPersistedCooldownDelayMs(controlDir, deviceHash, now = Date.now) {
@@ -502,6 +568,8 @@ async function waitForGatewayPreflight(params, options = {}) {
   writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'RECOVERY_PENDING_GATEWAY', 'AWAITING_GATEWAY_PREFLIGHT', {
     previousInstanceId,
     newInstanceId,
+    attemptInstanceId: newInstanceId,
+    ...(params.bootEpochFingerprint ? { bootEpochFingerprint: params.bootEpochFingerprint } : {}),
     maxWaitMs
   });
 
@@ -589,9 +657,11 @@ function buildOwnerRecordV2({ deviceId, instanceId, bootIdentity, daemonProcess,
   };
 }
 
-function createBackupDirectories(controlDir, shortInstanceId) {
-  const root = defaultBackupRoot(controlDir);
-  assertPrivateDirectory(root, true);
+function createBackupDirectories(controlDir, shortInstanceId, backupRootOverride = null, env = process.env) {
+  const root = assertSafeBackupRoot(
+    backupRootOverride ? path.resolve(backupRootOverride) : resolveBackupRoot(controlDir, env),
+    true
+  );
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupDir = path.join(root, `reboot-recovery-${stamp}-${shortInstanceId}`);
   const backupControlDir = path.join(backupDir, 'agent-control');
@@ -766,6 +836,7 @@ async function acquireStartupOwnership(params, options = {}) {
     controlDir,
     lockDir,
     releaseDir,
+    backupRoot: paramBackupRoot,
     deviceId,
     deviceHash,
     instanceId,
@@ -774,6 +845,10 @@ async function acquireStartupOwnership(params, options = {}) {
     ipcSocketEndpoint,
     logger
   } = params;
+
+  const resolvedBackupRoot = paramBackupRoot
+    ? path.resolve(paramBackupRoot)
+    : resolveBackupRoot(controlDir, params.env || process.env);
 
   if (!options.skipInitialDirPrecheck) {
     try {
@@ -790,13 +865,18 @@ async function acquireStartupOwnership(params, options = {}) {
     curBoot = probeWindowsBootIdentity(options);
     const curBootCheck = validateBootIdentitySchema(curBoot, { requireBootTypeZero: true });
     if (!curBootCheck.valid) {
-      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', curBootCheck.reason);
+      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', curBootCheck.reason, {
+        attemptInstanceId: instanceId
+      });
       return { ok: false, reason: curBootCheck.reason };
     }
     selfProcess = probeSelfProcessIdentity(options);
   } catch (err) {
     const reason = err && err.message ? err.message : 'BOOT_OR_PROCESS_IDENTITY_UNAVAILABLE';
-    writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason);
+    writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason, {
+      attemptInstanceId: instanceId,
+      ...(curBoot && curBoot.bootEpochFingerprint ? { bootEpochFingerprint: curBoot.bootEpochFingerprint } : {})
+    });
     return { ok: false, reason };
   }
 
@@ -814,7 +894,10 @@ async function acquireStartupOwnership(params, options = {}) {
   if (!lifecycleGuard || !lifecycleGuard.ok) {
     const reason = (lifecycleGuard && lifecycleGuard.reason) || 'LIFECYCLE_GUARD_UNAVAILABLE';
     if (!lifecycleGuard || !lifecycleGuard.busy) {
-      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason);
+      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason, {
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: instanceId
+      });
     }
     return { ok: false, reason };
   }
@@ -842,7 +925,11 @@ async function acquireStartupOwnership(params, options = {}) {
       releaseRecLock = true
     } = diagOpts;
     if (writeDiag) {
-      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', diagReason, diagExtra);
+      writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', diagReason, {
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: instanceId,
+        ...(diagExtra || {})
+      });
     }
     if (releaseRecLock && lockAcquired) {
       releaseOwnRecoveryLock(recoveryLockPath, recoveryLockContent);
@@ -1012,6 +1099,12 @@ async function acquireStartupOwnership(params, options = {}) {
         };
       }
 
+      try {
+        assertSafeBackupRoot(resolvedBackupRoot, true);
+      } catch {
+        return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR');
+      }
+
       assertOwned('NORMAL_CREATE_OWNER');
       const ownerPath = path.join(controlDir, `${deviceHash}.daemon.lock`);
       const ownerRecordObj = buildOwnerRecordV2({
@@ -1090,6 +1183,7 @@ async function acquireStartupOwnership(params, options = {}) {
       const backupControlDir = path.join(journal.backupDir, 'agent-control');
       const backupLockDir = path.join(journal.backupDir, 'agent-locks');
       try {
+        assertSafeBackupRoot(resolvedBackupRoot, false);
         assertPrivateDirectory(journal.backupDir, false);
         assertPrivateDirectory(backupControlDir, false);
         assertPrivateDirectory(backupLockDir, false);
@@ -1186,6 +1280,7 @@ async function acquireStartupOwnership(params, options = {}) {
         newInstanceId: instanceId,
         previousBootFingerprint: journal.previousBootIdentity.bootEpochFingerprint,
         currentBootFingerprint: curBoot.bootEpochFingerprint,
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
         cooldownDelayMs,
         supersedeInterruptedRecovery: sameTargetBoot ? {
           interruptedInstanceId: journal.newInstanceId,
@@ -1340,6 +1435,16 @@ async function acquireStartupOwnership(params, options = {}) {
       return await abortStartup(reason);
     }
 
+    // Validate/initialize Backup Root with protected DACL BEFORE requesting Gateway preflight
+    // or mutating any residual state. Existing unprotected directories fail closed.
+    try {
+      assertSafeBackupRoot(resolvedBackupRoot, true);
+    } catch {
+      return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR', {
+        diagExtra: { previousInstanceId: prevDaemonLock.instanceId }
+      });
+    }
+
     // Request Gateway preflight authorization BEFORE moving or touching any residual locks!
     assertOwned('BEFORE_PREFLIGHT');
     const preflight = await waitForGatewayPreflight({
@@ -1352,20 +1457,25 @@ async function acquireStartupOwnership(params, options = {}) {
       newInstanceId: instanceId,
       previousBootFingerprint: prevDaemonLock.bootIdentity.bootEpochFingerprint,
       currentBootFingerprint: curBoot.bootEpochFingerprint,
+      bootEpochFingerprint: curBoot.bootEpochFingerprint,
       cooldownDelayMs,
       logger
     }, options);
 
     if (!preflight.ok) {
-      return await abortStartup(preflight.reason);
+      return await abortStartup(preflight.reason, {
+        diagExtra: { previousInstanceId: prevDaemonLock.instanceId }
+      });
     }
 
     assertOwned('AFTER_PREFLIGHT');
     let backupDirs;
     try {
-      backupDirs = createBackupDirectories(controlDir, prevDaemonLock.instanceId.slice(0, 8));
+      backupDirs = createBackupDirectories(controlDir, prevDaemonLock.instanceId.slice(0, 8), resolvedBackupRoot);
     } catch {
-      return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR');
+      return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR', {
+        diagExtra: { previousInstanceId: prevDaemonLock.instanceId }
+      });
     }
 
     assertOwned('BEFORE_JOURNAL_CREATE');
@@ -1531,13 +1641,16 @@ function commitRecoveryJournal(params) {
   writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'COMMITTED', 'REBOOT_RECOVERY_COMMITTED', {
     journalId: journal.journalId,
     backupDirName: path.basename(backupDir),
-    recoveryEpoch
+    recoveryEpoch,
+    ...(journal.newInstanceId ? { attemptInstanceId: journal.newInstanceId } : {}),
+    ...(journal.targetBootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: journal.targetBootIdentity.bootEpochFingerprint } : {})
   });
   return { committed: true, archivedJournalPath };
 }
 
 function failCloseRecoveryJournal(params, reason) {
-  const { journalPath, controlDir, deviceHash, deviceId, recoveryLockPath, recoveryLockContent, backupDir } = params;
+  const { journalPath, controlDir, deviceHash, deviceId, recoveryLockPath, recoveryLockContent, backupDir, bootIdentity, recoveryAuthorization } = params;
+  let journalMeta = {};
   try {
     if (journalPath && fs.existsSync(journalPath)) {
       const journal = readBoundedJson(journalPath, 65536);
@@ -1545,18 +1658,29 @@ function failCloseRecoveryJournal(params, reason) {
       journal.failureReason = reason;
       journal.failedAt = new Date().toISOString();
       atomicJson(journalPath, journal);
+      journalMeta = {
+        ...(journal.newInstanceId ? { attemptInstanceId: journal.newInstanceId } : {}),
+        ...(journal.targetBootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: journal.targetBootIdentity.bootEpochFingerprint } : {})
+      };
     }
   } catch {}
   if (recoveryLockPath && recoveryLockContent) {
     releaseOwnRecoveryLock(recoveryLockPath, recoveryLockContent);
   }
   writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason, {
+    ...(bootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: bootIdentity.bootEpochFingerprint } : {}),
+    ...(recoveryAuthorization?.newInstanceId ? { attemptInstanceId: recoveryAuthorization.newInstanceId } : {}),
+    ...journalMeta,
     ...(backupDir ? { backupDirName: path.basename(backupDir) } : {})
   });
 }
 
 module.exports = {
   MAX_PREFLIGHT_WAIT_MS,
+  resolveBackupRoot,
+  defaultBackupRoot,
+  resolveServiceDirectories,
+  assertSafeBackupRoot,
   assertSafeLockDirectory,
   assertRecoveryOwnership,
   verifyCleanShutdownState,

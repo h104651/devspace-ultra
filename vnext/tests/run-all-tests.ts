@@ -50,6 +50,7 @@ import { runConnectionLifecycleFencingTests } from './integration/connection-lif
 import { runIssue31BootRecoveryUnitTests } from './unit/issue31-boot-recovery.test';
 import { runIssue31GatewayRecoveryTests } from './integration/issue31-gateway-recovery.test';
 import { runIssue31LocalRecoveryAndShutdownTests } from './integration/issue31-local-recovery-and-shutdown.test';
+import { runR06RecoveryDeploymentPreflightTests } from './integration/r06-recovery-deployment-preflight.test';
 
 async function main() {
   console.log('====================================================');
@@ -110,7 +111,8 @@ async function main() {
     { name: 'Integration: Windows Service Daemon & IPC Lifecycle', runner: runWindowsServiceDaemonIntegrationTests },
     { name: 'Unit: Issue #31 Boot Identity & Process Identity', runner: runIssue31BootRecoveryUnitTests },
     { name: 'Integration: Issue #31 Gateway Recovery Authority (DO + Node)', runner: runIssue31GatewayRecoveryTests },
-    { name: 'Integration: Issue #31 Local Recovery Transaction & Shutdown', runner: runIssue31LocalRecoveryAndShutdownTests }
+    { name: 'Integration: Issue #31 Local Recovery Transaction & Shutdown', runner: runIssue31LocalRecoveryAndShutdownTests },
+    { name: 'Integration: R06 Recovery Backup Root Preflight & Health Monitor', runner: runR06RecoveryDeploymentPreflightTests }
   ];
 
   for (const suite of suites) {

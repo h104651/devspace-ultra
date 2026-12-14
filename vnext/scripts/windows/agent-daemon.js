@@ -10,6 +10,7 @@ const { assertPrivateDirectory, atomicJson, readBoundedJson, mailboxPath } = req
 const { createSessionRecoveryBudget } = require('./session-recovery-budget');
 const { computeBootEpochFingerprint, hashCommandLine } = require('./windows-boot-identity');
 const {
+  resolveServiceDirectories,
   assertSafeLockDirectory,
   assertRecoveryOwnership,
   acquireStartupOwnership,
@@ -195,12 +196,10 @@ async function runDaemon(overrides = {}) {
   const deviceId = (childEnv.AGENT_ID || '').trim();
   const agentName = (childEnv.AGENT_NAME || '').trim();
   const gatewayUrl = (childEnv.GATEWAY_URL || 'ws://localhost:4000/ws/agent').trim();
-  const lockDir = childEnv.DEVSPACE_AGENT_LOCK_DIR
-    ? path.resolve(childEnv.DEVSPACE_AGENT_LOCK_DIR)
-    : path.join(os.homedir(), '.devspace-ultra', 'agent-locks');
-  const controlDir = process.env.DEVSPACE_AGENT_CONTROL_DIR
-    ? path.resolve(process.env.DEVSPACE_AGENT_CONTROL_DIR)
-    : path.join(os.homedir(), '.devspace-ultra', 'agent-control');
+  const { controlDir, lockDir, backupRoot } = resolveServiceDirectories({
+    processEnv: process.env,
+    fileEnv
+  });
 
   try {
     assertPrivateDirectory(controlDir, true);
@@ -246,6 +245,7 @@ async function runDaemon(overrides = {}) {
   const ownership = await acquireStartupOwnership({
     controlDir,
     lockDir,
+    backupRoot,
     releaseDir: cfg.releaseDir,
     deviceId,
     deviceHash,

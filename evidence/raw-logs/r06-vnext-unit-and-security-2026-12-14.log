@@ -1,0 +1,104 @@
+
+> devspace-ultra@2.1.0 test:unit
+> ts-node tests/run-unit-tests.ts
+
+====================================================
+       DevSpace Ultra — Unit Test Suite             
+====================================================
+
+▶ Running Unit: Auth & Token Management                           PASS (6 tests, 6ms)
+▶ Running Unit: Scopes & Permissions                              PASS (6 tests, 0ms)
+▶ Running Unit: Task State & Transitions                          PASS (19 tests, 304ms)
+▶ Running Unit: Legacy In-Flight Attempt Migration                PASS (1 tests, 1ms)
+▶ Running Unit: Bounded Task Log Retention                        PASS (1 tests, 9ms)
+▶ Running Unit: Secret & PII Redactor                             PASS (3 tests, 1ms)
+▶ Running Unit: Path Sanitizer & Sandbox                          PASS (4 tests, 0ms)
+▶ Running Unit: Artifacts & Integrity                             STAGED_ARTIFACT_NATIVE_SQLITE PASS
+STAGED_ARTIFACT_COORDINATOR PASS
+(node:22748) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+LARGE_ARTIFACT_REAL_TASKSTORE_RESERVATION PASS
+STAGED_TOOLCHAIN_MCP_NODE_ADMISSION PASS
+STAGED_ARTIFACT_NODE_WEBSOCKET PASS
+PASS (11 tests, 1170ms)
+▶ Running Unit: Local Project Registry & Path Security            [AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Ignoring invalid changed project configuration; keeping last good executor: LOCAL_PROJECT_CONFIG_INVALID: Failed to parse JSON configuration file 'C:\Users\<USER>\AppData\Local\Temp\devspace-project-registry-test-1797225216425\live_projects.json': Expected property name or '}' in JSON at position 2 (line 1 column 3)
+PASS (22 tests, 38ms)
+▶ Running Unit: Local Agent Environment Probe Capabilities        PASS (2 tests, 6479ms)
+▶ Running Unit: Offline Runner Profile Planner                    Switched to branch 'feat/fixture'
+Switched to branch 'main'
+Switched to branch 'feat/fixture'
+fatal: update_ref failed for ref 'refs/heads/fix/race': cannot lock ref 'refs/heads/fix/race': reference already exists
+To C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote.git
+ * [new branch]      feat/network -> feat/network
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote
+ * branch            feat/network -> FETCH_HEAD
+Reset branch 'feat/network'
+To C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote.git
+   0826db7..264b4c1  feat/network -> feat/network
+fatal: Not a valid commit name 264b4c1d393d88190320fb58bb4a9345b08fab03
+fatal: Not a valid commit name 264b4c1d393d88190320fb58bb4a9345b08fab03
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote
+ * branch            feat/network -> FETCH_HEAD
+To C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote.git
+   264b4c1..99d406b  feat/network -> feat/network
+fatal: Not a valid commit name 99d406b71a4fa561e84e5b0dbd2afba33364a555
+fatal: Not a valid commit name 99d406b71a4fa561e84e5b0dbd2afba33364a555
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\remote
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\local
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\<USER>\AppData\Local\Temp\dsu-git-network-YewIkT\local
+ * branch            feat/network -> FETCH_HEAD
+fatal: update_ref failed for ref 'refs/heads/feat/network': cannot lock ref 'refs/heads/feat/network': is at c170091f709ededca9a3739af2761f7d39f32339 but expected 1bd0257e907975ed703ce0b8ee665571e3f86f4d
+To C:\Users\<USER>\AppData\Local\Temp\dsu-smart-git-ejsNFX\remote.git
+ * [new branch]      feat/fixture -> feat/fixture
+From C:\Users\<USER>\AppData\Local\Temp\dsu-smart-git-ejsNFX\remote
+ * branch            feat/fixture -> FETCH_HEAD
+Enumerating objects: 3, done.
+Counting objects:  33% (1/3)Counting objects:  66% (2/3)Counting objects: 100% (3/3)Counting objects: 100% (3/3), done.
+Total 3 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+error: cannot lock ref 'refs/heads/feat/fixture': is at cf1a0531ba145fbed22bc0873fc30fe0ecf1f700 but expected 4aadf2e0518d9be19528e0b4f2aa37195d337c96
+Enumerating objects: 6, done.
+Counting objects:  16% (1/6)Counting objects:  33% (2/6)Counting objects:  50% (3/6)Counting objects:  66% (4/6)Counting objects:  83% (5/6)Counting objects: 100% (6/6)Counting objects: 100% (6/6), done.
+Compressing objects:  50% (1/2)Compressing objects: 100% (2/2)Compressing objects: 100% (2/2), done.
+Total 6 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+STAGED_GIT_WRITE_ACK_RETRY_AND_FENCE PASS
+PASS (26 tests, 24736ms)
+▶ Running Unit: Device Status Live Capabilities & Eligibility     PASS (9 tests, 11ms)
+▶ Running Unit: Local Fast Tools Bounded Direct Results           PASS (20 tests, 1792ms)
+▶ Running Unit: Read-Only Task Inventory & Preflight Verification 
+--- Running Unit: Read-Only Task Inventory & Preflight Verification Tests ---
+Unit: Read-Only Task Inventory: 97 passed, 0 failed
+PASS (97 tests, 23ms)
+▶ Running Unit: GitHub Actions Deployment Gate & Authorization    
+--- Running Unit: GitHub Actions Production Deployment Gate Tests ---
+Unit: GitHub Actions Deployment Gate: 57 passed, 0 failed
+PASS (57 tests, 15ms)
+▶ Running Unit: Windows Agent Service Standardization & Security  PASS (6 tests, 97ms)
+▶ Running Protocol: MCP 2026-07-28 Wire Validation                PASS (11 tests, 2ms)
+
+====================================================
+Total Unit Tests Passed: 301
+Total Unit Tests Failed: 0
+====================================================
+
+> devspace-ultra@2.1.0 test:security
+> ts-node tests/run-security-tests.ts
+
+====================================================
+       DevSpace Ultra — Security Test Suite         
+====================================================
+
+▶ Running Security: Zero Trust, Injections, Shell & Rate Limits   PASS (13 tests, 252ms)
+▶ Running Security: Bootstrap Token Security & Redaction          PASS (3 tests, 7ms)
+▶ Running Cloudflare: MCP OAuth Insufficient-Scope Step-Up        PASS (3 tests, 26ms)
+▶ Running Cloudflare: OAuth 2.1 & Protected Resource Metadata     PASS (20 tests, 5ms)
+
+====================================================
+Total Security Tests Passed: 39
+Total Security Tests Failed: 0
+====================================================

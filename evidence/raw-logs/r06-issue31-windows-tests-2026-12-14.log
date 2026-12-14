@@ -1,0 +1,65 @@
+Issue #31 isolated verification: win32/arm64 v22.24.0
+runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
+Failed to hydrate durable session authority: Error: DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\<USER>\.gemini\antigravity\worktrees\devspace-ultra\fix-vnext-recovery-deployment-preflight\vnext\src\cloudflare\gateway-durable-object.ts:328:15)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+runIssue31GatewayRecoveryTests: {"passed":7,"failed":0}
+Native helper binary SHA-256 mismatch for arm64: expected '5509d8bc4beab493a43bf86cccd3bef593b8ebd24df585024be47e208ae1
+d994', actual '83ec4fcf3a4db559c4d724c14b9d29bc5e82039759cb2f9eaa7a00c7015923f4'
+��� C:\Users\<USER>\.gemini\antigravity\worktrees\devspace-ultra\fix-vnext-recovery-deployment-preflight\vnext\scrip
+ts\windows\build-shutdown-watcher.ps1:92 �r��:13
++             throw "Native helper binary SHA-256 mismatch for ${target ...
++             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Native helper b...7a00c7015923f4':String) [], RuntimeException
+    + FullyQualifiedErrorId : Native helper binary SHA-256 mismatch for arm64: expected '5509d8bc4beab493a43bf86cccd3b 
+   ef593b8ebd24df585024be47e208ae1d994', actual '83ec4fcf3a4db559c4d724c14b9d29bc5e82039759cb2f9eaa7a00c7015923f4'
+ 
+runIssue31LocalRecoveryAndShutdownTests: {"passed":9,"failed":0}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-03-b64cdd85a172d6108d6f\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Explicit -ConfirmMigrate switch required. Refusing unconfirmed ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:20:20.1496572Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-079314de6bd574c8de80\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Untrusted Allow ACE for \u0027S-1-5-32-545\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:21:04.2271634Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-079314de6bd574c8de80\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Unexpected Deny ACE for \u0027S-1-5-21-<HOST_SID>-1000\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:21:05.6315887Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-079314de6bd574c8de80\\junction-backup",
+    "migrated":  false,
+    "error":  "Reparse point detected on path or ancestor: \u0027C:\\Users\\testuser\\dsu-r06-acl-079314de6bd574c8de80\\junction-backup\u0027",
+    "recordedAtUtc":  "2026-12-14T05:21:06.9834888Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-079314de6bd574c8de80\\unsafe-parent\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Untrusted parent replacement permission for \u0027S-1-5-32-545\u0027; refusing migration.",
+    "recordedAtUtc":  "2026-12-14T05:21:09.0035433Z"
+}
+Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_BACKUP_DIR: private directory va
+lidation failed for 'C:\Users\<USER>\dsu-r06-task-d0ed7b0edb3ffb2b858c\home\AppData\Local\devspace-ultra-backups' (IP
+C_ACL_INVALID_BACKUP_DIR)
+��� C:\Users\<USER>\dsu-r06-task-d0ed7b0edb3ffb2b858c\launcher\register-agent-task.ps1:38 �r��:5
++     throw "Deployment directory preflight failed before switching Sch ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Deployment dire...LID_BACKUP_DIR):String) [], RuntimeException
+    + FullyQualifiedErrorId : Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_B 
+   ACKUP_DIR: private directory validation failed for 'C:\Users\<USER>\dsu-r06-task-d0ed7b0edb3ffb2b858c\home\AppDa  
+  ta\Local\devspace-ultra-backups' (IPC_ACL_INVALID_BACKUP_DIR)
+ 
+runR06RecoveryDeploymentPreflightTests: {"passed":6,"failed":0}
+Issue #31 total: {"passed":30,"failed":0}

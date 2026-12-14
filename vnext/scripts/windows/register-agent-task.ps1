@@ -25,6 +25,19 @@ if (-not (Test-Path $vbsPath)) {
     throw "launch-daemon.vbs not found in '$resolvedLauncherDir'"
 }
 
+$preflightScript = Join-Path $resolvedLauncherDir 'preflight-service-dirs.js'
+if (-not (Test-Path -LiteralPath $preflightScript -PathType Leaf)) {
+    throw "Required preflight helper missing: '$preflightScript'"
+}
+$preflightRaw = & $ctx.nodeExe $preflightScript --service-config $ctx.serviceConfigPath --create-missing --json
+$preflightExit = $LASTEXITCODE
+$preflightResult = $null
+try { if ($preflightRaw) { $preflightResult = $preflightRaw | ConvertFrom-Json } } catch {}
+if ($preflightExit -ne 0 -or -not $preflightResult -or -not $preflightResult.ok) {
+    $errDetail = if ($preflightResult -and $preflightResult.error) { $preflightResult.error } else { ($preflightRaw | Out-String).Trim() }
+    throw "Deployment directory preflight failed before switching Scheduled Task: $errDetail"
+}
+
 if (-not $SkipNativeHelper) {
     $provisionScript = Join-Path $resolvedLauncherDir 'provision-native-helper.ps1'
     if (Test-Path -LiteralPath $provisionScript) {

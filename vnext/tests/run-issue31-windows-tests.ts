@@ -1,6 +1,7 @@
 import { runIssue31BootRecoveryUnitTests } from './unit/issue31-boot-recovery.test';
 import { runIssue31GatewayRecoveryTests } from './integration/issue31-gateway-recovery.test';
 import { runIssue31LocalRecoveryAndShutdownTests } from './integration/issue31-local-recovery-and-shutdown.test';
+import { runR06RecoveryDeploymentPreflightTests } from './integration/r06-recovery-deployment-preflight.test';
 
 async function main() {
   if (process.platform !== 'win32') throw new Error('Native Windows verification requires Windows');
@@ -9,7 +10,8 @@ async function main() {
   for (const suite of [
     runIssue31BootRecoveryUnitTests,
     runIssue31GatewayRecoveryTests,
-    runIssue31LocalRecoveryAndShutdownTests
+    runIssue31LocalRecoveryAndShutdownTests,
+    runR06RecoveryDeploymentPreflightTests
   ]) {
     const result = await suite();
     passed += result.passed;
