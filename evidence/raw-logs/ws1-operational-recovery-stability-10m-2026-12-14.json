@@ -1,0 +1,602 @@
+[
+    {
+        "sampleIndex":  0,
+        "timestampUtc":  "2026-12-14T09:54:12.8195128Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:54:09.621Z",
+        "ackAgeMs":  7259,
+        "recentAck":  true,
+        "uptimeMs":  61074,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  1,
+        "timestampUtc":  "2026-12-14T09:55:22.3989909Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:55:19.688Z",
+        "ackAgeMs":  5320,
+        "recentAck":  true,
+        "uptimeMs":  129202,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  2,
+        "timestampUtc":  "2026-12-14T09:56:27.7358018Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:56:29.787Z",
+        "ackAgeMs":  1579,
+        "recentAck":  true,
+        "uptimeMs":  195559,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  3,
+        "timestampUtc":  "2026-12-14T09:57:36.3453836Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:57:40.033Z",
+        "ackAgeMs":  484,
+        "recentAck":  true,
+        "uptimeMs":  264710,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  4,
+        "timestampUtc":  "2026-12-14T09:58:43.0506176Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:58:39.951Z",
+        "ackAgeMs":  4964,
+        "recentAck":  true,
+        "uptimeMs":  329107,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  5,
+        "timestampUtc":  "2026-12-14T09:59:48.4042403Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T09:59:53.486Z",
+        "ackAgeMs":  1780,
+        "recentAck":  true,
+        "uptimeMs":  399459,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  6,
+        "timestampUtc":  "2026-12-14T10:01:06.1521039Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:01:07.029Z",
+        "ackAgeMs":  2595,
+        "recentAck":  true,
+        "uptimeMs":  473817,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  7,
+        "timestampUtc":  "2026-12-14T10:02:13.1773283Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:02:07.035Z",
+        "ackAgeMs":  7123,
+        "recentAck":  true,
+        "uptimeMs":  538351,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  8,
+        "timestampUtc":  "2026-12-14T10:03:16.0846815Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:03:17.139Z",
+        "ackAgeMs":  2225,
+        "recentAck":  true,
+        "uptimeMs":  603557,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  9,
+        "timestampUtc":  "2026-12-14T10:04:23.3845713Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:04:32.814Z",
+        "ackAgeMs":  6893,
+        "recentAck":  true,
+        "uptimeMs":  683900,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  10,
+        "timestampUtc":  "2026-12-14T10:05:48.2638392Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:05:42.533Z",
+        "ackAgeMs":  9076,
+        "recentAck":  true,
+        "uptimeMs":  755802,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    },
+    {
+        "sampleIndex":  11,
+        "timestampUtc":  "2026-12-14T10:06:55.7605877Z",
+        "scheduledTaskState":  "Running",
+        "daemonProcessCount":  1,
+        "workerProcessCount":  1,
+        "daemonPids":  [
+                           9948
+                       ],
+        "workerPids":  [
+                           13040
+                       ],
+        "wscriptPids":  [
+                            23172
+                        ],
+        "shutdownWatcherPids":  [
+                                    11832,
+                                    19900
+                                ],
+        "ipcOk":  true,
+        "daemonPid":  9948,
+        "agentPid":  13040,
+        "lockExists":  true,
+        "lockOwnerPid":  13040,
+        "isTerminating":  false,
+        "consecutiveRapidExits":  0,
+        "lastExitClassification":  null,
+        "recoveryPendingCommit":  false,
+        "gatewayState":  "HEARTBEAT_ACK",
+        "lastAckAt":  "2026-12-14T10:06:52.579Z",
+        "ackAgeMs":  4141,
+        "recentAck":  true,
+        "uptimeMs":  820913,
+        "monitorPhase":  "HEALTHY",
+        "monitorReason":  "RECENT_GATEWAY_ACK",
+        "gatewayTcpEstablishedCount":  1,
+        "gatewayTcpEndpoints":  [
+                                    "192.168.183.212:51595-\u003e104.21.73.12:443"
+                                ],
+        "logCountsSinceStart":  {
+                                    "sessionFenced":  0,
+                                    "failClosed":  0,
+                                    "circuitBreaker":  0,
+                                    "heartbeatTimeout":  0,
+                                    "reconnecting":  0,
+                                    "workerStarted":  1,
+                                    "workerExited":  0,
+                                    "stopComplete":  0
+                                }
+    }
+]

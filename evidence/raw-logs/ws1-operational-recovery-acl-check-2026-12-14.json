@@ -1,0 +1,176 @@
+[
+    {
+        "stage":  "sample_start",
+        "timestampUtc":  "2026-12-14T09:54:12.8113018Z",
+        "checks":  [
+                       {
+                           "name":  "backupRoot",
+                           "path":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  true,
+                           "owner":  "TESTPC\\testuser",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         }
+                                     ]
+                       },
+                       {
+                           "name":  "controlDir",
+                           "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-control",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  true,
+                           "owner":  "TESTPC\\testuser",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         }
+                                     ]
+                       },
+                       {
+                           "name":  "lockDir",
+                           "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-locks",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  false,
+                           "owner":  "BUILTIN\\Administrators",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         }
+                                     ]
+                       }
+                   ]
+    },
+    {
+        "stage":  "sample_end",
+        "timestampUtc":  "2026-12-14T10:06:58.1806465Z",
+        "checks":  [
+                       {
+                           "name":  "backupRoot",
+                           "path":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  true,
+                           "owner":  "TESTPC\\testuser",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         }
+                                     ]
+                       },
+                       {
+                           "name":  "controlDir",
+                           "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-control",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  true,
+                           "owner":  "TESTPC\\testuser",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  false
+                                         }
+                                     ]
+                       },
+                       {
+                           "name":  "lockDir",
+                           "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-locks",
+                           "validatorExitCode":  0,
+                           "areAccessRulesProtected":  false,
+                           "owner":  "BUILTIN\\Administrators",
+                           "rules":  [
+                                         {
+                                             "identity":  "NT AUTHORITY\\SYSTEM",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         },
+                                         {
+                                             "identity":  "BUILTIN\\Administrators",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         },
+                                         {
+                                             "identity":  "TESTPC\\testuser",
+                                             "type":  "Allow",
+                                             "rights":  "FullControl",
+                                             "inherited":  true
+                                         }
+                                     ]
+                       }
+                   ]
+    }
+]

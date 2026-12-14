@@ -1,0 +1,84 @@
+{
+  "collectedAtUtc": "2026-12-14T10:07:56.6782380Z",
+  "nodeRuntime": {
+    "version": "v22.24.0",
+    "arch": "arm64",
+    "platform": "win32",
+    "execPath": "C:\\Program Files\\nodejs\\node.exe",
+    "msiDisplayName": "Node.js",
+    "msiDisplayVersion": "22.24.0",
+    "msiInstallDate": "20261214",
+    "authenticodeStatus": "Valid",
+    "authenticodeSigner": "CN=OpenJS Foundation, O=OpenJS Foundation, L=San Francisco, S=California, C=US",
+    "rebootRequired": false,
+    "rebootPending": false
+  },
+  "release": {
+    "releaseRoot": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9",
+    "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+    "gitHead": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+    "gitWorkingTreeClean": true,
+    "deviceId": "win11-arm64-workstation",
+    "scheduledTask": {
+      "taskName": "DevSpaceUltra_LocalAgent",
+      "state": "Running",
+      "execute": "C:\\Windows\\System32\\wscript.exe",
+      "arguments": "\"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\launch-daemon.vbs\"",
+      "workingDirectory": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows"
+    }
+  },
+  "priorRecoveryDiagnostic": {
+    "version": 1,
+    "deviceId": "win11-arm64-workstation",
+    "state": "COMMITTED",
+    "reason": "REBOOT_RECOVERY_COMMITTED",
+    "recordedAt": "2026-12-14T02:48:24.729Z",
+    "journalId": "782f0fc0f839e8de9db03410bea6e66a",
+    "backupDirName": "reboot-recovery-2026-12-14T02-48-17-477Z-21142b64",
+    "recoveryEpoch": 2
+  },
+  "liveStatusPost10m": {
+    "ipcStatus": {
+      "ok": true,
+      "schemaVersion": 2,
+      "daemonPid": 9948,
+      "daemonCreationFileTime": "134417155932442569",
+      "startedAt": 1797241995807,
+      "agentPid": 13040,
+      "workerCreationFileTime": "134417155962281628",
+      "bootEpochFingerprint": "d33117bf7866775d4421dfce04cccc498e9fb793a7314680fed097a93e06001c",
+      "deviceId": "win11-arm64-workstation",
+      "instanceId": "bed0365397e39a54230f238a72c7a13b",
+      "agentName": "Workstation-1",
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+      "configDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+      "logFile": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs\\agent-daemon.log",
+      "lockPath": "C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock",
+      "lockExists": true,
+      "lockOwnerPid": 13040,
+      "isTerminating": false,
+      "consecutiveRapidExits": 0,
+      "lastExitClassification": null,
+      "recoveryPendingCommit": false,
+      "gatewayConnection": {
+        "state": "HEARTBEAT_ACK",
+        "lastAckAt": "2026-12-14T10:07:52.599Z",
+        "ageMs": 2888,
+        "recentAck": true
+      },
+      "uptimeMs": 879680
+    },
+    "monitorHealth": {
+      "version": 1,
+      "deviceId": "win11-arm64-workstation",
+      "phase": "HEALTHY",
+      "reason": "RECENT_GATEWAY_ACK",
+      "firstUnhealthyAt": null,
+      "recordedAt": "2026-12-14T10:06:57.731Z"
+    },
+    "gatewayHealth": {
+      "status": 200,
+      "body": "{\"ok\":true}"
+    }
+  }
+}

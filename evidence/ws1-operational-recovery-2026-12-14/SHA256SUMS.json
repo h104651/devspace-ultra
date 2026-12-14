@@ -1,0 +1,33 @@
+{
+  "generatedAtUtc": "2026-12-14T10:08:18.4277489Z",
+  "deviceId": "win11-arm64-workstation",
+  "releaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "r3AcceptedCandidateSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/ws1-operational-recovery-acl-check-2026-12-14.json",
+      "bytes": 9559,
+      "sha256": "9bb145e56d4edb7f8bdaf65dfb7fa06feb05bf24c0b68802ee1c267a8ddfc170"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-operational-recovery-agent-daemon-2026-12-14.sanitized.log",
+      "bytes": 2613,
+      "sha256": "ec82e834ac9b4fd3ea072cde40dc0bb60289abe243cbc3249484df2414e60f09"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-operational-recovery-preflight-and-status-2026-12-14.json",
+      "bytes": 3246,
+      "sha256": "8a529f0692dc1759b0994198b3d194feae89f29b37c235a35697ed9a3fea7d0f"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-operational-recovery-stability-10m-2026-12-14.json",
+      "bytes": 22599,
+      "sha256": "218d520c38f25e59290eb48a1268f600509fff077287ee0c29b67f5042a2c6de"
+    },
+    {
+      "path": "evidence/ws1-operational-recovery-2026-12-14/WORKSTATION1_OPERATIONAL_RECOVERY_REPORT.md",
+      "bytes": 5608,
+      "sha256": "1ace9c3f69db05707d507fa57673fd512e1e683cde85090a19fd8f3651a2fd33"
+    }
+  ]
+}

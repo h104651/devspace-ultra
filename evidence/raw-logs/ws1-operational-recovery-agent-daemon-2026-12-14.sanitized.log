@@ -1,0 +1,30 @@
+[2026-12-14T05:09:58.940Z] [DAEMON][STOP] Initiating graceful shutdown (SIGHUP, timeout=10000ms). Auto-restart disabled.
+
+[AGENT] Received IPC SHUTDOWN, stopping agent gracefully (timeout=10000ms)...
+[AGENT] Agent stopped cleanly.
+[2026-12-14T05:10:00.627Z] [DAEMON] Agent worker PID 5600 exited (code=0, signal=null, reason=CLEAN_STOP, lived=8501s).
+[2026-12-14T05:10:00.628Z] [DAEMON][STOP_COMPLETE] Worker PID 5600 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false).
+[2026-12-14T09:53:13.895Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-14T09:53:13.897Z] Release Directory  : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext
+[2026-12-14T09:53:13.897Z] Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+[2026-12-14T09:53:13.898Z] Log Directory      : C:\Users\testuser\AppData\Local\devspace-ultra-config\logs
+[2026-12-14T09:53:13.898Z] Device ID          : win11-arm64-workstation
+[2026-12-14T09:53:13.898Z] Device Name        : Workstation-1
+[2026-12-14T09:53:15.395Z] [DAEMON][CLEAN_START] Verified prior clean shutdown (v2, instance=d56bc31f1b4081585ba9dc0bdb45ac2b, reason=OPERATOR_STOP).
+[2026-12-14T09:53:15.813Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-14T09:53:16.223Z] [DAEMON] Starting agent-cli process (lockPath=C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock, recoveryMode=false, initialDelayMs=0)...
+[2026-12-14T09:53:16.238Z] [DAEMON] Agent worker started with PID: 13040
+[2026-12-14T09:53:16.736Z] [DAEMON][SHUTDOWN_WATCHER] Native watcher ready (pid=19900, hwnd=1771428).
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent
+Device ID          : win11-arm64-workstation
+Device Name        : Workstation-1
+Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+Projects Config    : C:\Users\testuser\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=13040)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-14T09:53:18.739Z] [DAEMON] Lock ownership confirmed for PID 13040 (C:\Users\testuser\.devspace-ultra\agent-locks\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).
