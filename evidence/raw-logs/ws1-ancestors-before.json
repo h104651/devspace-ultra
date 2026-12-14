@@ -1,0 +1,56 @@
+[
+  {
+    "Path": "C:\\",
+    "Attributes": "Hidden, System, Directory",
+    "IsReparsePoint": false,
+    "Owner": "NT SERVICE\\TrustedInstaller",
+    "OwnerSid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+    "Protected": false,
+    "UntrustedAllowRules": "S-1-5-11:CreateDirectories; S-1-5-11:-536805376; S-1-5-32-545:ReadAndExecute, Synchronize; S-1-15-3-600613-1-1-687278551-2536506766-709235992:ReadAndExecute, Synchronize; S-1-15-3-600613-1-1-1036535598-2931694237-1921896810:ReadAndExecute, Synchronize; S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176:ListDirectory, Traverse, ReadAttributes, Synchronize"
+  },
+  {
+    "Path": "C:\\Users",
+    "Attributes": "ReadOnly, Directory",
+    "IsReparsePoint": false,
+    "Owner": "NT AUTHORITY\\SYSTEM",
+    "OwnerSid": "S-1-5-18",
+    "Protected": true,
+    "UntrustedAllowRules": "S-1-1-0:ReadAndExecute, Synchronize; S-1-5-32-545:ReadAndExecute, Synchronize; S-1-15-3-600613-1-1-2277284885-1279810147-943017689:ReadAndExecute, Synchronize; S-1-15-3-600613-1-1-2297511509-2254359490-3995113045:ReadAndExecute, Synchronize; S-1-15-3-65536-4045685566-1323397456-4055816110-285687253-194181-4019357623-1925838800-191844675:ListDirectory, Traverse, Synchronize"
+  },
+  {
+    "Path": "C:\\Users\\testuser",
+    "Attributes": "Directory",
+    "IsReparsePoint": false,
+    "Owner": "NT AUTHORITY\\SYSTEM",
+    "OwnerSid": "S-1-5-18",
+    "Protected": true,
+    "UntrustedAllowRules": "S-1-15-3-600613-1-1-2783066333-4201157914-208013681:ReadAndExecute, Synchronize; S-1-15-3-600613-1-1-4114023596-2762414414-1680153574:ReadAndExecute, Synchronize; S-1-15-3-65536-599108337-2355189375-1353122160-3480128286-3345335107-485756383-4087318168-230526575:Traverse, Synchronize"
+  },
+  {
+    "Path": "C:\\Users\\testuser\\AppData",
+    "Attributes": "Hidden, Directory",
+    "IsReparsePoint": false,
+    "Owner": "BUILTIN\\Administrators",
+    "OwnerSid": "S-1-5-32-544",
+    "Protected": false,
+    "UntrustedAllowRules": "S-1-15-3-600613-1-1-394853555-669430994-991690458:ReadAndExecute, Synchronize"
+  },
+  {
+    "Path": "C:\\Users\\testuser\\AppData\\Local",
+    "Attributes": "Directory",
+    "IsReparsePoint": false,
+    "Owner": "BUILTIN\\Administrators",
+    "OwnerSid": "S-1-5-32-544",
+    "Protected": false,
+    "UntrustedAllowRules": "S-1-15-3-600613-1-1-3578762970-4240302906-1719125678:ReadAndExecute, Synchronize"
+  },
+  {
+    "Path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+    "Attributes": "Directory",
+    "IsReparsePoint": false,
+    "Owner": "BUILTIN\\Administrators",
+    "OwnerSid": "S-1-5-32-544",
+    "Protected": false,
+    "UntrustedAllowRules": ""
+  }
+]

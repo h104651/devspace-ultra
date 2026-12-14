@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "journalId": "782f0fc0f839e8de9db03410bea6e66a",
+  "deviceId": "win11-arm64-workstation",
+  "state": "COMMITTED",
+  "recoveryRequired": false,
+  "previousInstanceId": "21142b64dc7545239030f265bdd5add3",
+  "newInstanceId": "d56bc31f1b4081585ba9dc0bdb45ac2b",
+  "previousBootIdentity": {
+    "schemaVersion": 1,
+    "platform": "win32",
+    "arch": "arm64",
+    "kernelBootRecordId": 205352,
+    "kernelStartTimeUtc": "2026-12-07T07:03:10.4080416Z",
+    "kernelBootMode": 0,
+    "kernelBootTypeRecordId": 205360,
+    "kernelBootType": 0,
+    "eventLogStartRecordId": 205337,
+    "prefetchBootId": 61,
+    "bootEpochFingerprint": "c20c3992ab3301662d07c5613b362d48c470c67a2f3fef2a0f4bf3750606205e",
+    "probeDurationMs": 13503
+  },
+  "targetBootIdentity": {
+    "schemaVersion": 1,
+    "platform": "win32",
+    "arch": "arm64",
+    "kernelBootRecordId": 205962,
+    "kernelStartTimeUtc": "2026-12-14T00:43:16.3298886Z",
+    "kernelBootMode": 0,
+    "kernelBootTypeRecordId": 205970,
+    "kernelBootType": 0,
+    "eventLogStartRecordId": 205952,
+    "prefetchBootId": 62,
+    "bootEpochFingerprint": "d33117bf7866775d4421dfce04cccc498e9fb793a7314680fed097a93e06001c",
+    "probeDurationMs": 152
+  },
+  "daemonProcess": {
+    "pid": 18472,
+    "creationFileTime": "134416900941554907",
+    "parentPid": 6716,
+    "executablePath": "C:\\Program Files\\nodejs\\node.exe",
+    "commandLineHash": "2c1124f3563e1d934c4ab96b04966f7c35e62e18f89f5135e8d765563626dbd1"
+  },
+  "backupDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64",
+  "recoveryEpoch": 2,
+  "recoveryNonce": "<REDACTED>",
+  "archivedFiles": [
+    {
+      "from": "C:\\Users\\testuser\\.devspace-ultra\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.daemon.lock",
+      "to": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.daemon.lock"
+    },
+    {
+      "from": "C:\\Users\\testuser\\.devspace-ultra\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.control.json",
+      "to": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.control.json"
+    },
+    {
+      "from": "C:\\Users\\testuser\\.devspace-ultra\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.health.json",
+      "to": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.health.json"
+    },
+    {
+      "from": "C:\\Users\\testuser\\.devspace-ultra\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.21142b64dc7545239030f265bdd5add3.ipc",
+      "to": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.21142b64dc7545239030f265bdd5add3.ipc"
+    }
+  ],
+  "createdAt": "2026-12-14T02:48:17.948Z",
+  "committedAt": "2026-12-14T02:48:24.125Z",
+  "committedSessionId": "bac10017-ecf2-48df-a3ef-c41a026367ea"
+}

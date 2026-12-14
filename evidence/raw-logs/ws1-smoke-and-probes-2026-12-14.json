@@ -1,0 +1,68 @@
+{
+  "recordedAtUtc": "2026-12-14T02:51:45Z",
+  "deviceId": "win11-arm64-workstation",
+  "agentName": "Workstation-1",
+  "releaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "gatewayProbes": {
+    "health": { "status": 200, "body": { "ok": true } },
+    "oauthAuthorizationServer": { "status": 200 },
+    "oauthProtectedResourceMcp": {
+      "status": 200,
+      "scopes_supported": [
+        "offline_access",
+        "mcp:access",
+        "tasks:submit",
+        "tasks:read",
+        "artifacts:read",
+        "kaggle:submit",
+        "kaggle:read",
+        "local:read",
+        "local:write",
+        "local:test",
+        "swarm:dispatch"
+      ]
+    },
+    "mcpUnauthenticatedPost": {
+      "status": 401,
+      "wwwAuthenticate": "Bearer resource_metadata=\"https://devspace-ultra-gateway.abdul-hsu.workers.dev/.well-known/oauth-protected-resource/mcp\""
+    }
+  },
+  "localTaskExecutorSmoke": {
+    "allowRawShell": false,
+    "probeCapabilities": [
+      "local:list_projects",
+      "local:project_status",
+      "local:git_status",
+      "local:read_file",
+      "local:write_file",
+      "local:patch_file",
+      "local:list_directory",
+      "local:find_files",
+      "local:search_text",
+      "local:find_repositories",
+      "local:create_directory",
+      "local:run_tests",
+      "local:build_project"
+    ],
+    "includesRawShellInProbe": false,
+    "positiveChecks": {
+      "local:list_projects": { "ok": true, "count": 6, "projectIds": ["devspace-ultra", "devspace-ultra-reintegrate", "astor-tuneup", "desktop", "downloads", "sandbox"] },
+      "local:project_status": { "ok": true, "projectId": "devspace-ultra", "gitDetected": true },
+      "local:git_status": { "ok": true, "projectId": "devspace-ultra", "branch": "feature/vnext-remote-gateway" },
+      "local:list_directory": { "ok": true, "projectId": "devspace-ultra", "relativePath": "vnext/scripts", "entries": ["setup-kaggle-credentials.js", "smoke-test-real-kaggle.ts"] },
+      "local:read_file": { "ok": true, "projectId": "devspace-ultra", "relativePath": "vnext/package.json", "packageName": "devspace-ultra" }
+    },
+    "negativeBoundaryChecks": {
+      "local:raw_shell": { "denied": true, "code": "RAW_SHELL_DENIED" },
+      "local:read_file_path_escape": { "denied": true, "code": "LOCAL_PROJECT_PATH_ESCAPE" }
+    }
+  },
+  "singleOutboundTcpConnection": {
+    "workerPid": 5600,
+    "localAddress": "192.168.183.212",
+    "localPort": 53864,
+    "remoteAddress": "104.21.73.12",
+    "remotePort": 443,
+    "state": "Established"
+  }
+}

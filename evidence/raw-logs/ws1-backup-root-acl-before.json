@@ -1,0 +1,36 @@
+{
+  "Path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+  "Owner": "BUILTIN\\Administrators",
+  "OwnerSid": "S-1-5-32-544",
+  "AreAccessRulesProtected": false,
+  "Sddl": "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+  "AccessRules": [
+    {
+      "Identity": "NT AUTHORITY\\SYSTEM",
+      "Sid": "S-1-5-18",
+      "Type": "Allow",
+      "Rights": "FullControl",
+      "IsInherited": true,
+      "InheritanceFlags": "ContainerInherit, ObjectInherit",
+      "PropagationFlags": "None"
+    },
+    {
+      "Identity": "BUILTIN\\Administrators",
+      "Sid": "S-1-5-32-544",
+      "Type": "Allow",
+      "Rights": "FullControl",
+      "IsInherited": true,
+      "InheritanceFlags": "ContainerInherit, ObjectInherit",
+      "PropagationFlags": "None"
+    },
+    {
+      "Identity": "TESTPC\\testuser",
+      "Sid": "S-1-5-21-3495889587-2993447374-3618865335-1000",
+      "Type": "Allow",
+      "Rights": "FullControl",
+      "IsInherited": true,
+      "InheritanceFlags": "ContainerInherit, ObjectInherit",
+      "PropagationFlags": "None"
+    }
+  ]
+}

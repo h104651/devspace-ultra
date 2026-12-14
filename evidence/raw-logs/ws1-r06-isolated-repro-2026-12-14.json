@@ -1,0 +1,25 @@
+{
+  "recordedAtUtc": "2026-12-14T02:54:12Z",
+  "releaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "isolatedFixtureDescription": "Temporary private directory under %USERPROFILE% (cleaned in finally) with pre-existing backupRoot created via fs.mkdirSync (AreAccessRulesProtected=false) and real prior-boot anchor (2026-12-07T07:03:10.4080416Z).",
+  "reproducedRecoveryOutcome": {
+    "ok": false,
+    "reason": "IPC_ACL_INVALID_BACKUP_DIR"
+  },
+  "diagnosticFile": {
+    "version": 1,
+    "deviceId": "repro-isolated-device",
+    "state": "FAIL_CLOSED",
+    "reason": "IPC_ACL_INVALID_BACKUP_DIR",
+    "recordedAt": "2026-12-14T02:54:12.163Z"
+  },
+  "reproducedIpcStatus": {
+    "ok": false,
+    "error": "IPC_OWNER_NOT_LIVE: operator reconciliation required."
+  },
+  "reproducedMonitorClassification": {
+    "phase": "PENDING",
+    "reason": "STATUS_UNVERIFIED",
+    "firstUnhealthyAt": 1797216852714
+  }
+}

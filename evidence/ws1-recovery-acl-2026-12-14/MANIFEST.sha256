@@ -1,0 +1,11 @@
+f03d8c06ae87390470c750baabd2fe3869874ad2e1346b89883ea70726c49b40  evidence/raw-logs/ws1-agent-daemon-2026-12-11-to-14.sanitized.log
+7b440897b8cecb9294e538abeb444c90dd66ce60303e89838f012548aeede50d  evidence/raw-logs/ws1-ancestors-before.json
+672868d0c444a92d389c38035de1e5ad4a746d2228b35bc62e5a71e03feb4bb9  evidence/raw-logs/ws1-backup-root-acl-after.json
+07fbdd9750636684f5733626c74f2e056120840ee698e64c7ffe84f587f45da9  evidence/raw-logs/ws1-backup-root-acl-before.json
+a99f445172e5ceb7689985c75812b469c8189e3970a67cf4e82efbba5e7ffb89  evidence/raw-logs/ws1-backup-root-inventory-before.json
+92e842eb37b25b5d02d807583dbdca14bb2dd543ca4657ea7152d64e05473f6f  evidence/raw-logs/ws1-r06-isolated-repro-2026-12-14.json
+df2426c0c1c46bf8892bbe1e151392da96d6f3ae5e07b1a8933cb6bcdbb9a874  evidence/raw-logs/ws1-recovery-journal-2026-12-14.sanitized.json
+d1ad0e731c88973b5c187e5dfcc0db58a9f650a971eecda75b9aacb1819f3877  evidence/raw-logs/ws1-scheduled-task-2026-12-14.sanitized.xml
+0f0b0181f65dda727884938df236d02649b3e4f47ce976cfd3f436fd075c0743  evidence/raw-logs/ws1-smoke-and-probes-2026-12-14.json
+0647874388cc631099c871935f1988fbf0f437efc7fb3128c5a0e4bf30cbbb64  evidence/raw-logs/ws1-stability-10m-2026-12-14.json
+8264e07e3bb29630643373db909235e58eac7221945091c4c619c2fdbccbe13d  evidence/ws1-recovery-acl-2026-12-14/WORKSTATION1_RECOVERY_ACL_ACCEPTANCE_REPORT.md

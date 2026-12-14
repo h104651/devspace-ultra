@@ -1,0 +1,378 @@
+[
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-04T06:53:15.6660592Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-07T07:56:36.6625359Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:32:53.9322879Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-983bce1-20261126",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-26T00:46:19.7870675Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-df8152f-20261203",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-03T02:24:27.3109952Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "prod-55a8e39-20261125",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:51:45.8164045Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-control",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-04T06:53:15.7041071Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-locks",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-04T06:53:15.7055499Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.6666c5fe379c8612638321d7716d9f12.ipc",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-03T02:57:24.6947703Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.control.json",
+    "IsDir": false,
+    "Length": 729,
+    "LastWriteTimeUtc": "2026-12-03T02:24:40.7305522Z",
+    "IsReparsePoint": false,
+    "SHA256": "486D6FCA8676F6CB50061CCAFEC3AF76556E6292ACEB1FC5BBA4E2E7C2E1419A"
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.daemon.lock",
+    "IsDir": false,
+    "Length": 130,
+    "LastWriteTimeUtc": "2026-12-03T02:24:33.6118794Z",
+    "IsReparsePoint": false,
+    "SHA256": "970B90C9FE5FBD4BF1231E3565C7B4A7B0EA0BEE91E44D6D6CE435542157F7B6"
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.health.json",
+    "IsDir": false,
+    "Length": 247,
+    "LastWriteTimeUtc": "2026-12-03T02:24:40.7368929Z",
+    "IsReparsePoint": false,
+    "SHA256": "62C5C387C8EC8B7858820189B052D6638A8BCAA7B909FE6D9D16DB50BCAEC946"
+  },
+  {
+    "RelativePath": "post-reboot-audit-20261204-1453\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock",
+    "IsDir": false,
+    "Length": 123,
+    "LastWriteTimeUtc": "2026-12-03T02:24:36.5692538Z",
+    "IsReparsePoint": false,
+    "SHA256": "0A0D70F34AE39578FF937771153D38D630FF932EC0804A175C5E04317C60B28D"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-07T07:55:43.8540977Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-locks",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-07T07:55:44.0149692Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\DevSpaceUltra_LocalAgent.post-switch.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-12-07T07:56:36.6879685Z",
+    "IsReparsePoint": false,
+    "SHA256": "73D386138DDCEE091C2F7650918F76855CA9AA2003B0174524BB122DCE573FCC"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\DevSpaceUltra_LocalAgent.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-12-07T07:55:42.5885166Z",
+    "IsReparsePoint": false,
+    "SHA256": "040781DE7DF55442C91845EFC1399D11A674A95DD0A720281B483E009CFE424A"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\service-config-df8152f.json",
+    "IsDir": false,
+    "Length": 356,
+    "LastWriteTimeUtc": "2026-12-03T02:24:19.5361266Z",
+    "IsReparsePoint": false,
+    "SHA256": "90A1AB70EF01009D6E8038E621D317C00E5CC2F9A7649B981B704DEE2B5A2EE2"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\version-info.json",
+    "IsDir": false,
+    "Length": 404,
+    "LastWriteTimeUtc": "2026-12-07T07:55:42.8253179Z",
+    "IsReparsePoint": false,
+    "SHA256": "2E351A9C9F7A786C5CA8C1AB6B048390C761CEF6F081147581D5B9F4DD21020C"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.04033ca18cd2a41d6333a974642ec454.ipc",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-02T06:08:29.8592192Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.07d3f204505716df1793abeee37192fb.ipc",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-26T05:39:01.0060465Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.4557ce2931fff82b4d47936742af0035.ipc",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-12-04T06:55:19.1430757Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.ce253ab49f2cf08d3945fe575249e6a4.ipc",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:52:21.2961997Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.control.json",
+    "IsDir": false,
+    "Length": 729,
+    "LastWriteTimeUtc": "2026-12-04T06:53:35.5288204Z",
+    "IsReparsePoint": false,
+    "SHA256": "217CE1ADF6ADEACE67DC3F5F2204C7EF2ABEAE7C5E24AAD5D01C0E23FDABFA00"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.daemon.lock",
+    "IsDir": false,
+    "Length": 130,
+    "LastWriteTimeUtc": "2026-12-04T06:53:31.7844502Z",
+    "IsReparsePoint": false,
+    "SHA256": "3842B9A078B146A31054FD965B14AB78F87CA6425913D8339F74E0F077E58904"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.health.json",
+    "IsDir": false,
+    "Length": 247,
+    "LastWriteTimeUtc": "2026-12-04T06:53:35.5327961Z",
+    "IsReparsePoint": false,
+    "SHA256": "80835D194B57DF06CAE664A60F930C866AD42C98FE4BE879289AC409015A6C1C"
+  },
+  {
+    "RelativePath": "pre-139c5b9-20261207\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock",
+    "IsDir": false,
+    "Length": 123,
+    "LastWriteTimeUtc": "2026-12-04T06:53:32.3289278Z",
+    "IsReparsePoint": false,
+    "SHA256": "45B9C5D1F6727E209935B2CDADBF016351A3FD84D3D99B55A6C33366DB6D96C0"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\audited-old-lock",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:32:53.9342880Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\config",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:07:55.7046950Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\launcher",
+    "IsDir": true,
+    "Length": 0,
+    "LastWriteTimeUtc": "2026-11-25T08:07:55.7016963Z",
+    "IsReparsePoint": false,
+    "SHA256": null
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\DevSpaceUltra_LocalAgent.xml",
+    "IsDir": false,
+    "Length": 1611,
+    "LastWriteTimeUtc": "2026-11-25T08:07:55.6874709Z",
+    "IsReparsePoint": false,
+    "SHA256": "B2E28AB64608B7DEFE88C6BDA310C3E5DE64B7959F89590197FA367507C36189"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\version-info.json",
+    "IsDir": false,
+    "Length": 438,
+    "LastWriteTimeUtc": "2026-11-25T08:07:55.7854882Z",
+    "IsReparsePoint": false,
+    "SHA256": "16932AB8CDB55EB3F6E50A2C8F40B99D92B644B4D92E52CFDB3F6A5ED1AEB91E"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\audited-old-lock\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock",
+    "IsDir": false,
+    "Length": 123,
+    "LastWriteTimeUtc": "2026-11-25T02:54:16.2342863Z",
+    "IsReparsePoint": false,
+    "SHA256": "CC31B1BAAF968E27469846727EC8F5D09EAADF335D2CD81DDE758924DC25D571"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\config\\.env",
+    "IsDir": false,
+    "Length": 690,
+    "LastWriteTimeUtc": "2026-10-30T05:27:07.6544260Z",
+    "IsReparsePoint": false,
+    "SHA256": "80F437B9FB5124D32A93E4D1F85AA3DA5D7BEE0C0D16A0B7819022FCA09A7584"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\config\\projects.json",
+    "IsDir": false,
+    "Length": 1845,
+    "LastWriteTimeUtc": "2026-09-24T07:18:50.0179483Z",
+    "IsReparsePoint": false,
+    "SHA256": "A96D6BB1EAC6206314A589195FBC9D63E692E41E61B0AD8883941593D3C02DCB"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\launcher\\agent-daemon.js",
+    "IsDir": false,
+    "Length": 2918,
+    "LastWriteTimeUtc": "2026-11-25T02:53:51.4038606Z",
+    "IsReparsePoint": false,
+    "SHA256": "C189DAAFED4F6EFEC1A368F664D292AB932BCA41EAFF0AC57B7E625E5C7DC6CE"
+  },
+  {
+    "RelativePath": "pre-55a8e39-20261125\\launcher\\launch-daemon.vbs",
+    "IsDir": false,
+    "Length": 176,
+    "LastWriteTimeUtc": "2026-10-30T05:31:28.4339077Z",
+    "IsReparsePoint": false,
+    "SHA256": "FEDDF1EDFDD065B43949232F6F9EEF131F7FC7CCD0396571B858F4DF5B7690CE"
+  },
+  {
+    "RelativePath": "pre-983bce1-20261126\\DevSpaceUltra_LocalAgent.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-11-26T00:46:19.7736240Z",
+    "IsReparsePoint": false,
+    "SHA256": "01F57C95ED45EECC62B03C41B51C6C41E5E11E27D13C7DCBA5F2DFF1863DB33A"
+  },
+  {
+    "RelativePath": "pre-983bce1-20261126\\service-config-55a8e39.json",
+    "IsDir": false,
+    "Length": 357,
+    "LastWriteTimeUtc": "2026-11-25T08:08:19.2023751Z",
+    "IsReparsePoint": false,
+    "SHA256": "782A1CE879914BD8613D159D9CA2B4AB0B0471945D701374725A2C1C5D0F79F2"
+  },
+  {
+    "RelativePath": "pre-983bce1-20261126\\version-info.json",
+    "IsDir": false,
+    "Length": 651,
+    "LastWriteTimeUtc": "2026-11-26T00:46:19.7877620Z",
+    "IsReparsePoint": false,
+    "SHA256": "045A10BCA450A3F6808FE35A8ED40CFE61101314BD1D62F0A662F2D28AE9EB30"
+  },
+  {
+    "RelativePath": "pre-df8152f-20261203\\DevSpaceUltra_LocalAgent.post-switch.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-12-03T02:24:27.3363473Z",
+    "IsReparsePoint": false,
+    "SHA256": "040781DE7DF55442C91845EFC1399D11A674A95DD0A720281B483E009CFE424A"
+  },
+  {
+    "RelativePath": "pre-df8152f-20261203\\DevSpaceUltra_LocalAgent.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-12-03T02:23:47.9900490Z",
+    "IsReparsePoint": false,
+    "SHA256": "C9C27ED1DD5D9EF9564C78E3B62DAAC54197FDF816FB3BF6962AB5D83CDC4712"
+  },
+  {
+    "RelativePath": "pre-df8152f-20261203\\service-config-983bce1.json",
+    "IsDir": false,
+    "Length": 357,
+    "LastWriteTimeUtc": "2026-11-26T00:46:18.5681683Z",
+    "IsReparsePoint": false,
+    "SHA256": "C1C6507A3DA4BF5CFEBBACBADDABA072D165F0E76CBF498B2FA9FC37C061D95B"
+  },
+  {
+    "RelativePath": "pre-df8152f-20261203\\version-info.json",
+    "IsDir": false,
+    "Length": 406,
+    "LastWriteTimeUtc": "2026-12-03T02:23:48.3557650Z",
+    "IsReparsePoint": false,
+    "SHA256": "7397CA6C4A5026E17F373AF9FD265E7C19BFFCC294B64E8FA3517F3AFC63EB47"
+  },
+  {
+    "RelativePath": "prod-55a8e39-20261125\\deployment-manifest.json",
+    "IsDir": false,
+    "Length": 1294,
+    "LastWriteTimeUtc": "2026-11-25T08:51:45.8309619Z",
+    "IsReparsePoint": false,
+    "SHA256": "47F180044B586D1D3233CAD4307A52593F8DF075CB5DAED41F310281E942C2E9"
+  },
+  {
+    "RelativePath": "prod-55a8e39-20261125\\DevSpaceUltra_LocalAgent.xml",
+    "IsDir": false,
+    "Length": 1735,
+    "LastWriteTimeUtc": "2026-11-25T08:51:45.7773689Z",
+    "IsReparsePoint": false,
+    "SHA256": "01F57C95ED45EECC62B03C41B51C6C41E5E11E27D13C7DCBA5F2DFF1863DB33A"
+  },
+  {
+    "RelativePath": "prod-55a8e39-20261125\\service-config.json",
+    "IsDir": false,
+    "Length": 357,
+    "LastWriteTimeUtc": "2026-11-25T08:08:19.2023751Z",
+    "IsReparsePoint": false,
+    "SHA256": "782A1CE879914BD8613D159D9CA2B4AB0B0471945D701374725A2C1C5D0F79F2"
+  }
+]
