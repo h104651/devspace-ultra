@@ -1,0 +1,47 @@
+{
+  "generatedAtUtc": "2026-12-14T09:36:54.364Z",
+  "baseSha": "3939cc5cd5c902d08b034f210d3f1cfa7360e929",
+  "branch": "fix/vnext-recovery-deployment-preflight",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/r06-r3-arm64-and-ps-parity-2026-12-14.json",
+      "bytes": 1285,
+      "sha256": "5629904ff08e2b4f88549cb531de733cd8b7ca97ffdc5993ad066a1c11bee41e"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-issue29-windows-tests-2026-12-14.log",
+      "bytes": 428,
+      "sha256": "0ff346449d7de1431f99ffbb226c930aad80e09d74b1435c2b21ab3811d110ea"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-issue31-windows-tests-2026-12-14.log",
+      "bytes": 339,
+      "sha256": "f216e1adb2d2b9ef07dd15423576f16e8ab26d7a1b90bad0e8b3e89414d51677"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-root-build-and-pack-2026-12-14.log",
+      "bytes": 2581,
+      "sha256": "585513e685abc5ecf5ea11c04bd5bb58dbcdf2e87368d5c77871ae35fa8b1995"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-run-all-tests-2026-12-14.log",
+      "bytes": 7733,
+      "sha256": "6e9c0a8da92ac5be4a67cca247e44f8066b94dd950785c2a996e469b05470c74"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-windows-tests-2026-12-14.log",
+      "bytes": 296,
+      "sha256": "ea7d5a878b86ceabaf93e8411c9d9aaf533e18e4d1667af123c85cb56ca9b3b6"
+    },
+    {
+      "path": "evidence/raw-logs/r06-r3-ws1-offline-diagnosis-2026-12-14.json",
+      "bytes": 13712,
+      "sha256": "41ab5f8a6f35fada042ef50134582bc7e8a08792f2a636e65324752a936de8ab"
+    },
+    {
+      "path": "evidence/r06-r3-review-closure-2026-12-14/R06_R3_CLOSURE_REPORT.md",
+      "bytes": 9270,
+      "sha256": "ed4a0b2a083445f54e8e91a7f74dc043937c7e6736441aff5bf96a64039c0f03"
+    }
+  ]
+}

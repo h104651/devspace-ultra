@@ -174,6 +174,7 @@ function attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ow
   }
   const diag = readVerifiedRecoveryDiagnostic(controlDir, hash, deviceId);
   if (diag) {
+    const now = Date.now();
     const diagMs = Date.parse(diag.recordedAt);
     const diagAttempt = diag.attemptInstanceId || diag.newInstanceId;
     const staleAgainstOwner = effectiveOwnerContext && Number.isFinite(effectiveOwnerContext.startedAt) &&
@@ -181,13 +182,27 @@ function attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ow
     const staleAgainstHealth = lastKnownHealth &&
       Date.parse(lastKnownHealth.recordedAt) > diagMs &&
       (!lastKnownHealth.instanceId || !diagAttempt || lastKnownHealth.instanceId !== diagAttempt);
-    const attemptMismatch = recoveryContext && recoveryContext.expectedAttemptInstanceId &&
-      diagAttempt !== recoveryContext.expectedAttemptInstanceId;
+    const attemptMismatch = recoveryContext && (
+      !recoveryContext.expectedAttemptInstanceId ||
+      diagAttempt !== recoveryContext.expectedAttemptInstanceId
+    );
     const expectedPrev = (recoveryContext && recoveryContext.expectedPreviousInstanceId) ||
       (effectiveOwnerContext && effectiveOwnerContext.instanceId);
     const previousMismatch = expectedPrev && diag.previousInstanceId &&
       diag.previousInstanceId !== expectedPrev && diagAttempt !== expectedPrev;
-    if (!staleAgainstOwner && !staleAgainstHealth && !attemptMismatch && !previousMismatch) {
+    const recoveryBootMismatch = recoveryContext && (
+      !recoveryContext.bootEpochFingerprint ||
+      !diag.bootEpochFingerprint ||
+      diag.bootEpochFingerprint !== recoveryContext.bootEpochFingerprint
+    );
+    const recoveryTimeMismatch = recoveryContext && (
+      !Number.isFinite(recoveryContext.startedAt) ||
+      recoveryContext.startedAt <= 0 ||
+      recoveryContext.startedAt > now + 300_000 ||
+      diagMs < recoveryContext.startedAt
+    );
+    if (!staleAgainstOwner && !staleAgainstHealth && !attemptMismatch && !previousMismatch &&
+        !recoveryBootMismatch && !recoveryTimeMismatch) {
       result.recoveryDiagnostic = diag;
     }
   }

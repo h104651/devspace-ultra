@@ -72,15 +72,51 @@ function validateRecoveryDiagnostic(recDiag, status, context, historical, previo
   if (recDiag.attemptInstanceId !== undefined && (typeof recDiag.attemptInstanceId !== 'string' || !HEX32_REGEX.test(recDiag.attemptInstanceId))) return null;
   if (recDiag.newInstanceId !== undefined && (typeof recDiag.newInstanceId !== 'string' || !HEX32_REGEX.test(recDiag.newInstanceId))) return null;
   if (recDiag.previousInstanceId !== undefined && (typeof recDiag.previousInstanceId !== 'string' || !HEX32_REGEX.test(recDiag.previousInstanceId))) return null;
-  if (context.expectedAttemptInstanceId && attemptId !== context.expectedAttemptInstanceId) return null;
+
+  const recCtx = status && status.recoveryContext && typeof status.recoveryContext === 'object' && !Array.isArray(status.recoveryContext)
+    ? status.recoveryContext
+    : null;
+  const expectedAttemptId = context.expectedAttemptInstanceId ||
+    (recCtx && typeof recCtx.expectedAttemptInstanceId === 'string' ? recCtx.expectedAttemptInstanceId : undefined);
+  if (expectedAttemptId !== undefined) {
+    if (typeof expectedAttemptId !== 'string' || !HEX32_REGEX.test(expectedAttemptId)) return null;
+    if (attemptId !== expectedAttemptId) return null;
+  }
+
+  const expectedRecBoot = context.expectedRecoveryBootFingerprint ||
+    (recCtx && typeof recCtx.bootEpochFingerprint === 'string' ? recCtx.bootEpochFingerprint : undefined);
+  if (expectedRecBoot !== undefined) {
+    if (typeof expectedRecBoot !== 'string' || !HEX64_REGEX.test(expectedRecBoot)) return null;
+    if (context.currentBootEpochFingerprint && expectedRecBoot !== context.currentBootEpochFingerprint) return null;
+    if (!recDiag.bootEpochFingerprint || recDiag.bootEpochFingerprint !== expectedRecBoot) return null;
+  }
+
+  const rawRecStartedAt = context.recoveryStartedAt !== undefined
+    ? context.recoveryStartedAt
+    : (recCtx ? recCtx.startedAt : undefined);
+  if (rawRecStartedAt !== undefined) {
+    if (!Number.isFinite(rawRecStartedAt) || rawRecStartedAt <= 0 || rawRecStartedAt > now + MAX_CLOCK_SKEW_MS) return null;
+    if (recMs === null || recMs < rawRecStartedAt) return null;
+  }
 
   const ownerCtx = status && status.ownerContext;
-  const anchorOwnerId = context.expectedPreviousInstanceId || (ownerCtx && ownerCtx.instanceId);
+  const expectedPrevId = context.expectedPreviousInstanceId ||
+    (recCtx && typeof recCtx.expectedPreviousInstanceId === 'string' ? recCtx.expectedPreviousInstanceId : undefined);
+  const anchorOwnerId = expectedPrevId || (ownerCtx && ownerCtx.instanceId);
   if (context.requireAttemptCorrelation && ['FAIL_CLOSED', 'RECOVERY_PENDING_GATEWAY'].includes(recDiag.state)) {
     if (!attemptId) return null;
-    if (!context.expectedAttemptInstanceId && !anchorOwnerId) return null;
-    if (anchorOwnerId && attemptId !== anchorOwnerId && recDiag.previousInstanceId !== anchorOwnerId) {
+    // Require a verified Attempt Anchor; never accept another attempt solely via matching previousInstanceId.
+    if (!expectedAttemptId || !HEX32_REGEX.test(expectedAttemptId) || attemptId !== expectedAttemptId) return null;
+    if (!recDiag.previousInstanceId) return null;
+    if (expectedPrevId && (!HEX32_REGEX.test(expectedPrevId) || recDiag.previousInstanceId !== expectedPrevId)) return null;
+    if (!expectedPrevId && ownerCtx && ownerCtx.instanceId &&
+        recDiag.previousInstanceId !== ownerCtx.instanceId && attemptId !== ownerCtx.instanceId) {
       return null;
+    }
+    if (!anchorOwnerId) return null;
+    if (context.requireRecoveryContextMeta || recCtx) {
+      if (!expectedRecBoot || !HEX64_REGEX.test(expectedRecBoot)) return null;
+      if (!Number.isFinite(rawRecStartedAt) || rawRecStartedAt <= 0 || rawRecStartedAt > now + MAX_CLOCK_SKEW_MS) return null;
     }
   }
   if (ownerCtx && ownerCtx.instanceId && recDiag.previousInstanceId &&
@@ -210,22 +246,32 @@ function run() {
     } catch {}
   }
   const now = Date.now();
-  const expectedAttemptInstanceId = status && status.recoveryContext && typeof status.recoveryContext.expectedAttemptInstanceId === 'string'
-    ? status.recoveryContext.expectedAttemptInstanceId
+  const recCtx = status && status.recoveryContext && typeof status.recoveryContext === 'object' ? status.recoveryContext : undefined;
+  const expectedAttemptInstanceId = recCtx && typeof recCtx.expectedAttemptInstanceId === 'string'
+    ? recCtx.expectedAttemptInstanceId
     : undefined;
-  const expectedPreviousInstanceId = (status && status.recoveryContext && typeof status.recoveryContext.expectedPreviousInstanceId === 'string'
-    ? status.recoveryContext.expectedPreviousInstanceId
+  const expectedPreviousInstanceId = (recCtx && typeof recCtx.expectedPreviousInstanceId === 'string'
+    ? recCtx.expectedPreviousInstanceId
     : undefined) || (status && status.ownerContext && typeof status.ownerContext.instanceId === 'string'
     ? status.ownerContext.instanceId
     : undefined);
+  const expectedRecoveryBootFingerprint = recCtx && typeof recCtx.bootEpochFingerprint === 'string'
+    ? recCtx.bootEpochFingerprint
+    : undefined;
+  const recoveryStartedAt = recCtx && Number.isFinite(recCtx.startedAt)
+    ? recCtx.startedAt
+    : undefined;
   const health = classifyHealth(status, {
     ...cfg,
     deviceId,
     ...(currentBootEpochFingerprint ? { currentBootEpochFingerprint } : {}),
     requireCurrentBootMatch,
     requireAttemptCorrelation: true,
+    requireRecoveryContextMeta: true,
     ...(expectedAttemptInstanceId ? { expectedAttemptInstanceId } : {}),
-    ...(expectedPreviousInstanceId ? { expectedPreviousInstanceId } : {})
+    ...(expectedPreviousInstanceId ? { expectedPreviousInstanceId } : {}),
+    ...(expectedRecoveryBootFingerprint ? { expectedRecoveryBootFingerprint } : {}),
+    ...(recoveryStartedAt !== undefined ? { recoveryStartedAt } : {})
   }, ownerExists, previous, now);
   const report = {
     version: 1,

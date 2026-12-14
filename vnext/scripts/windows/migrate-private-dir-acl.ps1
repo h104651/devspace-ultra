@@ -27,6 +27,258 @@ function Assert-NoReparsePointsOnPath([string]$TargetPath, [switch]$AllowMissing
     }
 }
 
+function Get-BytesSha256Hex([byte[]]$Bytes) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash($Bytes)
+        return ([System.BitConverter]::ToString($hashBytes)).Replace('-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function New-PrivateDirectorySecurity([System.Security.Principal.SecurityIdentifier]$CurrentSid, [string[]]$TrustedSids) {
+    $security = [System.Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $uniqueTrusted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($value in $TrustedSids) { [void]$uniqueTrusted.Add($value) }
+    foreach ($value in $uniqueTrusted) {
+        $identity = [System.Security.Principal.SecurityIdentifier]::new($value)
+        $inherit = [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+            $identity,
+            [System.Security.AccessControl.FileSystemRights]::FullControl,
+            $inherit,
+            [System.Security.AccessControl.PropagationFlags]::None,
+            [System.Security.AccessControl.AccessControlType]::Allow
+        )
+        $security.AddAccessRule($rule)
+    }
+    return $security
+}
+
+function New-PrivateFileSecurity([System.Security.Principal.SecurityIdentifier]$CurrentSid, [string[]]$TrustedSids) {
+    $security = [System.Security.AccessControl.FileSecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    $uniqueTrusted = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($value in $TrustedSids) { [void]$uniqueTrusted.Add($value) }
+    foreach ($value in $uniqueTrusted) {
+        $identity = [System.Security.Principal.SecurityIdentifier]::new($value)
+        $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+            $identity,
+            [System.Security.AccessControl.FileSystemRights]::FullControl,
+            [System.Security.AccessControl.InheritanceFlags]::None,
+            [System.Security.AccessControl.PropagationFlags]::None,
+            [System.Security.AccessControl.AccessControlType]::Allow
+        )
+        $security.AddAccessRule($rule)
+    }
+    return $security
+}
+
+function Assert-TrustedParentDirectory(
+    [string]$ParentPath,
+    [System.Security.Principal.SecurityIdentifier]$CurrentSid,
+    [string[]]$TrustedSids,
+    [switch]$AllowAppContainerTempSid
+) {
+    if (-not $ParentPath -or -not [IO.Directory]::Exists($ParentPath)) {
+        throw "Parent directory does not exist: '$ParentPath'"
+    }
+    Assert-NoReparsePointsOnPath -TargetPath $ParentPath
+    $parentAcl = Get-Acl -LiteralPath $ParentPath
+    $parentOwnerSid = $parentAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($TrustedSids -notcontains $parentOwnerSid) {
+        throw "Untrusted parent owner '$parentOwnerSid' on '$ParentPath'; refusing operation."
+    }
+    $danger = [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+              [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+              [System.Security.AccessControl.FileSystemRights]::TakeOwnership -bor
+              [System.Security.AccessControl.FileSystemRights]::Delete
+    foreach ($rule in $parentAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        $sidVal = $rule.IdentityReference.Value
+        if ($rule.AccessControlType -eq 'Deny' -and $sidVal -eq $CurrentSid.Value -and
+            ($rule.FileSystemRights -band ($danger -bor [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor [System.Security.AccessControl.FileSystemRights]::WriteData)) -ne 0 -and
+            ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0) {
+            throw "Unexpected Deny ACE for current user on parent '$ParentPath'."
+        }
+        if ($rule.AccessControlType -eq 'Allow' -and $TrustedSids -notcontains $sidVal -and
+            ($rule.FileSystemRights -band $danger) -ne 0 -and
+            ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0) {
+            if ($AllowAppContainerTempSid -and $sidVal -like 'S-1-15-3-*') { continue }
+            throw "Untrusted parent replacement permission for '$sidVal' on '$ParentPath'; refusing operation."
+        }
+    }
+}
+
+function Assert-TrustedAuditDirectory(
+    [string]$DirPath,
+    [System.Security.Principal.SecurityIdentifier]$CurrentSid,
+    [string[]]$TrustedSids
+) {
+    if (-not [IO.Directory]::Exists($DirPath)) {
+        throw "Audit destination directory does not exist: '$DirPath'"
+    }
+    Assert-NoReparsePointsOnPath -TargetPath $DirPath
+    $attrs = [IO.File]::GetAttributes($DirPath)
+    if (($attrs -band [IO.FileAttributes]::Directory) -eq 0) {
+        throw "Audit destination is not a directory: '$DirPath'"
+    }
+    $acl = Get-Acl -LiteralPath $DirPath
+    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($TrustedSids -notcontains $ownerSid) {
+        throw "Untrusted audit directory owner '$ownerSid' on '$DirPath'."
+    }
+    $writeOrReplace = [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+                      [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+                      [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+                      [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+                      [System.Security.AccessControl.FileSystemRights]::Delete -bor
+                      [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+                      [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+                      [System.Security.AccessControl.FileSystemRights]::TakeOwnership
+    $currentCanWrite = $false
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        $sidVal = $rule.IdentityReference.Value
+        $isInheritOnly = ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0
+        if ($isInheritOnly) { continue }
+        if ($rule.AccessControlType -eq 'Deny') {
+            if (($TrustedSids -contains $sidVal -or $sidVal -eq $CurrentSid.Value) -and
+                ($rule.FileSystemRights -band $writeOrReplace) -ne 0) {
+                throw "Deny ACE blocks trusted audit write/control on '$DirPath' for '$sidVal'."
+            }
+            continue
+        }
+        if ($TrustedSids -notcontains $sidVal) {
+            if (($rule.FileSystemRights -band $writeOrReplace) -ne 0) {
+                throw "Untrusted write/replacement permission for '$sidVal' on audit directory '$DirPath'."
+            }
+        } elseif ($sidVal -eq $CurrentSid.Value) {
+            $req = [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor [System.Security.AccessControl.FileSystemRights]::WriteData
+            if (($rule.FileSystemRights -band $req) -eq $req) {
+                $currentCanWrite = $true
+            }
+        }
+    }
+    if (-not $currentCanWrite) {
+        throw "Current user lacks CreateFiles/WriteData permission on audit directory '$DirPath'."
+    }
+}
+
+function Assert-TrustedAuditFile(
+    [string]$FilePath,
+    [System.Security.Principal.SecurityIdentifier]$CurrentSid,
+    [string[]]$TrustedSids
+) {
+    if (-not [IO.File]::Exists($FilePath)) {
+        throw "Expected audit file missing: '$FilePath'"
+    }
+    Assert-NoReparsePointsOnPath -TargetPath $FilePath
+    $attrs = [IO.File]::GetAttributes($FilePath)
+    if (($attrs -band [IO.FileAttributes]::Directory) -ne 0 -or ($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Audit file has unexpected attributes: '$FilePath'"
+    }
+    $acl = [IO.File]::GetAccessControl($FilePath)
+    $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if ($TrustedSids -notcontains $ownerSid) {
+        throw "Untrusted audit file owner '$ownerSid' on '$FilePath'."
+    }
+    $userCanRead = $false
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        $sidVal = $rule.IdentityReference.Value
+        if ($rule.AccessControlType -eq 'Deny') {
+            if ($TrustedSids -contains $sidVal -or $sidVal -eq $CurrentSid.Value) {
+                throw "Unexpected Deny ACE on audit file '$FilePath' for '$sidVal'."
+            }
+            continue
+        }
+        if ($TrustedSids -notcontains $sidVal) {
+            throw "Untrusted Allow ACE '$sidVal' on audit file '$FilePath'."
+        }
+        if ($sidVal -eq $CurrentSid.Value -and
+            ($rule.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadData) -eq [System.Security.AccessControl.FileSystemRights]::ReadData) {
+            $userCanRead = $true
+        }
+    }
+    if (-not $userCanRead) {
+        throw "Current user cannot read audit file '$FilePath'."
+    }
+}
+
+function Resolve-AuditFileSet([string]$BaseOutputPath) {
+    $dir = [IO.Path]::GetDirectoryName($BaseOutputPath)
+    $stem = [IO.Path]::GetFileNameWithoutExtension($BaseOutputPath)
+    $ext = [IO.Path]::GetExtension($BaseOutputPath)
+    if (-not $dir -or -not $stem) {
+        throw "AuditOutputPath must specify a valid directory and filename: '$BaseOutputPath'"
+    }
+    return [ordered]@{
+        auditDir = $dir
+        prePath = Join-Path $dir "${stem}.pre-mutation${ext}"
+        finalPath = $BaseOutputPath
+        errorPath = Join-Path $dir "${stem}.error${ext}"
+    }
+}
+
+function Write-AuditStreamBytes([System.IO.FileStream]$Stream, [byte[]]$Bytes, [string]$AuditRole) {
+    $Stream.Write($Bytes, 0, $Bytes.Length)
+    $Stream.Flush($true)
+}
+
+function Commit-ImmutableAuditStageFile([string]$StagePath, [string]$TargetPath, [string]$AuditRole) {
+    Assert-NoReparsePointsOnPath -TargetPath $TargetPath -AllowMissingLeaf
+    if ([IO.File]::Exists($TargetPath) -or [IO.Directory]::Exists($TargetPath)) {
+        throw "Audit target already exists; refusing to overwrite: '$TargetPath'"
+    }
+    [IO.File]::Move($StagePath, $TargetPath)
+}
+
+function Write-ImmutableAuditFile(
+    [string]$TargetPath,
+    [string]$Content,
+    [string]$AuditRole,
+    [System.Security.Principal.SecurityIdentifier]$CurrentSid,
+    [string[]]$TrustedSids
+) {
+    $auditDir = [IO.Path]::GetDirectoryName($TargetPath)
+    Assert-TrustedAuditDirectory -DirPath $auditDir -CurrentSid $CurrentSid -TrustedSids $TrustedSids
+    Assert-NoReparsePointsOnPath -TargetPath $TargetPath -AllowMissingLeaf
+    if ([IO.File]::Exists($TargetPath) -or [IO.Directory]::Exists($TargetPath)) {
+        throw "Audit target already exists; refusing to overwrite: '$TargetPath'"
+    }
+
+    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+    $bytes = $utf8NoBom.GetBytes($Content)
+    $stagePath = Join-Path $auditDir ('.tmp-audit-' + [Guid]::NewGuid().ToString('N').Substring(0, 12) + '.json')
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($stagePath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        Write-AuditStreamBytes -Stream $fs -Bytes $bytes -AuditRole $AuditRole
+        $fs.Dispose()
+        $fs = $null
+
+        $fileSec = New-PrivateFileSecurity -CurrentSid $CurrentSid -TrustedSids $TrustedSids
+        [IO.File]::SetAccessControl($stagePath, $fileSec)
+        Commit-ImmutableAuditStageFile -StagePath $stagePath -TargetPath $TargetPath -AuditRole $AuditRole
+        Assert-TrustedAuditFile -FilePath $TargetPath -CurrentSid $CurrentSid -TrustedSids $TrustedSids
+    } catch {
+        if ($fs) {
+            try { $fs.Dispose() } catch {}
+            $fs = $null
+        }
+        if ([IO.File]::Exists($stagePath)) {
+            try { [IO.File]::SetAttributes($stagePath, [IO.FileAttributes]::Normal) } catch {}
+            try { [IO.File]::Delete($stagePath) } catch {}
+        }
+        throw
+    }
+    return [ordered]@{
+        path = $TargetPath
+        bytes = $bytes.Length
+        sha256 = (Get-BytesSha256Hex $bytes)
+    }
+}
+
 function Get-DirectoryAclSnapshot([string]$PathToInspect) {
     $acl = Get-Acl -LiteralPath $PathToInspect
     $ownerSid = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
@@ -134,18 +386,6 @@ function Invoke-OfficialPrivateAclValidator([string]$PathToValidate) {
     }
 }
 
-function Write-NewAuditFile([string]$PathToWrite, [string]$Content) {
-    $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-    $bytes = $utf8NoBom.GetBytes($Content)
-    $fs = [System.IO.File]::Open($PathToWrite, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-    try {
-        $fs.Write($bytes, 0, $bytes.Length)
-        $fs.Flush($true)
-    } finally {
-        $fs.Dispose()
-    }
-}
-
 $state = 'INIT'
 $stateHistory = [System.Collections.Generic.List[string]]::new()
 function Set-MigrationState([string]$NextState) {
@@ -155,7 +395,10 @@ function Set-MigrationState([string]$NextState) {
 
 $full = $null
 $preAuditPath = $null
+$finalAuditPath = $null
+$errorAuditPath = $null
 $preAuditCreatedByUs = $false
+$preAuditSha256 = $null
 $beforeSnapshot = $null
 $afterSnapshot = $null
 $aclMutated = $false
@@ -164,7 +407,9 @@ $alreadyProtected = $false
 $validatorVerified = $false
 $auditCommitted = $false
 $operatorReconciliationRequired = $false
+$currentSid = $null
 $currentSidValue = $null
+$trusted = $null
 
 try {
     if (-not $ConfirmMigrate) {
@@ -191,24 +436,7 @@ try {
 
     # Verify parent directory has trusted owner and no untrusted replacement permissions.
     $parent = [IO.Path]::GetDirectoryName($full)
-    if (-not $parent -or -not [IO.Directory]::Exists($parent)) {
-        throw 'Target parent directory does not exist.'
-    }
-    $parentAcl = Get-Acl -LiteralPath $parent
-    $parentOwnerSid = $parentAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    if ($trusted -notcontains $parentOwnerSid) {
-        throw "Untrusted parent owner '$parentOwnerSid'; refusing migration."
-    }
-    $danger = [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
-              [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
-              [System.Security.AccessControl.FileSystemRights]::TakeOwnership
-    foreach ($rule in $parentAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
-        if ($rule.AccessControlType -eq 'Allow' -and $trusted -notcontains $rule.IdentityReference.Value -and
-            ($rule.FileSystemRights -band $danger) -ne 0 -and
-            ($rule.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0) {
-            throw "Untrusted parent replacement permission for '$($rule.IdentityReference.Value)'; refusing migration."
-        }
-    }
+    Assert-TrustedParentDirectory -ParentPath $parent -CurrentSid $currentSid -TrustedSids $trusted
 
     # Validate audit destination BEFORE inspecting/mutating or risking overwriting existing files.
     if ($AuditOutputPath) {
@@ -224,28 +452,51 @@ try {
             $auditFull.StartsWith($targetPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
             throw 'AuditOutputPath must not be the target directory or reside inside it.'
         }
-        Assert-NoReparsePointsOnPath -TargetPath $auditFull -AllowMissingLeaf
-        if ([IO.File]::Exists($auditFull) -or [IO.Directory]::Exists($auditFull)) {
-            throw "AuditOutputPath already exists; refusing to overwrite: '$auditFull'"
+        $auditFiles = Resolve-AuditFileSet -BaseOutputPath $auditFull
+        foreach ($candidate in @($auditFiles.finalPath, $auditFiles.prePath, $auditFiles.errorPath)) {
+            Assert-NoReparsePointsOnPath -TargetPath $candidate -AllowMissingLeaf
+            if ([IO.File]::Exists($candidate) -or [IO.Directory]::Exists($candidate)) {
+                throw "AuditOutputPath target or sibling already exists; refusing to overwrite: '$candidate'"
+            }
         }
-        $auditDir = [IO.Path]::GetDirectoryName($auditFull)
-        if (-not $auditDir) {
-            throw 'AuditOutputPath parent directory is invalid.'
-        }
+        $auditDir = $auditFiles.auditDir
         if ([IO.File]::Exists($auditDir)) {
             throw "AuditOutputPath parent is a file, not a directory: '$auditDir'"
         }
-        if (-not [IO.Directory]::Exists($auditDir)) {
-            [void][IO.Directory]::CreateDirectory($auditDir)
+        $existingParent = $auditDir
+        while ($existingParent -and -not [IO.Directory]::Exists($existingParent)) {
+            if ([IO.File]::Exists($existingParent)) {
+                throw "AuditOutputPath ancestor is a file, not a directory: '$existingParent'"
+            }
+            $existingParent = [IO.Path]::GetDirectoryName($existingParent)
         }
-        Assert-NoReparsePointsOnPath -TargetPath $auditDir
-        $preAuditPath = $auditFull
+        Assert-TrustedParentDirectory -ParentPath $existingParent -CurrentSid $currentSid -TrustedSids $trusted
+        if (-not [IO.Directory]::Exists($auditDir)) {
+            $dirSec = New-PrivateDirectorySecurity -CurrentSid $currentSid -TrustedSids $trusted
+            [void][IO.Directory]::CreateDirectory($auditDir, $dirSec)
+        } else {
+            $auditDirParent = [IO.Path]::GetDirectoryName($auditDir)
+            if ($auditDirParent) {
+                Assert-TrustedParentDirectory -ParentPath $auditDirParent -CurrentSid $currentSid -TrustedSids $trusted
+            }
+        }
+        Assert-TrustedAuditDirectory -DirPath $auditDir -CurrentSid $currentSid -TrustedSids $trusted
+        $preAuditPath = $auditFiles.prePath
+        $finalAuditPath = $auditFiles.finalPath
+        $errorAuditPath = $auditFiles.errorPath
     } else {
         $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-        Assert-NoReparsePointsOnPath -TargetPath $tempRoot
+        Assert-TrustedParentDirectory -ParentPath $tempRoot -CurrentSid $currentSid -TrustedSids $trusted -AllowAppContainerTempSid
         $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ')
         $rand = [Guid]::NewGuid().ToString('N').Substring(0, 8)
-        $preAuditPath = Join-Path $tempRoot "devspace-ultra-acl-audit-${stamp}-${rand}.json"
+        $autoAuditDir = Join-Path $tempRoot "devspace-ultra-acl-audit-${stamp}-${rand}"
+        $dirSec = New-PrivateDirectorySecurity -CurrentSid $currentSid -TrustedSids $trusted
+        [void][IO.Directory]::CreateDirectory($autoAuditDir, $dirSec)
+        Assert-TrustedAuditDirectory -DirPath $autoAuditDir -CurrentSid $currentSid -TrustedSids $trusted
+        $auditFiles = Resolve-AuditFileSet -BaseOutputPath (Join-Path $autoAuditDir 'audit.json')
+        $preAuditPath = $auditFiles.prePath
+        $finalAuditPath = $auditFiles.finalPath
+        $errorAuditPath = $auditFiles.errorPath
     }
 
     # Inspect target ACL BEFORE any mutation. Never force-takeover untrusted owners or rewrite unknown ACEs.
@@ -279,7 +530,7 @@ try {
     $alreadyProtected = [bool]$aclBeforeObj.AreAccessRulesProtected
     Set-MigrationState 'PRECHECK_VERIFIED'
 
-    # Persist pre-mutation evidence to disk BEFORE attempting any ACL change.
+    # Persist immutable pre-mutation evidence to its own file BEFORE attempting any ACL change.
     $preAuditRecord = [ordered]@{
         ok = $null
         state = 'PRE_MUTATION_AUDIT_PERSISTED'
@@ -292,12 +543,16 @@ try {
         operatorReconciliationRequired = $false
         recursiveMutation = $false
         childAclInheritanceNote = 'Target Backup Root DACL only; Windows NTFS inheritance propagation may update unprotected child objects while protected child objects and all child data remain unchanged.'
+        preMutationAuditPath = $preAuditPath
+        finalAuditPath = $finalAuditPath
+        errorAuditPath = $errorAuditPath
         recordedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
         runningUserSid = $currentSid.Value
         before = $beforeSnapshot
     }
-    Write-NewAuditFile -PathToWrite $preAuditPath -Content (($preAuditRecord | ConvertTo-Json -Depth 8) + "`n")
+    $preWriteRes = Write-ImmutableAuditFile -TargetPath $preAuditPath -Content (($preAuditRecord | ConvertTo-Json -Depth 8) + "`n") -AuditRole 'PreMutation' -CurrentSid $currentSid -TrustedSids $trusted
     $preAuditCreatedByUs = $true
+    $preAuditSha256 = $preWriteRes.sha256
     Set-MigrationState 'PRE_MUTATION_AUDIT_PERSISTED'
 
     if (-not $alreadyProtected) {
@@ -386,6 +641,14 @@ try {
         throw 'Child data inventory SHA-256 mismatch detected after ACL migration.'
     }
 
+    # Verify immutable pre-mutation audit remains intact and trusted before committing separate final audit.
+    Assert-TrustedAuditFile -FilePath $preAuditPath -CurrentSid $currentSid -TrustedSids $trusted
+    $currentPreSha = Get-BytesSha256Hex ([IO.File]::ReadAllBytes($preAuditPath))
+    if ($currentPreSha -ne $preAuditSha256) {
+        $operatorReconciliationRequired = $true
+        throw "Pre-mutation audit integrity mismatch before final commit ('$preAuditPath')."
+    }
+
     $committedHistory = @($stateHistory) + @('AUDIT_COMMITTED')
     $audit = [ordered]@{
         ok = $true
@@ -403,7 +666,9 @@ try {
         childAclInheritanceNote = 'Target Backup Root DACL only; Windows NTFS inheritance propagation may update unprotected child objects while protected child objects and all child data remain unchanged.'
         childDataPreserved = $childDataPreserved
         ownerChanged = ($beforeSnapshot.ownerSid -ne $afterSnapshot.ownerSid)
-        auditFilePath = $preAuditPath
+        auditFilePath = $finalAuditPath
+        preMutationAuditPath = $preAuditPath
+        preMutationAuditSha256 = $preAuditSha256
         recordedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
         runningUserSid = $currentSid.Value
         validatorExitCode = $validation.exitCode
@@ -412,7 +677,7 @@ try {
     }
     $json = $audit | ConvertTo-Json -Depth 8
     try {
-        [IO.File]::WriteAllText($preAuditPath, $json + "`n", [System.Text.UTF8Encoding]::new($false))
+        [void](Write-ImmutableAuditFile -TargetPath $finalAuditPath -Content ($json + "`n") -AuditRole 'Final' -CurrentSid $currentSid -TrustedSids $trusted)
     } catch {
         $operatorReconciliationRequired = $true
         throw "Final audit commit write failed (pre-mutation audit preserved at '$preAuditPath'): $($_.Exception.Message)"
@@ -439,16 +704,24 @@ try {
         recordedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
     }
     if ($currentSidValue) { $errAudit.runningUserSid = $currentSidValue }
-    if ($preAuditCreatedByUs -and $preAuditPath) { $errAudit.auditFilePath = $preAuditPath }
+    if ($preAuditCreatedByUs -and $preAuditPath) {
+        $errAudit.preMutationAuditPath = $preAuditPath
+        if ($preAuditSha256) { $errAudit.preMutationAuditSha256 = $preAuditSha256 }
+    }
     if ($beforeSnapshot) { $errAudit.before = $beforeSnapshot }
     if ($afterSnapshot) { $errAudit.after = $afterSnapshot }
 
-    # Never overwrite an existing audit file we did not create, and preserve pre-mutation snapshot if final write fails.
-    if ($preAuditCreatedByUs -and $preAuditPath) {
+    # Never modify/overwrite pre-mutation audit or any existing file; persist error audit to its own separate file.
+    if ($preAuditCreatedByUs -and $errorAuditPath -and $currentSid -and $trusted) {
         try {
-            [IO.File]::WriteAllText($preAuditPath, ($errAudit | ConvertTo-Json -Depth 8) + "`n", [System.Text.UTF8Encoding]::new($false))
+            $errJson = ($errAudit | ConvertTo-Json -Depth 8) + "`n"
+            $errWriteRes = Write-ImmutableAuditFile -TargetPath $errorAuditPath -Content $errJson -AuditRole 'Error' -CurrentSid $currentSid -TrustedSids $trusted
+            $errAudit.errorAuditPath = $errWriteRes.path
+            $errAudit.auditFilePath = $errWriteRes.path
         } catch {
+            $errAudit.errorAuditWriteError = $_.Exception.Message
             $errAudit.auditUpdateError = $_.Exception.Message
+            $errAudit.operatorReconciliationRequired = $true
         }
     }
     [Console]::Error.WriteLine(($errAudit | ConvertTo-Json -Depth 8))

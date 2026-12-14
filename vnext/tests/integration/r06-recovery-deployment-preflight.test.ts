@@ -424,16 +424,22 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
       assert.strictEqual(gatewayUrlCalled.count, 0, 'Must fail closed before Gateway preflight');
       assert.strictEqual(fs.existsSync(path.join(dirs.controlDir, `${hash}.daemon.lock`)), true, 'Residuals must remain untouched');
 
-      // Verify F02: ipc-control status + monitor-agent-health report immediate ALERT / IPC_ACL_INVALID_BACKUP_DIR
+      // Verify B03/F02: Real Case 3 ACL failure happens before Journal creation and releases recovery.lock.
+      // recovery-diagnostic.json on disk + ipc-control preserve exact forensic reason, while monitor-agent-health
+      // has no trusted Attempt Anchor and safely degrades to generic PENDING (IPC_OWNER_NOT_LIVE) without trusting
+      // an unanchored diagnostic solely via previousInstanceId.
+      assert.strictEqual(fs.existsSync(path.join(dirs.controlDir, `${hash}.recovery-journal.json`)), false);
+      assert.strictEqual(fs.existsSync(path.join(dirs.controlDir, `${hash}.recovery.lock`)), false);
       const st = invokeIpcStatus(dirs, dev.deviceId);
       assert.strictEqual(st.data.ok, false);
       assert.ok(String(st.data.error).startsWith('IPC_OWNER_NOT_LIVE:'));
+      assert.strictEqual(st.data.recoveryContext, undefined);
       assert.strictEqual(st.data.recoveryDiagnostic?.state, 'FAIL_CLOSED');
       assert.strictEqual(st.data.recoveryDiagnostic?.reason, 'IPC_ACL_INVALID_BACKUP_DIR');
       const mon = invokeMonitor(dirs);
-      assert.strictEqual(mon.status, 1);
-      assert.strictEqual(mon.report.phase, 'ALERT');
-      assert.strictEqual(mon.report.reason, 'IPC_ACL_INVALID_BACKUP_DIR');
+      assert.strictEqual(mon.status, 0);
+      assert.strictEqual(mon.report.phase, 'PENDING');
+      assert.strictEqual(mon.report.reason, 'IPC_OWNER_NOT_LIVE');
 
       if (IS_WINDOWS) {
         // Unconfirmed migration must refuse
@@ -1366,9 +1372,212 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
     }
   });
 
-  // 15 (B04). Isolated ACL migration transaction state, audit destination validation & fault injection
+  // 14B (R3-01 / B03). Remaining Attempt Anchor closure regressions (A-E)
+  await test('R06-R3-B03: Case 3 unanchored fallback, same-boot different-attempt rejection, boot/time baseline & trusted anchor correlation', async () => {
+    const dirs = createIsolatedDirs('dsu-r06-r3-b03-', { createBackupDir: true });
+    try {
+      const deviceId = `r06-r3-b03-${crypto.randomBytes(4).toString('hex')}`;
+      const hash = crypto.createHash('sha256').update(deviceId.toLowerCase()).digest('hex');
+      fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:1/ws/agent\nAGENT_ID=${deviceId}\nAGENT_TOKEN=dsu_device_fixture.sig\n`);
+
+      const curBoot = IS_WINDOWS ? probeWindowsBootIdentity() : makeBoot(2, '2026-12-14T00:00:00.0000000Z');
+      const prevBoot = makePriorBoot(curBoot);
+      const selfProc = IS_WINDOWS
+        ? probeSelfProcessIdentity()
+        : { pid: process.pid, creationFileTime: '134408499990000001', parentPid: process.ppid, executablePath: process.execPath, commandLineHash: hashCommandLine('test') };
+      const residual = writeResidualV2State(dirs, deviceId, prevBoot);
+      const diagPath = path.join(dirs.controlDir, `${hash}.recovery-diagnostic.json`);
+      const journalPath = path.join(dirs.controlDir, `${hash}.recovery-journal.json`);
+      const recLockPath = path.join(dirs.controlDir, `${hash}.recovery.lock`);
+      const monReportPath = path.join(dirs.controlDir, `${hash}.monitor-health.json`);
+
+      // A. Real Case 3 ACL failure: no Recovery Journal, recovery.lock released -> monitor degrades safely to PENDING -> ALERT after ALERT_AFTER_MS
+      const attemptCase3 = crypto.randomBytes(16).toString('hex');
+      const case3Res = await acquireStartupOwnership({
+        controlDir: dirs.controlDir,
+        lockDir: dirs.lockDir,
+        backupRoot: dirs.backupDir,
+        deviceId,
+        deviceHash: hash,
+        instanceId: attemptCase3,
+        gatewayUrl: 'http://127.0.0.1:1/ws/agent',
+        agentToken: 'dsu_device_fixture.sig'
+      }, {
+        bootProbe: () => curBoot,
+        checkPriorAnchorContinuity: () => ({ ok: true }),
+        selfProcessProbe: () => selfProc,
+        processProbe: () => ({ status: 'ABSENT' }),
+        httpPostJson: async () => { throw new Error('Should not reach Gateway'); }
+      });
+      assert.strictEqual(case3Res.ok, false);
+      assert.strictEqual(case3Res.reason, 'IPC_ACL_INVALID_BACKUP_DIR');
+      assert.strictEqual(fs.existsSync(journalPath), false);
+      assert.strictEqual(fs.existsSync(recLockPath), false);
+      const diskDiag = JSON.parse(fs.readFileSync(diagPath, 'utf8'));
+      assert.strictEqual(diskDiag.reason, 'IPC_ACL_INVALID_BACKUP_DIR');
+      assert.strictEqual(diskDiag.attemptInstanceId, attemptCase3);
+      assert.strictEqual(diskDiag.previousInstanceId, residual.instanceId);
+
+      const monCase3 = invokeMonitor(dirs);
+      assert.strictEqual(monCase3.status, 0);
+      assert.strictEqual(monCase3.report.phase, 'PENDING');
+      assert.strictEqual(monCase3.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // Existing monitor escalation after ALERT_AFTER_MS (300s) still alerts generically
+      const agedReport = { ...monCase3.report, firstUnhealthyAt: Date.now() - 301_000 };
+      fs.writeFileSync(monReportPath, JSON.stringify(agedReport), { mode: 0o600 });
+      const monCase3Escalated = invokeMonitor(dirs);
+      assert.strictEqual(monCase3Escalated.status, 1);
+      assert.strictEqual(monCase3Escalated.report.phase, 'ALERT');
+      assert.strictEqual(monCase3Escalated.report.reason, 'IPC_OWNER_NOT_LIVE');
+      fs.unlinkSync(monReportPath);
+
+      // B & E. Same Boot, same Previous Owner, different Attempt (both unanchored and anchored via recovery.lock) -> never false exact alert
+      const otherAttempt = 'b'.repeat(32);
+      const trustedAttempt = 'a'.repeat(32);
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'ARCHIVE_RESIDUALS_FAILED',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: otherAttempt,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const monNoAnchorSamePrev = invokeMonitor(dirs);
+      assert.strictEqual(monNoAnchorSamePrev.status, 0);
+      assert.strictEqual(monNoAnchorSamePrev.report.phase, 'PENDING');
+      assert.strictEqual(monNoAnchorSamePrev.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // Anchored via recovery.lock for trustedAttempt while diag belongs to otherAttempt -> rejected
+      const lockAcquiredAt = new Date(Date.now() - 60_000).toISOString();
+      fs.writeFileSync(recLockPath, JSON.stringify({
+        schemaVersion: 2,
+        deviceId,
+        instanceId: trustedAttempt,
+        bootIdentity: curBoot,
+        daemonProcess: { pid: 999994, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') },
+        guardBackend: 'test',
+        acquiredAt: lockAcquiredAt
+      }), { mode: 0o600 });
+      const stDiffAttempt = invokeIpcStatus(dirs, deviceId);
+      assert.strictEqual(stDiffAttempt.data.recoveryContext?.expectedAttemptInstanceId, trustedAttempt);
+      assert.strictEqual(stDiffAttempt.data.recoveryDiagnostic, undefined);
+      const monDiffAttempt = invokeMonitor(dirs);
+      assert.strictEqual(monDiffAttempt.status, 0);
+      assert.strictEqual(monDiffAttempt.report.phase, 'PENDING');
+      assert.strictEqual(monDiffAttempt.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // D1. Correct trusted Attempt via recovery.lock -> exact RECOVERY_PENDING_GATEWAY / FAIL_CLOSED diagnostic accepted
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'GATEWAY_RECOVERY_DENIED',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: trustedAttempt,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const stLockMatch = invokeIpcStatus(dirs, deviceId);
+      assert.strictEqual(stLockMatch.data.recoveryDiagnostic?.reason, 'GATEWAY_RECOVERY_DENIED');
+      const monLockMatch = invokeMonitor(dirs);
+      assert.strictEqual(monLockMatch.status, 1);
+      assert.strictEqual(monLockMatch.report.phase, 'ALERT');
+      assert.strictEqual(monLockMatch.report.reason, 'GATEWAY_RECOVERY_DENIED');
+
+      // C. Recovery Context Boot mismatch & Time Baseline mismatch -> rejected by ipc-control and monitor
+      fs.writeFileSync(recLockPath, JSON.stringify({
+        schemaVersion: 2,
+        deviceId,
+        instanceId: trustedAttempt,
+        bootIdentity: { ...curBoot, bootEpochFingerprint: 'f'.repeat(64) },
+        daemonProcess: { pid: 999994, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') },
+        guardBackend: 'test',
+        acquiredAt: lockAcquiredAt
+      }), { mode: 0o600 });
+      assert.strictEqual(invokeIpcStatus(dirs, deviceId).data.recoveryDiagnostic, undefined);
+      const monBootMismatch = invokeMonitor(dirs);
+      assert.strictEqual(monBootMismatch.status, 0);
+      assert.strictEqual(monBootMismatch.report.phase, 'PENDING');
+      assert.strictEqual(monBootMismatch.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // Time baseline mismatch: recoveryContext.startedAt is AFTER diag.recordedAt
+      fs.unlinkSync(recLockPath);
+      fs.writeFileSync(journalPath, JSON.stringify({
+        schemaVersion: 2,
+        journalId: 'c'.repeat(32),
+        deviceId,
+        state: 'FAILED_CLOSED',
+        recoveryRequired: true,
+        previousInstanceId: residual.instanceId,
+        newInstanceId: trustedAttempt,
+        previousBootIdentity: prevBoot,
+        targetBootIdentity: curBoot,
+        daemonProcess: { pid: 999995, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') },
+        backupDir: path.join(dirs.backupDir, 'reboot-recovery-r3-b03'),
+        recoveryEpoch: 1,
+        recoveryNonce: 'd'.repeat(32),
+        archivedFiles: [],
+        createdAt: new Date(Date.now() + 30_000).toISOString()
+      }), { mode: 0o600 });
+      assert.strictEqual(invokeIpcStatus(dirs, deviceId).data.recoveryDiagnostic, undefined);
+      const monTimeMismatch = invokeMonitor(dirs);
+      assert.strictEqual(monTimeMismatch.status, 0);
+      assert.strictEqual(monTimeMismatch.report.phase, 'PENDING');
+      assert.strictEqual(monTimeMismatch.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // D2. Correct trusted Attempt via recovery-journal with valid Boot + Time Baseline -> exact ALERT
+      const journalCreatedMs = Date.now() - 5_000;
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'GATEWAY_RECOVERY_DENIED',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: trustedAttempt,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      fs.writeFileSync(journalPath, JSON.stringify({
+        schemaVersion: 2,
+        journalId: 'c'.repeat(32),
+        deviceId,
+        state: 'FAILED_CLOSED',
+        recoveryRequired: true,
+        previousInstanceId: residual.instanceId,
+        newInstanceId: trustedAttempt,
+        previousBootIdentity: prevBoot,
+        targetBootIdentity: curBoot,
+        daemonProcess: { pid: 999995, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') },
+        backupDir: path.join(dirs.backupDir, 'reboot-recovery-r3-b03'),
+        recoveryEpoch: 1,
+        recoveryNonce: 'd'.repeat(32),
+        archivedFiles: [],
+        createdAt: new Date(journalCreatedMs).toISOString()
+      }), { mode: 0o600 });
+      const stJournalMatch = invokeIpcStatus(dirs, deviceId);
+      assert.strictEqual(stJournalMatch.data.recoveryDiagnostic?.reason, 'GATEWAY_RECOVERY_DENIED');
+      const monJournalMatch = invokeMonitor(dirs);
+      assert.strictEqual(monJournalMatch.status, 1);
+      assert.strictEqual(monJournalMatch.report.phase, 'ALERT');
+      assert.strictEqual(monJournalMatch.report.reason, 'GATEWAY_RECOVERY_DENIED');
+
+      // E. Untrusted/corrupt anchor (corrupt journal) -> no false exact alert
+      fs.writeFileSync(journalPath, '{corrupt-journal', { mode: 0o600 });
+      const monCorruptJournal = invokeMonitor(dirs);
+      assert.strictEqual(monCorruptJournal.status, 0);
+      assert.strictEqual(monCorruptJournal.report.phase, 'PENDING');
+      assert.strictEqual(monCorruptJournal.report.reason, 'IPC_OWNER_NOT_LIVE');
+    } finally {
+      cleanupDirsAndSpawned([], dirs.root);
+    }
+  });
+
+  // 15 (B04). Isolated ACL migration transaction state, immutable pre-mutation audit & fault injection
   if (IS_WINDOWS) {
-    await test('R06-B04: migrate-private-dir-acl.ps1 preserves pre-mutation evidence, tracks real mutation state, handles faults & NTFS inheritance', async () => {
+    await test('R06-B04: migrate-private-dir-acl.ps1 preserves immutable pre-mutation evidence, uses separate final/error files & handles faults', async () => {
       const dirs = createIsolatedDirs('dsu-r06-b04-', { createBackupDir: true });
       try {
         const subInherited = path.join(dirs.backupDir, 'sub-inherited');
@@ -1384,7 +1593,7 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         const subProtectedSddlBefore = runPs51Command(`(Get-Acl -LiteralPath '${subProtected}').Sddl`).stdout.trim();
         const backupSddlBefore = runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim();
 
-        // 1. Audit path already exists -> refuse without overwriting or mutating ACL
+        // 1. Audit path or sibling pre-mutation/error file already exists -> refuse without overwriting or mutating ACL
         const existingAudit = path.join(dirs.root, 'existing-audit.json');
         fs.writeFileSync(existingAudit, 'do-not-overwrite');
         const resExist = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', existingAudit]);
@@ -1392,7 +1601,14 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(fs.readFileSync(existingAudit, 'utf8'), 'do-not-overwrite');
         assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
 
-        // 2. Audit path not writable (parent is a file / read-only ACL dir) -> fail before Set-Acl
+        const existingPreSibling = path.join(dirs.root, 'existing-sibling.pre-mutation.json');
+        fs.writeFileSync(existingPreSibling, 'do-not-overwrite-pre');
+        const resExistPre = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(dirs.root, 'existing-sibling.json')]);
+        assert.notStrictEqual(resExistPre.status, 0);
+        assert.strictEqual(fs.readFileSync(existingPreSibling, 'utf8'), 'do-not-overwrite-pre');
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
+
+        // 2. Audit path not writable / untrusted ACL / Reparse point -> fail before Set-Acl
         const fileParent = path.join(dirs.root, 'not-a-dir');
         fs.writeFileSync(fileParent, 'x');
         const resFileParent = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(fileParent, 'audit.json')]);
@@ -1410,9 +1626,25 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         const resPreFail = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(roDir, 'audit.json')]);
         assert.notStrictEqual(resPreFail.status, 0);
         const errPreFail = JSON.parse(resPreFail.stderr.trim());
-        assert.strictEqual(errPreFail.state, 'PRECHECK_VERIFIED');
         assert.strictEqual(errPreFail.aclMutated, false);
         assert.strictEqual(errPreFail.migrated, false);
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
+
+        // Untrusted Users Write ACE on audit destination dir -> refuse before Set-Acl
+        const untrustedAuditDir = path.join(dirs.root, 'untrusted-audit-dir');
+        assertPrivateDirectory(untrustedAuditDir, true);
+        runPs51Command(`
+          $acl = Get-Acl -LiteralPath '${untrustedAuditDir}'
+          $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+            [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545'),
+            [System.Security.AccessControl.FileSystemRights]::Write,
+            [System.Security.AccessControl.AccessControlType]::Allow
+          ))
+          Set-Acl -LiteralPath '${untrustedAuditDir}' -AclObject $acl
+        `);
+        const resUntrustedAudit = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(untrustedAuditDir, 'audit.json')]);
+        assert.notStrictEqual(resUntrustedAudit.status, 0);
+        assert.strictEqual(JSON.parse(resUntrustedAudit.stderr.trim()).aclMutated, false);
         assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
 
         // 3. Audit path is a Reparse Point -> refuse before Set-Acl
@@ -1425,8 +1657,10 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(JSON.parse(resJunction.stderr.trim()).aclMutated, false);
         execFileSync('cmd.exe', ['/c', 'rmdir', jPath], { windowsHide: true });
 
-        // 4. Set-Acl fails before mutating -> state=ACL_MUTATION_ATTEMPTED, aclMutated=false, pre-mutation audit persisted
+        // 4. Set-Acl fails before mutating -> state=ACL_MUTATION_ATTEMPTED, aclMutated=false, immutable pre-mutation audit + separate error audit
         const failSetAudit = path.join(dirs.root, 'fail-set-acl-audit.json');
+        const failSetPreAudit = path.join(dirs.root, 'fail-set-acl-audit.pre-mutation.json');
+        const failSetErrAudit = path.join(dirs.root, 'fail-set-acl-audit.error.json');
         const resSetFail = runPs51Command(`
           function Set-Acl { param($LiteralPath, $AclObject) throw 'SIMULATED_SET_ACL_FAILURE' }
           & '${MIGRATE_ACL_PS1}' -LiteralPath '${dirs.backupDir}' -ConfirmMigrate -AuditOutputPath '${failSetAudit}'
@@ -1438,10 +1672,16 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(errSetFail.aclMutated, false);
         assert.strictEqual(errSetFail.migrated, false);
         assert.strictEqual(errSetFail.mutationUncertain, false);
-        assert.ok(fs.existsSync(failSetAudit) && JSON.parse(fs.readFileSync(failSetAudit, 'utf8')).before.sddl === backupSddlBefore);
+        assert.strictEqual(fs.existsSync(failSetAudit), false);
+        assert.strictEqual(fs.existsSync(failSetPreAudit), true);
+        assert.strictEqual(fs.existsSync(failSetErrAudit), true);
+        assert.strictEqual(sha256File(failSetPreAudit), errSetFail.preMutationAuditSha256);
+        assert.strictEqual(JSON.parse(fs.readFileSync(failSetPreAudit, 'utf8')).state, 'PRE_MUTATION_AUDIT_PERSISTED');
+        assert.strictEqual(JSON.parse(fs.readFileSync(failSetPreAudit, 'utf8')).before.sddl, backupSddlBefore);
 
-        // 5. Set-Acl completes without observable change -> MUTATION_UNCERTAIN
+        // 5. Set-Acl completes without observable change -> MUTATION_UNCERTAIN, pre-mutation audit immutable
         const uncertainAudit = path.join(dirs.root, 'uncertain-audit.json');
+        const uncertainPreAudit = path.join(dirs.root, 'uncertain-audit.pre-mutation.json');
         const resUncertain = runPs51Command(`
           function Set-Acl { param($LiteralPath, $AclObject) }
           & '${MIGRATE_ACL_PS1}' -LiteralPath '${dirs.backupDir}' -ConfirmMigrate -AuditOutputPath '${uncertainAudit}'
@@ -1452,11 +1692,15 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(errUncertain.state, 'MUTATION_UNCERTAIN');
         assert.strictEqual(errUncertain.mutationUncertain, true);
         assert.strictEqual(errUncertain.operatorReconciliationRequired, true);
+        assert.strictEqual(fs.existsSync(uncertainAudit), false);
+        assert.strictEqual(sha256File(uncertainPreAudit), errUncertain.preMutationAuditSha256);
 
-        // 6. Set-Acl succeeds, then Validator fails -> state=ACL_MUTATED, aclMutated=true, migrated=true, operatorReconciliationRequired=true (no blind rollback)
+        // 6. Set-Acl succeeds, then Validator fails -> state=ACL_MUTATED, aclMutated=true, no blind rollback, immutable pre-mutation audit + error audit
         const dirValFail = createIsolatedDirs('dsu-r06-b04-val-', { createBackupDir: true });
         try {
           const valFailAudit = path.join(dirValFail.root, 'val-fail-audit.json');
+          const valFailPreAudit = path.join(dirValFail.root, 'val-fail-audit.pre-mutation.json');
+          const valFailErrAudit = path.join(dirValFail.root, 'val-fail-audit.error.json');
           const tmpValPs1 = path.join(dirValFail.root, 'mig-valfail.ps1');
           const patchedVal = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
             .replace('$validation = Invoke-OfficialPrivateAclValidator $full', "$validation = @{ exitCode = 1; output = 'SIMULATED_VALIDATOR_FAIL' }");
@@ -1469,42 +1713,122 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
           assert.strictEqual(errValFail.migrated, true);
           assert.strictEqual(errValFail.validatorVerified, false);
           assert.strictEqual(errValFail.operatorReconciliationRequired, true);
-          assert.ok(fs.existsSync(valFailAudit));
-          assert.strictEqual(JSON.parse(fs.readFileSync(valFailAudit, 'utf8')).state, 'ACL_MUTATED');
+          assert.strictEqual(fs.existsSync(valFailAudit), false);
+          assert.strictEqual(fs.existsSync(valFailPreAudit), true);
+          assert.strictEqual(fs.existsSync(valFailErrAudit), true);
+          assert.strictEqual(sha256File(valFailPreAudit), errValFail.preMutationAuditSha256);
+          assert.strictEqual(JSON.parse(fs.readFileSync(valFailPreAudit, 'utf8')).state, 'PRE_MUTATION_AUDIT_PERSISTED');
+          assert.strictEqual(JSON.parse(fs.readFileSync(valFailErrAudit, 'utf8')).state, 'ACL_MUTATED');
           assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirValFail.backupDir}').AreAccessRulesProtected`).stdout.trim(), 'True', 'Must NOT blindly rollback hardened ACL');
         } finally {
           cleanupDirsAndSpawned([], dirValFail.root);
         }
 
-        // 7. Set-Acl + Validator succeed, then Final Audit write fails -> state=VALIDATOR_VERIFIED, aclMutated=true, pre-mutation evidence intact
-        const dirFinalFail = createIsolatedDirs('dsu-r06-b04-fin-', { createBackupDir: true });
+        // 7A (R3-02 Test A + D). Final Audit starts writing partial bytes then fails -> no final file, no leftover stage file, pre-mutation bytes & SHA-256 untouched
+        const dirPartFail = createIsolatedDirs('dsu-r06-b04-part-', { createBackupDir: true });
         try {
-          const finFailAudit = path.join(dirFinalFail.root, 'final-fail-audit.json');
-          fs.copyFileSync(IPC_ACL_PS1, path.join(dirFinalFail.root, 'ipc-private-acl.ps1'));
-          const tmpFinPs1 = path.join(dirFinalFail.root, 'mig-finfail.ps1');
-          const patchedFin = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
-            .replace('[IO.File]::WriteAllText($preAuditPath, $json + "`n", [System.Text.UTF8Encoding]::new($false))', "[IO.File]::SetAttributes($preAuditPath, [IO.FileAttributes]::ReadOnly); [IO.File]::WriteAllText($preAuditPath, $json + \"`n\", [System.Text.UTF8Encoding]::new($false))");
-          fs.writeFileSync(tmpFinPs1, patchedFin, 'utf8');
-          const resFinFail = runPs51(tmpFinPs1, ['-LiteralPath', dirFinalFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', finFailAudit]);
-          assert.notStrictEqual(resFinFail.status, 0);
-          const errFinFail = JSON.parse(resFinFail.stderr.trim());
-          assert.strictEqual(errFinFail.state, 'VALIDATOR_VERIFIED');
-          assert.strictEqual(errFinFail.aclMutated, true);
-          assert.strictEqual(errFinFail.migrated, true);
-          assert.strictEqual(errFinFail.validatorVerified, true);
-          assert.strictEqual(errFinFail.auditCommitted, false);
-          assert.strictEqual(errFinFail.operatorReconciliationRequired, true);
-          assert.ok(fs.existsSync(finFailAudit));
-          const preservedPre = JSON.parse(fs.readFileSync(finFailAudit, 'utf8'));
-          assert.strictEqual(preservedPre.state, 'PRE_MUTATION_AUDIT_PERSISTED', 'Pre-mutation audit on disk must remain intact when final write fails');
-          assert.ok(preservedPre.before && preservedPre.before.sddl);
-          runPs51Command(`[IO.File]::SetAttributes('${finFailAudit}', [IO.FileAttributes]::Normal)`);
+          const partAudit = path.join(dirPartFail.root, 'part-fail-audit.json');
+          const partPreAudit = path.join(dirPartFail.root, 'part-fail-audit.pre-mutation.json');
+          const partErrAudit = path.join(dirPartFail.root, 'part-fail-audit.error.json');
+          fs.copyFileSync(IPC_ACL_PS1, path.join(dirPartFail.root, 'ipc-private-acl.ps1'));
+          const tmpPartPs1 = path.join(dirPartFail.root, 'mig-partfail.ps1');
+          const snapHook = "if ($AuditRole -eq 'PreMutation') { [IO.File]::WriteAllBytes(($TargetPath + '.observed-sha'), [System.Text.Encoding]::UTF8.GetBytes((Get-BytesSha256Hex ([IO.File]::ReadAllBytes($TargetPath))))) }";
+          let patchedPart = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
+            .replace('$Stream.Write($Bytes, 0, $Bytes.Length)', "if ($AuditRole -eq 'Final') { $Stream.Write($Bytes, 0, [Math]::Min(32, $Bytes.Length)); $Stream.Flush($true); throw 'SIMULATED_PARTIAL_FINAL_AUDIT_WRITE' }\n    $Stream.Write($Bytes, 0, $Bytes.Length)")
+            .replace('return [ordered]@{\n        path = $TargetPath', `if ($AuditRole -eq 'PreMutation') {\n        [IO.File]::Copy($TargetPath, ($TargetPath + '.snap'))\n    }\n    return [ordered]@{\n        path = $TargetPath`);
+          if (!patchedPart.includes('.snap')) {
+            patchedPart = patchedPart.replace("    return [ordered]@{\r\n        path = $TargetPath", `    if ($AuditRole -eq 'PreMutation') {\r\n        [IO.File]::Copy($TargetPath, ($TargetPath + '.snap'))\r\n    }\r\n    return [ordered]@{\r\n        path = $TargetPath`);
+          }
+          fs.writeFileSync(tmpPartPs1, patchedPart, 'utf8');
+          const resPartFail = runPs51(tmpPartPs1, ['-LiteralPath', dirPartFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', partAudit]);
+          assert.notStrictEqual(resPartFail.status, 0);
+          const errPartFail = JSON.parse(resPartFail.stderr.trim());
+          assert.strictEqual(errPartFail.state, 'VALIDATOR_VERIFIED');
+          assert.strictEqual(errPartFail.aclMutated, true);
+          assert.strictEqual(errPartFail.migrated, true);
+          assert.strictEqual(errPartFail.validatorVerified, true);
+          assert.strictEqual(errPartFail.auditCommitted, false);
+          assert.strictEqual(errPartFail.operatorReconciliationRequired, true);
+          assert.strictEqual(fs.existsSync(partAudit), false, 'Partial final audit must never be committed');
+          assert.strictEqual(fs.readdirSync(dirPartFail.root).some(n => n.startsWith('.tmp-audit-')), false, 'Partial staging file must be cleaned up');
+          assert.strictEqual(fs.existsSync(partErrAudit), true);
+          assert.strictEqual(Buffer.compare(fs.readFileSync(partPreAudit), fs.readFileSync(partPreAudit + '.snap')), 0);
+          assert.strictEqual(sha256File(partPreAudit), sha256File(partPreAudit + '.snap'));
+          assert.strictEqual(sha256File(partPreAudit), errPartFail.preMutationAuditSha256);
+          assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirPartFail.backupDir}').AreAccessRulesProtected`).stdout.trim(), 'True');
+          void snapHook;
         } finally {
-          cleanupDirsAndSpawned([], dirFinalFail.root);
+          cleanupDirsAndSpawned([], dirPartFail.root);
         }
 
-        // 8, 9, 10. Clean migration + Idempotency + Subdir/File integrity + Real ACL parity
+        // 7B (R3-02 Test B + D). Final Audit cannot be created or committed (already exists concurrently before commit) -> refuses overwrite, pre-mutation bytes & SHA-256 unchanged
+        const dirCommitFail = createIsolatedDirs('dsu-r06-b04-comm-', { createBackupDir: true });
+        try {
+          const commAudit = path.join(dirCommitFail.root, 'comm-fail-audit.json');
+          const commPreAudit = path.join(dirCommitFail.root, 'comm-fail-audit.pre-mutation.json');
+          const commErrAudit = path.join(dirCommitFail.root, 'comm-fail-audit.error.json');
+          fs.copyFileSync(IPC_ACL_PS1, path.join(dirCommitFail.root, 'ipc-private-acl.ps1'));
+          const tmpCommPs1 = path.join(dirCommitFail.root, 'mig-commfail.ps1');
+          let patchedComm = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
+            .replace('[IO.File]::Move($StagePath, $TargetPath)', "if ($AuditRole -eq 'Final') { [IO.File]::WriteAllText($TargetPath, 'existing-final-sentinel') }\n    [IO.File]::Move($StagePath, $TargetPath)");
+          if (!patchedComm.includes('existing-final-sentinel')) {
+            throw new Error('Failed to instrument Commit-ImmutableAuditStageFile');
+          }
+          patchedComm = patchedComm
+            .replace("    return [ordered]@{\r\n        path = $TargetPath", "    if ($AuditRole -eq 'PreMutation') { [IO.File]::Copy($TargetPath, ($TargetPath + '.snap')) }\r\n    return [ordered]@{\r\n        path = $TargetPath")
+            .replace("    return [ordered]@{\n        path = $TargetPath", "    if ($AuditRole -eq 'PreMutation') { [IO.File]::Copy($TargetPath, ($TargetPath + '.snap')) }\n    return [ordered]@{\n        path = $TargetPath");
+          fs.writeFileSync(tmpCommPs1, patchedComm, 'utf8');
+          const resCommFail = runPs51(tmpCommPs1, ['-LiteralPath', dirCommitFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', commAudit]);
+          assert.notStrictEqual(resCommFail.status, 0);
+          const errCommFail = JSON.parse(resCommFail.stderr.trim());
+          assert.strictEqual(errCommFail.state, 'VALIDATOR_VERIFIED');
+          assert.strictEqual(errCommFail.aclMutated, true);
+          assert.strictEqual(errCommFail.validatorVerified, true);
+          assert.strictEqual(errCommFail.auditCommitted, false);
+          assert.strictEqual(errCommFail.operatorReconciliationRequired, true);
+          assert.strictEqual(fs.readFileSync(commAudit, 'utf8'), 'existing-final-sentinel', 'Commit failure must never overwrite existing target');
+          assert.strictEqual(fs.existsSync(commErrAudit), true);
+          assert.strictEqual(Buffer.compare(fs.readFileSync(commPreAudit), fs.readFileSync(commPreAudit + '.snap')), 0);
+          assert.strictEqual(sha256File(commPreAudit), errCommFail.preMutationAuditSha256);
+        } finally {
+          cleanupDirsAndSpawned([], dirCommitFail.root);
+        }
+
+        // 7C (R3-02 Test C + D). Error Audit cannot be written -> reports errorAuditWriteError, preserves pre-mutation bytes & SHA-256 unchanged
+        const dirErrFail = createIsolatedDirs('dsu-r06-b04-err-', { createBackupDir: true });
+        try {
+          const errFailAudit = path.join(dirErrFail.root, 'err-fail-audit.json');
+          const errFailPreAudit = path.join(dirErrFail.root, 'err-fail-audit.pre-mutation.json');
+          const errFailErrAudit = path.join(dirErrFail.root, 'err-fail-audit.error.json');
+          fs.copyFileSync(IPC_ACL_PS1, path.join(dirErrFail.root, 'ipc-private-acl.ps1'));
+          const tmpErrPs1 = path.join(dirErrFail.root, 'mig-errfail.ps1');
+          let patchedErr = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
+            .replace('$Stream.Write($Bytes, 0, $Bytes.Length)', "if ($AuditRole -eq 'Final') { throw 'SIMULATED_FINAL_WRITE_FAIL' }\n    if ($AuditRole -eq 'Error') { throw 'SIMULATED_ERROR_AUDIT_WRITE_FAIL' }\n    $Stream.Write($Bytes, 0, $Bytes.Length)")
+            .replace("    return [ordered]@{\r\n        path = $TargetPath", "    if ($AuditRole -eq 'PreMutation') { [IO.File]::Copy($TargetPath, ($TargetPath + '.snap')) }\r\n    return [ordered]@{\r\n        path = $TargetPath")
+            .replace("    return [ordered]@{\n        path = $TargetPath", "    if ($AuditRole -eq 'PreMutation') { [IO.File]::Copy($TargetPath, ($TargetPath + '.snap')) }\n    return [ordered]@{\n        path = $TargetPath");
+          fs.writeFileSync(tmpErrPs1, patchedErr, 'utf8');
+          const resErrFail = runPs51(tmpErrPs1, ['-LiteralPath', dirErrFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', errFailAudit]);
+          assert.notStrictEqual(resErrFail.status, 0);
+          const errErrFail = JSON.parse(resErrFail.stderr.trim());
+          assert.strictEqual(errErrFail.state, 'VALIDATOR_VERIFIED');
+          assert.strictEqual(errErrFail.aclMutated, true);
+          assert.strictEqual(errErrFail.validatorVerified, true);
+          assert.strictEqual(errErrFail.auditCommitted, false);
+          assert.strictEqual(errErrFail.operatorReconciliationRequired, true);
+          assert.ok(String(errErrFail.errorAuditWriteError || '').includes('SIMULATED_ERROR_AUDIT_WRITE_FAIL'));
+          assert.strictEqual(fs.existsSync(errFailAudit), false);
+          assert.strictEqual(fs.existsSync(errFailErrAudit), false);
+          assert.strictEqual(Buffer.compare(fs.readFileSync(errFailPreAudit), fs.readFileSync(errFailPreAudit + '.snap')), 0);
+          assert.strictEqual(sha256File(errFailPreAudit), errErrFail.preMutationAuditSha256);
+          assert.strictEqual(JSON.parse(fs.readFileSync(errFailPreAudit, 'utf8')).state, 'PRE_MUTATION_AUDIT_PERSISTED');
+        } finally {
+          cleanupDirsAndSpawned([], dirErrFail.root);
+        }
+
+        // 8, 9, 10 (R3-02 Test E). Clean migration + Idempotency + Subdir/File integrity + Real ACL parity
         const cleanAudit = path.join(dirs.root, 'clean-audit.json');
+        const cleanPreAudit = path.join(dirs.root, 'clean-audit.pre-mutation.json');
+        const cleanErrAudit = path.join(dirs.root, 'clean-audit.error.json');
         const resClean = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', cleanAudit]);
         assert.strictEqual(resClean.status, 0, resClean.stderr);
         const audit1 = JSON.parse(resClean.stdout.trim());
@@ -1512,7 +1836,14 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.deepStrictEqual(audit1.stateHistory, ['PRECHECK_VERIFIED', 'PRE_MUTATION_AUDIT_PERSISTED', 'ACL_MUTATION_ATTEMPTED', 'ACL_MUTATED', 'VALIDATOR_VERIFIED', 'AUDIT_COMMITTED']);
         assert.strictEqual(audit1.aclMutated, true);
         assert.strictEqual(audit1.migrated, true);
+        assert.strictEqual(audit1.validatorVerified, true);
+        assert.strictEqual(audit1.auditCommitted, true);
+        assert.strictEqual(audit1.operatorReconciliationRequired, false);
         assert.strictEqual(audit1.childDataPreserved, true);
+        assert.strictEqual(fs.existsSync(cleanErrAudit), false);
+        assert.strictEqual(sha256File(cleanPreAudit), audit1.preMutationAuditSha256);
+        assert.strictEqual(JSON.parse(fs.readFileSync(cleanPreAudit, 'utf8')).state, 'PRE_MUTATION_AUDIT_PERSISTED');
+        assert.strictEqual(JSON.parse(fs.readFileSync(cleanAudit, 'utf8')).state, 'AUDIT_COMMITTED');
         assert.strictEqual(sha256File(fileInherited), shaInherited);
         assert.strictEqual(sha256File(fileProtected), shaProtected);
         const subProtectedSddlAfter = runPs51Command(`(Get-Acl -LiteralPath '${subProtected}').Sddl`).stdout.trim();
@@ -1523,6 +1854,8 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
 
         // Idempotent second run on already-protected dir
         const idempAudit = path.join(dirs.root, 'idemp-audit.json');
+        const idempPreAudit = path.join(dirs.root, 'idemp-audit.pre-mutation.json');
+        const idempErrAudit = path.join(dirs.root, 'idemp-audit.error.json');
         const resIdemp = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', idempAudit]);
         assert.strictEqual(resIdemp.status, 0, resIdemp.stderr);
         const audit2 = JSON.parse(resIdemp.stdout.trim());
@@ -1530,6 +1863,12 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(audit2.alreadyProtected, true);
         assert.strictEqual(audit2.aclMutated, false);
         assert.strictEqual(audit2.migrated, false);
+        assert.strictEqual(audit2.validatorVerified, true);
+        assert.strictEqual(audit2.auditCommitted, true);
+        assert.strictEqual(audit2.operatorReconciliationRequired, false);
+        assert.strictEqual(fs.existsSync(idempErrAudit), false);
+        assert.strictEqual(sha256File(idempPreAudit), audit2.preMutationAuditSha256);
+        assert.strictEqual(JSON.parse(fs.readFileSync(idempPreAudit, 'utf8')).state, 'PRE_MUTATION_AUDIT_PERSISTED');
       } finally {
         // Restore write permission on roDir before cleanup
         const roDir = path.join(dirs.root, 'ro-audit-dir');
