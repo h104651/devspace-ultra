@@ -46,8 +46,10 @@ Assert-HealthMonitorTask $monitorTask $ctx
 
 $monitorSha256 = (Get-FileHash -LiteralPath $ctx.monitorScript -Algorithm SHA256).Hash.ToLowerInvariant()
 $monitorInfo = Get-ScheduledTaskInfo -TaskName $MonitorTaskName -TaskPath '\'
+$nowUtc = (Get-Date).ToUniversalTime()
+$maxFutureSkewSeconds = 60
 $hasExecuted = ($null -ne $monitorInfo.LastRunTime -and $monitorInfo.LastRunTime.Year -ge 2020)
-$lastRunAgeSeconds = if ($hasExecuted) { [Math]::Round(((Get-Date) - $monitorInfo.LastRunTime).TotalSeconds, 1) } else { $null }
+$lastRunAgeSeconds = if ($hasExecuted) { [Math]::Round(($nowUtc - $monitorInfo.LastRunTime.ToUniversalTime()).TotalSeconds, 1) } else { $null }
 
 $readScript = @'
 const fs = require('fs');
@@ -67,7 +69,12 @@ assertPrivateFile(reportPath);
 const data = readBoundedJson(reportPath, 4096);
 if (!data || data.version !== 1 || typeof data.deviceId !== 'string' || data.deviceId.toLowerCase() !== deviceId.toLowerCase() ||
     !['HEALTHY', 'EXPECTED_STOP', 'PENDING', 'ALERT'].includes(data.phase) ||
-    typeof data.recordedAt !== 'string' || !Number.isFinite(Date.parse(data.recordedAt))) {
+    typeof data.recordedAt !== 'string' || !Number.isFinite(Date.parse(data.recordedAt)) ||
+    (data.releaseDir !== undefined && typeof data.releaseDir !== 'string') ||
+    (data.configDir !== undefined && typeof data.configDir !== 'string') ||
+    (data.instanceId !== undefined && (typeof data.instanceId !== 'string' || !/^[a-f0-9]{32}$/.test(data.instanceId))) ||
+    (data.daemonPid !== undefined && (!Number.isSafeInteger(data.daemonPid) || data.daemonPid <= 0)) ||
+    (data.bootEpochFingerprint !== undefined && (typeof data.bootEpochFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(data.bootEpochFingerprint)))) {
   throw new Error('INVALID_MONITOR_HEALTH_RECORD');
 }
 console.log(JSON.stringify({ exists: true, reportPath, record: data }));
@@ -80,7 +87,7 @@ if ($LASTEXITCODE -ne 0 -or -not $recordRaw) {
 $recordInfo = $recordRaw | ConvertFrom-Json
 $record = $recordInfo.record
 $recordAgeSeconds = if ($recordInfo.exists -and $record.recordedAt) {
-    [Math]::Round(((Get-Date).ToUniversalTime() - ([DateTimeOffset]$record.recordedAt).UtcDateTime).TotalSeconds, 1)
+    [Math]::Round(($nowUtc - ([DateTimeOffset]$record.recordedAt).UtcDateTime).TotalSeconds, 1)
 } else {
     $null
 }
@@ -89,27 +96,105 @@ $ipcStatus = Get-ServiceIpcStatus $ctx
 $agentInfo = if ($agentTask) { Get-ScheduledTaskInfo -TaskName $AgentTaskName -TaskPath '\' } else { $null }
 
 $failures = @()
+if ($hasExecuted -and $lastRunAgeSeconds -lt -$maxFutureSkewSeconds) {
+    $failures += "MONITOR_TASK_FUTURE_TIMESTAMP (${lastRunAgeSeconds}s)"
+}
+if ($recordInfo.exists -and $recordAgeSeconds -lt -$maxFutureSkewSeconds) {
+    $failures += "MONITOR_RECORD_FUTURE_TIMESTAMP (${recordAgeSeconds}s)"
+}
+if ($recordInfo.exists) {
+    if ($record.releaseDir -and -not (Test-SameServicePath $record.releaseDir $ctx.releaseDir)) {
+        $failures += 'MONITOR_RECORD_RELEASE_MISMATCH'
+    }
+    if ($record.configDir -and -not (Test-SameServicePath $record.configDir $ctx.configDir)) {
+        $failures += 'MONITOR_RECORD_CONFIG_MISMATCH'
+    }
+}
+
 if ($RequireExecuted) {
     if (-not $hasExecuted) {
         $failures += 'MONITOR_TASK_NEVER_EXECUTED'
     } elseif ($lastRunAgeSeconds -gt $MaxRecordAgeSeconds) {
         $failures += "MONITOR_TASK_STALE_RUN (${lastRunAgeSeconds}s > ${MaxRecordAgeSeconds}s)"
     }
+    if ($hasExecuted -and $monitorInfo.LastTaskResult -notin @(0, 1, 267009)) {
+        $failures += "MONITOR_TASK_EXECUTION_ERROR:$($monitorInfo.LastTaskResult)"
+    }
     if (-not $recordInfo.exists) {
         $failures += 'MONITOR_RECORD_MISSING'
     } elseif ($recordAgeSeconds -gt $MaxRecordAgeSeconds) {
         $failures += "MONITOR_RECORD_STALE (${recordAgeSeconds}s > ${MaxRecordAgeSeconds}s)"
     }
+    if ($hasExecuted -and $recordInfo.exists -and $monitorInfo.LastTaskResult -ne 267009) {
+        $recordMinusTaskSeconds = [Math]::Round((([DateTimeOffset]$record.recordedAt).UtcDateTime - $monitorInfo.LastRunTime.ToUniversalTime()).TotalSeconds, 1)
+        if ($recordMinusTaskSeconds -lt -15) {
+            $failures += "MONITOR_RECORD_OLDER_THAN_TASK_RUN (${recordMinusTaskSeconds}s)"
+        }
+    }
 }
 if ($recordInfo.exists -and $record.phase -eq 'ALERT') {
     $failures += "MONITOR_PHASE_ALERT:$($record.reason)"
 }
-if ($RequireHealthy -and (-not $recordInfo.exists -or $record.phase -ne 'HEALTHY')) {
-    $actualPhase = if ($recordInfo.exists) { $record.phase } else { 'MISSING' }
-    $failures += "MONITOR_NOT_HEALTHY:$actualPhase"
+if ($RequireHealthy) {
+    if (-not $recordInfo.exists) {
+        $failures += 'MONITOR_NOT_HEALTHY:MISSING'
+    } else {
+        if ($record.phase -ne 'HEALTHY') {
+            $failures += "MONITOR_NOT_HEALTHY:$($record.phase)"
+        }
+        if ($recordAgeSeconds -gt $MaxRecordAgeSeconds) {
+            $failures += "MONITOR_RECORD_STALE (${recordAgeSeconds}s > ${MaxRecordAgeSeconds}s)"
+        }
+        if (-not $record.releaseDir) {
+            $failures += 'MONITOR_RECORD_RELEASE_UNVERIFIED'
+        }
+        if (-not $record.configDir) {
+            $failures += 'MONITOR_RECORD_CONFIG_UNVERIFIED'
+        }
+    }
+    if (-not $ipcStatus -or -not $ipcStatus.ok) {
+        $errLabel = if ($ipcStatus -and $ipcStatus.error) { $ipcStatus.error } else { 'UNAVAILABLE_OR_TIMEOUT' }
+        $failures += "IPC_STATUS_UNVERIFIED:$errLabel"
+    } else {
+        try {
+            Assert-ServiceStatus $ipcStatus $ctx -RequireWorker
+        } catch {
+            $failures += "SERVICE_IDENTITY_OR_WORKER_UNVERIFIED:$($_.Exception.Message)"
+        }
+        if ($ipcStatus.isTerminating -ne $false) {
+            $failures += 'DAEMON_TERMINATING'
+        }
+        $gw = $ipcStatus.gatewayConnection
+        if (-not $gw -or $gw.state -ne 'HEARTBEAT_ACK' -or $gw.recentAck -ne $true -or
+            $null -eq $gw.ageMs -or [double]$gw.ageMs -lt 0 -or [double]$gw.ageMs -gt 45000) {
+            $gwState = if ($gw -and $gw.state) { $gw.state } else { 'MISSING' }
+            $gwAge = if ($gw -and $null -ne $gw.ageMs) { $gw.ageMs } else { 'null' }
+            $failures += "GATEWAY_HEARTBEAT_UNVERIFIED:state=${gwState},ageMs=${gwAge}"
+        } elseif ($gw.lastAckAt) {
+            try {
+                $ackAge = ($nowUtc - ([DateTimeOffset]$gw.lastAckAt).UtcDateTime).TotalSeconds
+                if ($ackAge -lt -$maxFutureSkewSeconds -or $ackAge -gt 45) {
+                    $failures += "GATEWAY_HEARTBEAT_TIMESTAMP_INVALID:ageSeconds=$([Math]::Round($ackAge, 1))"
+                }
+            } catch {
+                $failures += 'GATEWAY_HEARTBEAT_TIMESTAMP_UNPARSEABLE'
+            }
+        }
+        if ($recordInfo.exists) {
+            if (-not $record.instanceId -or $record.instanceId -cne $ipcStatus.instanceId) {
+                $failures += 'MONITOR_RECORD_SESSION_MISMATCH'
+            }
+            if (-not $record.daemonPid -or [int64]$record.daemonPid -ne [int64]$ipcStatus.daemonPid) {
+                $failures += 'MONITOR_RECORD_DAEMON_MISMATCH'
+            }
+            if ($ipcStatus.bootEpochFingerprint -and $record.bootEpochFingerprint -and $record.bootEpochFingerprint -cne $ipcStatus.bootEpochFingerprint) {
+                $failures += 'MONITOR_RECORD_BOOT_MISMATCH'
+            }
+        }
+    }
 }
 # Fail-closed observability rule: LastTaskResult=0 does NOT prove health when IPC or monitor record indicates degradation/failure.
-if ($ipcStatus -and $ipcStatus.recoveryDiagnostic -and $ipcStatus.recoveryDiagnostic.state -eq 'FAIL_CLOSED') {
+if ($ipcStatus -and -not $ipcStatus.ok -and $ipcStatus.recoveryDiagnostic -and $ipcStatus.recoveryDiagnostic.state -eq 'FAIL_CLOSED') {
     $failures += "RECOVERY_FAIL_CLOSED:$($ipcStatus.recoveryDiagnostic.reason)"
 }
 
@@ -142,6 +227,10 @@ $summary = [ordered]@{
             reason = $record.reason
             recordedAt = $record.recordedAt
             ageSeconds = $recordAgeSeconds
+            releaseDir = $record.releaseDir
+            configDir = $record.configDir
+            instanceId = $record.instanceId
+            daemonPid = $record.daemonPid
         }
     } else { $null }
     ipcOk = [bool]($ipcStatus -and $ipcStatus.ok)

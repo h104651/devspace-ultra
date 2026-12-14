@@ -1148,11 +1148,15 @@ async function acquireStartupOwnership(params, options = {}) {
       if (!jValid.ok) {
         return await abortStartup(jValid.reason);
       }
+      const case2DiagExtra = {
+        previousInstanceId: journal.previousInstanceId,
+        journalId: journal.journalId
+      };
       if (journal.state === 'FAILED_CLOSED') {
-        return await abortStartup('PREVIOUS_RECOVERY_FAILED_CLOSED');
+        return await abortStartup('PREVIOUS_RECOVERY_FAILED_CLOSED', { diagExtra: case2DiagExtra });
       }
       if (journal.state === 'COMMITTED') {
-        return await abortStartup('UNARCHIVED_COMMITTED_RECOVERY_JOURNAL');
+        return await abortStartup('UNARCHIVED_COMMITTED_RECOVERY_JOURNAL', { diagExtra: case2DiagExtra });
       }
 
       const prevDaemonClass = classifyProcessIdentity(
@@ -1164,19 +1168,21 @@ async function acquireStartupOwnership(params, options = {}) {
       }
       if (prevDaemonClass.status === 'INDETERMINATE') {
         return await abortStartup('RECOVERY_DAEMON_STATUS_INDETERMINATE', {
-          diagReason: `RECOVERY_DAEMON_STATUS_INDETERMINATE:${prevDaemonClass.reason}`
+          diagReason: `RECOVERY_DAEMON_STATUS_INDETERMINATE:${prevDaemonClass.reason}`,
+          diagExtra: case2DiagExtra
         });
       }
 
       const sameTargetBoot = journal.targetBootIdentity.bootEpochFingerprint === curBoot.bootEpochFingerprint;
       const rebootedAgain = !sameTargetBoot && verifyConfirmedNewBoot(journal.targetBootIdentity, curBoot, options).confirmedNewBoot;
       if (!sameTargetBoot && !rebootedAgain) {
-        return await abortStartup('RECOVERY_JOURNAL_BOOT_MISMATCH');
+        return await abortStartup('RECOVERY_JOURNAL_BOOT_MISMATCH', { diagExtra: case2DiagExtra });
       }
       const crossBootCheck = verifyConfirmedNewBoot(journal.previousBootIdentity, curBoot, options);
       if (!crossBootCheck.confirmedNewBoot) {
         return await abortStartup(crossBootCheck.reason, {
-          diagReason: `RECOVERY_JOURNAL_ANCHOR_INVALID:${crossBootCheck.reason}`
+          diagReason: `RECOVERY_JOURNAL_ANCHOR_INVALID:${crossBootCheck.reason}`,
+          diagExtra: case2DiagExtra
         });
       }
 
@@ -1188,7 +1194,7 @@ async function acquireStartupOwnership(params, options = {}) {
         assertPrivateDirectory(backupControlDir, false);
         assertPrivateDirectory(backupLockDir, false);
       } catch {
-        return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR');
+        return await abortStartup('IPC_ACL_INVALID_BACKUP_DIR', { diagExtra: case2DiagExtra });
       }
 
       const allowedJournalInstances = new Set([journal.previousInstanceId, journal.newInstanceId]);
@@ -1201,18 +1207,18 @@ async function acquireStartupOwnership(params, options = {}) {
           existingDaemonLock = readVerifiedJson(residuals.daemonLock, 16384);
         } catch (err) {
           const reason = err && String(err.message || '').includes('IPC_ACL') ? 'IPC_ACL_INVALID' : 'CORRUPT_OWNERSHIP_RECORD';
-          return await abortStartup(reason);
+          return await abortStartup(reason, { diagExtra: case2DiagExtra });
         }
         const dlCheck = validateSchemaV2DaemonLock(existingDaemonLock, deviceId);
         if (!dlCheck.ok) {
-          return await abortStartup(dlCheck.reason);
+          return await abortStartup(dlCheck.reason, { diagExtra: case2DiagExtra });
         }
         if (!allowedJournalInstances.has(existingDaemonLock.instanceId)) {
-          return await abortStartup('JOURNAL_INSTANCE_CONFLICT');
+          return await abortStartup('JOURNAL_INSTANCE_CONFLICT', { diagExtra: case2DiagExtra });
         }
         const cons = validateResidualConsistency(residuals, deviceId, existingDaemonLock);
         if (!cons.ok) {
-          return await abortStartup(cons.reason);
+          return await abortStartup(cons.reason, { diagExtra: case2DiagExtra });
         }
         interruptedControl = cons.controlData;
         interruptedWorker = cons.workerLockData;
@@ -1223,12 +1229,12 @@ async function acquireStartupOwnership(params, options = {}) {
             interruptedControl = readVerifiedJson(residuals.control, 65536);
           } catch (err) {
             const reason = err && String(err.message || '').includes('IPC_ACL') ? 'IPC_ACL_INVALID' : 'CORRUPT_OWNERSHIP_RECORD';
-            return await abortStartup(reason);
+            return await abortStartup(reason, { diagExtra: case2DiagExtra });
           }
           if (interruptedControl.schemaVersion !== 2 || !isValidFileTimeString(interruptedControl.daemonCreationFileTime) ||
               typeof interruptedControl.deviceId !== 'string' || interruptedControl.deviceId.toLowerCase() !== deviceId.toLowerCase() ||
               !allowedJournalInstances.has(interruptedControl.instanceId)) {
-            return await abortStartup('RESIDUAL_CONTROL_OWNERSHIP_MISMATCH');
+            return await abortStartup('RESIDUAL_CONTROL_OWNERSHIP_MISMATCH', { diagExtra: case2DiagExtra });
           }
         }
         if (residuals.workerLock) {
@@ -1236,29 +1242,29 @@ async function acquireStartupOwnership(params, options = {}) {
             interruptedWorker = readVerifiedJson(residuals.workerLock, 16384);
           } catch (err) {
             const reason = err && String(err.message || '').includes('IPC_ACL') ? 'IPC_ACL_INVALID' : 'CORRUPT_OWNERSHIP_RECORD';
-            return await abortStartup(reason);
+            return await abortStartup(reason, { diagExtra: case2DiagExtra });
           }
           if (interruptedWorker.schemaVersion !== 2 || !isValidFileTimeString(interruptedWorker.creationFileTime) ||
               typeof interruptedWorker.deviceId !== 'string' || interruptedWorker.deviceId.toLowerCase() !== deviceId.toLowerCase() ||
               !Number.isInteger(interruptedWorker.pid) || interruptedWorker.pid <= 0 ||
               (interruptedWorker.daemonInstanceId && !allowedJournalInstances.has(interruptedWorker.daemonInstanceId))) {
-            return await abortStartup('RESIDUAL_WORKER_PROCESS_MISMATCH');
+            return await abortStartup('RESIDUAL_WORKER_PROCESS_MISMATCH', { diagExtra: case2DiagExtra });
           }
         }
         for (const mb of residuals.mailboxes) {
           assertPrivateDirectory(mb.full, false);
           if (!allowedJournalInstances.has(mb.instanceId)) {
-            return await abortStartup('RESIDUAL_MAILBOX_INSTANCE_MISMATCH');
+            return await abortStartup('RESIDUAL_MAILBOX_INSTANCE_MISMATCH', { diagExtra: case2DiagExtra });
           }
           if (fs.readdirSync(mb.full).length > 0) {
-            return await abortStartup('NON_EMPTY_IPC_MAILBOX');
+            return await abortStartup('NON_EMPTY_IPC_MAILBOX', { diagExtra: case2DiagExtra });
           }
         }
       }
 
       const deadCheck = verifyDeadPriorProcesses(existingDaemonLock, interruptedWorker, interruptedControl, options);
       if (!deadCheck.ok) {
-        return await abortStartup(deadCheck.reason);
+        return await abortStartup(deadCheck.reason, { diagExtra: case2DiagExtra });
       }
 
       let cooldownDelayMs = 0;
@@ -1266,7 +1272,7 @@ async function acquireStartupOwnership(params, options = {}) {
         cooldownDelayMs = readPersistedCooldownDelayMs(controlDir, deviceHash);
       } catch (err) {
         const reason = err && err.message ? err.message : 'RECOVERY_STATE_UNVERIFIED';
-        return await abortStartup(reason);
+        return await abortStartup(reason, { diagExtra: case2DiagExtra });
       }
 
       assertOwned('JOURNAL_BEFORE_PREFLIGHT');
@@ -1291,7 +1297,7 @@ async function acquireStartupOwnership(params, options = {}) {
       }, options);
 
       if (!preflight.ok) {
-        return await abortStartup(preflight.reason, { diagExtra: { journalId: journal.journalId } });
+        return await abortStartup(preflight.reason, { diagExtra: case2DiagExtra });
       }
 
       assertOwned('JOURNAL_AFTER_PREFLIGHT');
@@ -1332,7 +1338,7 @@ async function acquireStartupOwnership(params, options = {}) {
         updatedJournal.state = 'FAILED_CLOSED';
         updatedJournal.failureReason = reason;
         atomicJson(journalPath, updatedJournal);
-        return await abortStartup(reason, { diagExtra: { backupDir: journal.backupDir } });
+        return await abortStartup(reason, { diagExtra: { ...case2DiagExtra, backupDir: journal.backupDir } });
       }
 
       assertOwned('JOURNAL_BEFORE_ARCHIVED');
@@ -1403,27 +1409,29 @@ async function acquireStartupOwnership(params, options = {}) {
     if (!v2Check.ok) {
       return await abortStartup(v2Check.reason);
     }
+    const case3DiagExtra = { previousInstanceId: prevDaemonLock.instanceId };
 
     let consistency;
     try {
       consistency = validateResidualConsistency(residuals, deviceId, prevDaemonLock);
     } catch (err) {
       const reason = err && err.message ? err.message : 'IPC_ACL_INVALID';
-      return await abortStartup(reason);
+      return await abortStartup(reason, { diagExtra: case3DiagExtra });
     }
     if (!consistency.ok) {
-      return await abortStartup(consistency.reason);
+      return await abortStartup(consistency.reason, { diagExtra: case3DiagExtra });
     }
 
     const newBootCheck = verifyConfirmedNewBoot(prevDaemonLock.bootIdentity, curBoot, options);
     const deadProcCheck = verifyDeadPriorProcesses(prevDaemonLock, consistency.workerLockData, consistency.controlData, options);
     if (!deadProcCheck.ok) {
       return await abortStartup(deadProcCheck.reason, {
-        writeDiag: deadProcCheck.reason !== 'PRIOR_DAEMON_STILL_ALIVE' && deadProcCheck.reason !== 'PRIOR_WORKER_STILL_ALIVE'
+        writeDiag: deadProcCheck.reason !== 'PRIOR_DAEMON_STILL_ALIVE' && deadProcCheck.reason !== 'PRIOR_WORKER_STILL_ALIVE',
+        diagExtra: case3DiagExtra
       });
     }
     if (!newBootCheck.confirmedNewBoot) {
-      return await abortStartup(newBootCheck.reason);
+      return await abortStartup(newBootCheck.reason, { diagExtra: case3DiagExtra });
     }
 
     // Read persisted cooldown delay (never clears or modifies .session-recovery.json!)
@@ -1432,7 +1440,7 @@ async function acquireStartupOwnership(params, options = {}) {
       cooldownDelayMs = readPersistedCooldownDelayMs(controlDir, deviceHash);
     } catch (err) {
       const reason = err && err.message ? err.message : 'RECOVERY_STATE_UNVERIFIED';
-      return await abortStartup(reason);
+      return await abortStartup(reason, { diagExtra: case3DiagExtra });
     }
 
     // Validate/initialize Backup Root with protected DACL BEFORE requesting Gateway preflight
@@ -1528,7 +1536,7 @@ async function acquireStartupOwnership(params, options = {}) {
       journal.state = 'FAILED_CLOSED';
       journal.failureReason = reason;
       atomicJson(journalPath, journal);
-      return await abortStartup(reason, { diagExtra: { backupDir: backupDirs.backupDir } });
+      return await abortStartup(reason, { diagExtra: { ...case3DiagExtra, journalId, backupDir: backupDirs.backupDir } });
     }
 
     assertOwned('BEFORE_ARCHIVED');
@@ -1642,6 +1650,7 @@ function commitRecoveryJournal(params) {
     journalId: journal.journalId,
     backupDirName: path.basename(backupDir),
     recoveryEpoch,
+    ...(journal.previousInstanceId ? { previousInstanceId: journal.previousInstanceId } : {}),
     ...(journal.newInstanceId ? { attemptInstanceId: journal.newInstanceId } : {}),
     ...(journal.targetBootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: journal.targetBootIdentity.bootEpochFingerprint } : {})
   });
@@ -1659,6 +1668,7 @@ function failCloseRecoveryJournal(params, reason) {
       journal.failedAt = new Date().toISOString();
       atomicJson(journalPath, journal);
       journalMeta = {
+        ...(journal.previousInstanceId ? { previousInstanceId: journal.previousInstanceId } : {}),
         ...(journal.newInstanceId ? { attemptInstanceId: journal.newInstanceId } : {}),
         ...(journal.targetBootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: journal.targetBootIdentity.bootEpochFingerprint } : {})
       };
@@ -1669,6 +1679,7 @@ function failCloseRecoveryJournal(params, reason) {
   }
   writeRecoveryDiagnostic(controlDir, deviceHash, deviceId, 'FAIL_CLOSED', reason, {
     ...(bootIdentity?.bootEpochFingerprint ? { bootEpochFingerprint: bootIdentity.bootEpochFingerprint } : {}),
+    ...(recoveryAuthorization?.previousInstanceId ? { previousInstanceId: recoveryAuthorization.previousInstanceId } : {}),
     ...(recoveryAuthorization?.newInstanceId ? { attemptInstanceId: recoveryAuthorization.newInstanceId } : {}),
     ...journalMeta,
     ...(backupDir ? { backupDirName: path.basename(backupDir) } : {})

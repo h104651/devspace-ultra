@@ -1006,6 +1006,547 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
     });
   }
 
+  // 13 (B02). Health Monitor verification false-green closure (exit code & identity/heartbeat/timestamp correlation)
+  if (IS_WINDOWS) {
+    await test('R06-B02: verify-health-monitor.ps1 enforces live IPC, identity, worker, fresh heartbeat, session/release correlation & rejects future timestamps', async () => {
+      const dirs = createIsolatedDirs('dsu-r06-b02-', { createProtectedBackupDir: true });
+      const tag = crypto.randomBytes(4).toString('hex');
+      const testAgentTask = `DevSpaceUltra_B02_TestAgent_${tag}`;
+      const testMonitorTask = `DevSpaceUltra_B02_TestMon_${tag}`;
+      const launcherDir = path.join(dirs.root, 'launcher');
+      fs.mkdirSync(launcherDir, { recursive: true });
+      for (const name of fs.readdirSync(WIN_SCRIPTS)) {
+        const src = path.join(WIN_SCRIPTS, name);
+        if (fs.statSync(src).isFile()) {
+          fs.copyFileSync(src, path.join(launcherDir, name));
+        }
+      }
+      fs.writeFileSync(path.join(launcherDir, 'service-config.json'), JSON.stringify({
+        releaseDir: VNEXT_ROOT,
+        configDir: dirs.configDir,
+        logDir: dirs.logDir
+      }));
+
+      const port = 41100 + Math.floor(Math.random() * 400);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'r06-b02-master-secret-32-chars-min!' });
+      const spawned: ChildProcess[] = [];
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice('R06-B02', 'windows', ['local:read'], 'r06-dev-b02');
+        const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const isoEnv = buildSubprocessEnv(dirs);
+        const verifyPs1 = path.join(launcherDir, 'verify-health-monitor.ps1');
+        assert.strictEqual(runPs51Command(`& '${path.join(launcherDir, 'register-agent-task.ps1')}' -TaskName '${testAgentTask}' -SkipNativeHelper`, isoEnv).status, 0);
+        assert.strictEqual(runPs51Command(`& '${path.join(launcherDir, 'register-health-monitor-task.ps1')}' -TaskName '${testMonitorTask}' -AgentTaskName '${testAgentTask}' -ConfirmInstall`, isoEnv).status, 0);
+
+        // Spawn daemon from launcherDir so Assert-ServiceStatus matches launcherDir\agent-daemon.js
+        const daemon = spawn(process.execPath, [path.join(launcherDir, 'agent-daemon.js')], { env: isoEnv, stdio: 'ignore', windowsHide: true });
+        spawned.push(daemon);
+        await waitFor(() => {
+          const st = invokeIpcStatus(dirs, dev.deviceId);
+          return st.status === 0 && st.data.gatewayConnection?.recentAck === true;
+        }, 60000, 250);
+
+        const monPass = invokeMonitor(dirs);
+        assert.strictEqual(monPass.status, 0);
+        assert.strictEqual(monPass.report.phase, 'HEALTHY');
+        const monitorReportPath = path.join(dirs.controlDir, `${hash}.monitor-health.json`);
+        const validHealthyRecordRaw = fs.readFileSync(monitorReportPath, 'utf8');
+
+        // Case 6 (Positive): IPC + Monitor Record + recent executed task all match current release/session -> exit 0
+        const posRes = runPs51Command(`
+          Import-Module ScheduledTasks -ErrorAction SilentlyContinue
+          function global:Get-ScheduledTaskInfo {
+            param($TaskName, $TaskPath)
+            [pscustomobject]@{ LastRunTime = (Get-Date).AddSeconds(-2); LastTaskResult = 0 }
+          }
+          & '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireExecuted -RequireHealthy -Json
+          exit $LASTEXITCODE
+        `, isoEnv);
+        assert.strictEqual(posRes.status, 0, posRes.stderr + posRes.stdout);
+        assert.strictEqual(JSON.parse(posRes.stdout.trim()).ok, true);
+
+        // Case 4A: Monitor Task timestamp in the future -> exit 1
+        const futureTaskRes = runPs51Command(`
+          Import-Module ScheduledTasks -ErrorAction SilentlyContinue
+          function global:Get-ScheduledTaskInfo {
+            param($TaskName, $TaskPath)
+            [pscustomobject]@{ LastRunTime = (Get-Date).AddMinutes(10); LastTaskResult = 0 }
+          }
+          & '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireExecuted -RequireHealthy -Json
+          exit $LASTEXITCODE
+        `, isoEnv);
+        assert.strictEqual(futureTaskRes.status, 1, 'Future Monitor Task LastRunTime must fail with exit 1');
+        assert.ok(JSON.parse(futureTaskRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_TASK_FUTURE_TIMESTAMP')));
+
+        // Case 4B: Monitor Record timestamp in the future -> exit 1
+        const validObj = JSON.parse(validHealthyRecordRaw);
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: new Date(Date.now() + 10 * 60_000).toISOString() }));
+        const futureRecRes = runPs51Command(`& '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireHealthy -Json; exit $LASTEXITCODE`, isoEnv);
+        assert.strictEqual(futureRecRes.status, 1, 'Future Monitor Record recordedAt must fail with exit 1');
+        assert.ok(JSON.parse(futureRecRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_RECORD_FUTURE_TIMESTAMP')));
+
+        // Case 3A: HEALTHY record from previous release -> exit 1
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, releaseDir: path.join(dirs.root, 'previous-release'), recordedAt: new Date().toISOString() }));
+        const prevRelRes = runPs51Command(`& '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireHealthy -Json; exit $LASTEXITCODE`, isoEnv);
+        assert.strictEqual(prevRelRes.status, 1, 'Previous release HEALTHY record must fail with exit 1');
+        assert.ok(JSON.parse(prevRelRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_RECORD_RELEASE_MISMATCH')));
+
+        // Case 3B: HEALTHY record from previous session -> exit 1
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, instanceId: '0'.repeat(32), daemonPid: 999998, recordedAt: new Date().toISOString() }));
+        const prevSessRes = runPs51Command(`& '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireHealthy -Json; exit $LASTEXITCODE`, isoEnv);
+        assert.strictEqual(prevSessRes.status, 1, 'Previous session HEALTHY record must fail with exit 1');
+        assert.ok(JSON.parse(prevSessRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_RECORD_SESSION_MISMATCH')));
+
+        // Case 2 & 5: Recent HEALTHY record + stale/disconnected Heartbeat + LastTaskResult=0 -> exit 1
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: new Date().toISOString() }));
+        for (const client of ((server as any).wss?.clients || [])) {
+          try { client.terminate(); } catch {}
+        }
+        try { (server as any).httpServer?.closeAllConnections?.(); } catch {}
+        await server.stop();
+        await waitFor(() => {
+          const st = invokeIpcStatus(dirs, dev.deviceId);
+          return st.status === 0 && st.data.gatewayConnection?.recentAck === false;
+        }, 15000, 200);
+        const staleHbRes = runPs51Command(`
+          Import-Module ScheduledTasks -ErrorAction SilentlyContinue
+          function global:Get-ScheduledTaskInfo {
+            param($TaskName, $TaskPath)
+            [pscustomobject]@{ LastRunTime = (Get-Date).AddSeconds(-2); LastTaskResult = 0 }
+          }
+          & '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireExecuted -RequireHealthy -Json
+          exit $LASTEXITCODE
+        `, isoEnv);
+        assert.strictEqual(staleHbRes.status, 1, 'Recent HEALTHY record + stale heartbeat + LastTaskResult=0 must fail with exit 1');
+        assert.ok(JSON.parse(staleHbRes.stdout.trim()).failures.some((f: string) => f.includes('GATEWAY_HEARTBEAT_UNVERIFIED')));
+
+        // Case 1: Recent HEALTHY record + IPC unavailable -> exit 1
+        execFileSync(process.execPath, [IPC_CONTROL_SCRIPT, 'shutdown', '--device-id', dev.deviceId, '--timeout-ms', '4000', '--json'], {
+          env: isoEnv, encoding: 'utf8', timeout: 30000, windowsHide: true
+        });
+        await waitFor(() => daemon.exitCode !== null, 15000);
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: new Date().toISOString() }));
+        const ipcDownRes = runPs51Command(`& '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireHealthy -Json; exit $LASTEXITCODE`, isoEnv);
+        assert.strictEqual(ipcDownRes.status, 1, 'Recent HEALTHY record + IPC unavailable must fail with exit 1');
+        assert.ok(JSON.parse(ipcDownRes.stdout.trim()).failures.some((f: string) => f.includes('IPC_STATUS_UNVERIFIED')));
+      } finally {
+        runPs51Command(`
+          foreach ($t in @('${testMonitorTask}', '${testAgentTask}')) {
+            if (Get-ScheduledTask -TaskName $t -TaskPath '\\' -ErrorAction SilentlyContinue) {
+              Unregister-ScheduledTask -TaskName $t -TaskPath '\\' -Confirm:$false
+            }
+          }
+        `);
+        for (const client of ((server as any).wss?.clients || [])) {
+          try { client.terminate(); } catch {}
+        }
+        try { (server as any).httpServer?.closeAllConnections?.(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupDirsAndSpawned(spawned, dirs.root);
+      }
+    });
+  }
+
+  // 14 (B03). Recovery diagnostic attempt correlation closure via real IPC / Monitor subprocesses
+  await test('R06-B03: Real IPC/Monitor enforces attempt correlation, lineage, freshness, ambiguity fallback & healthy precedence', async () => {
+    const dirs = createIsolatedDirs('dsu-r06-b03-', { createProtectedBackupDir: true });
+    const port = 41600 + Math.floor(Math.random() * 400);
+    const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'r06-b03-master-secret-32-chars-min!' });
+    const spawned: ChildProcess[] = [];
+    try {
+      await server.start();
+      const dev = server.authManager.registerDevice('R06-B03', 'windows', ['local:read'], 'r06-dev-b03');
+      const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+      fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+      const curBoot = IS_WINDOWS ? probeWindowsBootIdentity() : makeBoot(1, '2026-12-14T00:00:00.0000000Z');
+      const prevBoot = makePriorBoot(curBoot);
+      const residual = writeResidualV2State(dirs, dev.deviceId, prevBoot);
+      const diagPath = path.join(dirs.controlDir, `${hash}.recovery-diagnostic.json`);
+      const journalPath = path.join(dirs.controlDir, `${hash}.recovery-journal.json`);
+      const attemptA = 'a'.repeat(32);
+      const attemptUnrelated = 'b'.repeat(32);
+
+      fs.writeFileSync(journalPath, JSON.stringify({
+        schemaVersion: 2,
+        journalId: 'c'.repeat(32),
+        deviceId: dev.deviceId,
+        state: 'FAILED_CLOSED',
+        recoveryRequired: true,
+        previousInstanceId: residual.instanceId,
+        newInstanceId: attemptA,
+        previousBootIdentity: prevBoot,
+        targetBootIdentity: curBoot,
+        daemonProcess: { pid: 999995, creationFileTime: '134407574736110000', parentPid: 1, executablePath: process.execPath, commandLineHash: hashCommandLine('daemon') },
+        backupDir: path.join(dirs.backupDir, 'reboot-recovery-b03'),
+        recoveryEpoch: 1,
+        recoveryNonce: 'd'.repeat(32),
+        archivedFiles: [],
+        createdAt: new Date().toISOString()
+      }), { mode: 0o600 });
+
+      // 1. Current Boot + correct current Attempt -> exit 1, ALERT, exact reason
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'ARCHIVE_RESIDUALS_FAILED',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptA,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const stMatch = invokeIpcStatus(dirs, dev.deviceId);
+      assert.strictEqual(stMatch.status, 1);
+      assert.strictEqual(stMatch.data.recoveryContext?.expectedAttemptInstanceId, attemptA);
+      assert.strictEqual(stMatch.data.recoveryDiagnostic?.reason, 'ARCHIVE_RESIDUALS_FAILED');
+      const monMatch = invokeMonitor(dirs);
+      assert.strictEqual(monMatch.status, 1);
+      assert.strictEqual(monMatch.report.phase, 'ALERT');
+      assert.strictEqual(monMatch.report.reason, 'ARCHIVE_RESIDUALS_FAILED');
+
+      // 2. Current Boot + unrelated Attempt -> rejected; exit 0, PENDING (IPC_OWNER_NOT_LIVE)
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptUnrelated,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const stUnrelated = invokeIpcStatus(dirs, dev.deviceId);
+      assert.strictEqual(stUnrelated.status, 1);
+      assert.strictEqual(stUnrelated.data.recoveryDiagnostic, undefined);
+      const monUnrelated = invokeMonitor(dirs);
+      assert.strictEqual(monUnrelated.status, 0);
+      assert.strictEqual(monUnrelated.report.phase, 'PENDING');
+      assert.strictEqual(monUnrelated.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // 3. Missing required Attempt linkage (no attemptInstanceId, and missing previousInstanceId) -> exit 0, PENDING
+      fs.unlinkSync(journalPath);
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const monMissingAttempt = invokeMonitor(dirs);
+      assert.strictEqual(monMissingAttempt.status, 0);
+      assert.strictEqual(monMissingAttempt.report.phase, 'PENDING');
+      assert.strictEqual(monMissingAttempt.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptA
+      }), { mode: 0o600 });
+      const monMissingPrev = invokeMonitor(dirs);
+      assert.strictEqual(monMissingPrev.status, 0);
+      assert.strictEqual(monMissingPrev.report.phase, 'PENDING');
+      assert.strictEqual(monMissingPrev.report.reason, 'IPC_OWNER_NOT_LIVE');
+
+      // 6. Old boot, corrupt JSON, oversized, bad ACL -> all report exit 0, PENDING
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: 'e'.repeat(64),
+        attemptInstanceId: attemptA,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      if (IS_WINDOWS) {
+        const monOldBoot = invokeMonitor(dirs);
+        assert.strictEqual(monOldBoot.status, 0);
+        assert.strictEqual(monOldBoot.report.phase, 'PENDING');
+      }
+      fs.writeFileSync(diagPath, '{corrupt', { mode: 0o600 });
+      assert.strictEqual(invokeMonitor(dirs).status, 0);
+      assert.strictEqual(invokeMonitor(dirs).report.phase, 'PENDING');
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptA,
+        previousInstanceId: residual.instanceId,
+        pad: 'x'.repeat(9000)
+      }), { mode: 0o600 });
+      assert.strictEqual(invokeMonitor(dirs).status, 0);
+      assert.strictEqual(invokeMonitor(dirs).report.phase, 'PENDING');
+
+      // 5. No ownerContext + ambiguous historical diagnostic -> exit 0, PENDING (DAEMON_UNAVAILABLE)
+      for (const p of [
+        path.join(dirs.controlDir, `${hash}.daemon.lock`),
+        path.join(dirs.controlDir, `${hash}.control.json`),
+        path.join(dirs.controlDir, `${hash}.health.json`),
+        path.join(dirs.lockDir, `${hash}.lock`),
+        path.join(dirs.controlDir, `${hash}.monitor-health.json`)
+      ]) {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      }
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptA,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const stNoOwner = invokeIpcStatus(dirs, dev.deviceId);
+      assert.strictEqual(stNoOwner.status, 1);
+      assert.ok(String(stNoOwner.data.error).startsWith('CONTROL_NOT_FOUND:'));
+      const monNoOwner = invokeMonitor(dirs);
+      assert.strictEqual(monNoOwner.status, 0);
+      assert.strictEqual(monNoOwner.report.phase, 'PENDING');
+      assert.strictEqual(monNoOwner.report.reason, 'DAEMON_UNAVAILABLE');
+
+      // 4 & 7. Previous Attempt FAIL_CLOSED + newer healthy session -> HEALTHY, and after crash -> PENDING (never old FAIL_CLOSED)
+      const daemon = spawn(process.execPath, [DAEMON_SCRIPT], { env: buildSubprocessEnv(dirs), stdio: 'ignore', windowsHide: true });
+      spawned.push(daemon);
+      await waitFor(() => {
+        const st = invokeIpcStatus(dirs, dev.deviceId);
+        return st.status === 0 && st.data.gatewayConnection?.recentAck === true;
+      }, IS_WINDOWS ? 60000 : 20000, 250);
+
+      // Case 7: write FAIL_CLOSED while agent is healthy -> HEALTHY wins
+      fs.writeFileSync(diagPath, JSON.stringify({
+        version: 1,
+        deviceId: dev.deviceId,
+        state: 'FAIL_CLOSED',
+        reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+        recordedAt: new Date().toISOString(),
+        bootEpochFingerprint: curBoot.bootEpochFingerprint,
+        attemptInstanceId: attemptA,
+        previousInstanceId: residual.instanceId
+      }), { mode: 0o600 });
+      const monLive = invokeMonitor(dirs);
+      assert.strictEqual(monLive.status, 0);
+      assert.strictEqual(monLive.report.phase, 'HEALTHY');
+      assert.strictEqual(monLive.report.reason, 'RECENT_GATEWAY_ACK');
+
+      // Case 4: crash newer session -> prior FAIL_CLOSED from attemptA does NOT trigger false ALERT
+      daemon.kill('SIGKILL');
+      await waitFor(() => daemon.exitCode !== null || daemon.signalCode !== null, 10000);
+      const workerLockPath = path.join(dirs.lockDir, `${hash}.lock`);
+      if (fs.existsSync(workerLockPath)) {
+        try {
+          const wl = JSON.parse(fs.readFileSync(workerLockPath, 'utf8'));
+          if (wl.pid) {
+            if (IS_WINDOWS) execFileSync('taskkill.exe', ['/T', '/F', '/PID', String(wl.pid)], { stdio: 'ignore', windowsHide: true });
+            else process.kill(wl.pid, 'SIGKILL');
+          }
+        } catch {}
+      }
+      await new Promise(r => setTimeout(r, 300));
+      const monPostSession = invokeMonitor(dirs);
+      assert.strictEqual(monPostSession.status, 0);
+      assert.strictEqual(monPostSession.report.phase, 'PENDING');
+      assert.strictEqual(monPostSession.report.reason, 'IPC_OWNER_NOT_LIVE');
+    } finally {
+      await server.stop().catch(() => {});
+      cleanupDirsAndSpawned(spawned, dirs.root);
+    }
+  });
+
+  // 15 (B04). Isolated ACL migration transaction state, audit destination validation & fault injection
+  if (IS_WINDOWS) {
+    await test('R06-B04: migrate-private-dir-acl.ps1 preserves pre-mutation evidence, tracks real mutation state, handles faults & NTFS inheritance', async () => {
+      const dirs = createIsolatedDirs('dsu-r06-b04-', { createBackupDir: true });
+      try {
+        const subInherited = path.join(dirs.backupDir, 'sub-inherited');
+        const subProtected = path.join(dirs.backupDir, 'sub-protected');
+        fs.mkdirSync(subInherited, { recursive: true });
+        assertPrivateDirectory(subProtected, true);
+        const fileInherited = path.join(subInherited, 'backup.bin');
+        const fileProtected = path.join(subProtected, 'protected.bin');
+        fs.writeFileSync(fileInherited, 'inherited-backup-bytes-123');
+        fs.writeFileSync(fileProtected, 'protected-backup-bytes-456');
+        const shaInherited = sha256File(fileInherited);
+        const shaProtected = sha256File(fileProtected);
+        const subProtectedSddlBefore = runPs51Command(`(Get-Acl -LiteralPath '${subProtected}').Sddl`).stdout.trim();
+        const backupSddlBefore = runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim();
+
+        // 1. Audit path already exists -> refuse without overwriting or mutating ACL
+        const existingAudit = path.join(dirs.root, 'existing-audit.json');
+        fs.writeFileSync(existingAudit, 'do-not-overwrite');
+        const resExist = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', existingAudit]);
+        assert.notStrictEqual(resExist.status, 0);
+        assert.strictEqual(fs.readFileSync(existingAudit, 'utf8'), 'do-not-overwrite');
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
+
+        // 2. Audit path not writable (parent is a file / read-only ACL dir) -> fail before Set-Acl
+        const fileParent = path.join(dirs.root, 'not-a-dir');
+        fs.writeFileSync(fileParent, 'x');
+        const resFileParent = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(fileParent, 'audit.json')]);
+        assert.notStrictEqual(resFileParent.status, 0);
+        assert.strictEqual(JSON.parse(resFileParent.stderr.trim()).aclMutated, false);
+
+        const roDir = path.join(dirs.root, 'ro-audit-dir');
+        fs.mkdirSync(roDir, { recursive: true });
+        runPs51Command(`
+          $acl = Get-Acl -LiteralPath '${roDir}'
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+          $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($sid, [System.Security.AccessControl.FileSystemRights]::WriteData, [System.Security.AccessControl.AccessControlType]::Deny))
+          Set-Acl -LiteralPath '${roDir}' -AclObject $acl
+        `);
+        const resPreFail = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(roDir, 'audit.json')]);
+        assert.notStrictEqual(resPreFail.status, 0);
+        const errPreFail = JSON.parse(resPreFail.stderr.trim());
+        assert.strictEqual(errPreFail.state, 'PRECHECK_VERIFIED');
+        assert.strictEqual(errPreFail.aclMutated, false);
+        assert.strictEqual(errPreFail.migrated, false);
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), backupSddlBefore);
+
+        // 3. Audit path is a Reparse Point -> refuse before Set-Acl
+        const jTarget = path.join(dirs.root, 'audit-jtarget');
+        const jPath = path.join(dirs.root, 'audit-junction');
+        assertPrivateDirectory(jTarget, true);
+        execFileSync('cmd.exe', ['/c', 'mklink', '/J', jPath, jTarget], { windowsHide: true });
+        const resJunction = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', path.join(jPath, 'audit.json')]);
+        assert.notStrictEqual(resJunction.status, 0);
+        assert.strictEqual(JSON.parse(resJunction.stderr.trim()).aclMutated, false);
+        execFileSync('cmd.exe', ['/c', 'rmdir', jPath], { windowsHide: true });
+
+        // 4. Set-Acl fails before mutating -> state=ACL_MUTATION_ATTEMPTED, aclMutated=false, pre-mutation audit persisted
+        const failSetAudit = path.join(dirs.root, 'fail-set-acl-audit.json');
+        const resSetFail = runPs51Command(`
+          function Set-Acl { param($LiteralPath, $AclObject) throw 'SIMULATED_SET_ACL_FAILURE' }
+          & '${MIGRATE_ACL_PS1}' -LiteralPath '${dirs.backupDir}' -ConfirmMigrate -AuditOutputPath '${failSetAudit}'
+          exit $LASTEXITCODE
+        `);
+        assert.notStrictEqual(resSetFail.status, 0);
+        const errSetFail = JSON.parse(resSetFail.stderr.trim());
+        assert.strictEqual(errSetFail.state, 'ACL_MUTATION_ATTEMPTED');
+        assert.strictEqual(errSetFail.aclMutated, false);
+        assert.strictEqual(errSetFail.migrated, false);
+        assert.strictEqual(errSetFail.mutationUncertain, false);
+        assert.ok(fs.existsSync(failSetAudit) && JSON.parse(fs.readFileSync(failSetAudit, 'utf8')).before.sddl === backupSddlBefore);
+
+        // 5. Set-Acl completes without observable change -> MUTATION_UNCERTAIN
+        const uncertainAudit = path.join(dirs.root, 'uncertain-audit.json');
+        const resUncertain = runPs51Command(`
+          function Set-Acl { param($LiteralPath, $AclObject) }
+          & '${MIGRATE_ACL_PS1}' -LiteralPath '${dirs.backupDir}' -ConfirmMigrate -AuditOutputPath '${uncertainAudit}'
+          exit $LASTEXITCODE
+        `);
+        assert.notStrictEqual(resUncertain.status, 0);
+        const errUncertain = JSON.parse(resUncertain.stderr.trim());
+        assert.strictEqual(errUncertain.state, 'MUTATION_UNCERTAIN');
+        assert.strictEqual(errUncertain.mutationUncertain, true);
+        assert.strictEqual(errUncertain.operatorReconciliationRequired, true);
+
+        // 6. Set-Acl succeeds, then Validator fails -> state=ACL_MUTATED, aclMutated=true, migrated=true, operatorReconciliationRequired=true (no blind rollback)
+        const dirValFail = createIsolatedDirs('dsu-r06-b04-val-', { createBackupDir: true });
+        try {
+          const valFailAudit = path.join(dirValFail.root, 'val-fail-audit.json');
+          const tmpValPs1 = path.join(dirValFail.root, 'mig-valfail.ps1');
+          const patchedVal = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
+            .replace('$validation = Invoke-OfficialPrivateAclValidator $full', "$validation = @{ exitCode = 1; output = 'SIMULATED_VALIDATOR_FAIL' }");
+          fs.writeFileSync(tmpValPs1, patchedVal, 'utf8');
+          const resValFail = runPs51(tmpValPs1, ['-LiteralPath', dirValFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', valFailAudit]);
+          assert.notStrictEqual(resValFail.status, 0);
+          const errValFail = JSON.parse(resValFail.stderr.trim());
+          assert.strictEqual(errValFail.state, 'ACL_MUTATED');
+          assert.strictEqual(errValFail.aclMutated, true);
+          assert.strictEqual(errValFail.migrated, true);
+          assert.strictEqual(errValFail.validatorVerified, false);
+          assert.strictEqual(errValFail.operatorReconciliationRequired, true);
+          assert.ok(fs.existsSync(valFailAudit));
+          assert.strictEqual(JSON.parse(fs.readFileSync(valFailAudit, 'utf8')).state, 'ACL_MUTATED');
+          assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirValFail.backupDir}').AreAccessRulesProtected`).stdout.trim(), 'True', 'Must NOT blindly rollback hardened ACL');
+        } finally {
+          cleanupDirsAndSpawned([], dirValFail.root);
+        }
+
+        // 7. Set-Acl + Validator succeed, then Final Audit write fails -> state=VALIDATOR_VERIFIED, aclMutated=true, pre-mutation evidence intact
+        const dirFinalFail = createIsolatedDirs('dsu-r06-b04-fin-', { createBackupDir: true });
+        try {
+          const finFailAudit = path.join(dirFinalFail.root, 'final-fail-audit.json');
+          fs.copyFileSync(IPC_ACL_PS1, path.join(dirFinalFail.root, 'ipc-private-acl.ps1'));
+          const tmpFinPs1 = path.join(dirFinalFail.root, 'mig-finfail.ps1');
+          const patchedFin = fs.readFileSync(MIGRATE_ACL_PS1, 'utf8')
+            .replace('[IO.File]::WriteAllText($preAuditPath, $json + "`n", [System.Text.UTF8Encoding]::new($false))', "[IO.File]::SetAttributes($preAuditPath, [IO.FileAttributes]::ReadOnly); [IO.File]::WriteAllText($preAuditPath, $json + \"`n\", [System.Text.UTF8Encoding]::new($false))");
+          fs.writeFileSync(tmpFinPs1, patchedFin, 'utf8');
+          const resFinFail = runPs51(tmpFinPs1, ['-LiteralPath', dirFinalFail.backupDir, '-ConfirmMigrate', '-AuditOutputPath', finFailAudit]);
+          assert.notStrictEqual(resFinFail.status, 0);
+          const errFinFail = JSON.parse(resFinFail.stderr.trim());
+          assert.strictEqual(errFinFail.state, 'VALIDATOR_VERIFIED');
+          assert.strictEqual(errFinFail.aclMutated, true);
+          assert.strictEqual(errFinFail.migrated, true);
+          assert.strictEqual(errFinFail.validatorVerified, true);
+          assert.strictEqual(errFinFail.auditCommitted, false);
+          assert.strictEqual(errFinFail.operatorReconciliationRequired, true);
+          assert.ok(fs.existsSync(finFailAudit));
+          const preservedPre = JSON.parse(fs.readFileSync(finFailAudit, 'utf8'));
+          assert.strictEqual(preservedPre.state, 'PRE_MUTATION_AUDIT_PERSISTED', 'Pre-mutation audit on disk must remain intact when final write fails');
+          assert.ok(preservedPre.before && preservedPre.before.sddl);
+          runPs51Command(`[IO.File]::SetAttributes('${finFailAudit}', [IO.FileAttributes]::Normal)`);
+        } finally {
+          cleanupDirsAndSpawned([], dirFinalFail.root);
+        }
+
+        // 8, 9, 10. Clean migration + Idempotency + Subdir/File integrity + Real ACL parity
+        const cleanAudit = path.join(dirs.root, 'clean-audit.json');
+        const resClean = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', cleanAudit]);
+        assert.strictEqual(resClean.status, 0, resClean.stderr);
+        const audit1 = JSON.parse(resClean.stdout.trim());
+        assert.strictEqual(audit1.state, 'AUDIT_COMMITTED');
+        assert.deepStrictEqual(audit1.stateHistory, ['PRECHECK_VERIFIED', 'PRE_MUTATION_AUDIT_PERSISTED', 'ACL_MUTATION_ATTEMPTED', 'ACL_MUTATED', 'VALIDATOR_VERIFIED', 'AUDIT_COMMITTED']);
+        assert.strictEqual(audit1.aclMutated, true);
+        assert.strictEqual(audit1.migrated, true);
+        assert.strictEqual(audit1.childDataPreserved, true);
+        assert.strictEqual(sha256File(fileInherited), shaInherited);
+        assert.strictEqual(sha256File(fileProtected), shaProtected);
+        const subProtectedSddlAfter = runPs51Command(`(Get-Acl -LiteralPath '${subProtected}').Sddl`).stdout.trim();
+        assert.strictEqual(subProtectedSddlAfter.replace('D:PAI(', 'D:P('), subProtectedSddlBefore.replace('D:PAI(', 'D:P('), 'Protected subdir owner and explicit ACEs must remain untouched');
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${subProtected}').AreAccessRulesProtected`).stdout.trim(), 'True');
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${subInherited}').AreAccessRulesProtected`).stdout.trim(), 'False');
+        assert.strictEqual(runPs51Command(`(Get-Acl -LiteralPath '${dirs.backupDir}').Sddl`).stdout.trim(), audit1.after.sddl);
+
+        // Idempotent second run on already-protected dir
+        const idempAudit = path.join(dirs.root, 'idemp-audit.json');
+        const resIdemp = runPs51(MIGRATE_ACL_PS1, ['-LiteralPath', dirs.backupDir, '-ConfirmMigrate', '-AuditOutputPath', idempAudit]);
+        assert.strictEqual(resIdemp.status, 0, resIdemp.stderr);
+        const audit2 = JSON.parse(resIdemp.stdout.trim());
+        assert.strictEqual(audit2.state, 'AUDIT_COMMITTED');
+        assert.strictEqual(audit2.alreadyProtected, true);
+        assert.strictEqual(audit2.aclMutated, false);
+        assert.strictEqual(audit2.migrated, false);
+      } finally {
+        // Restore write permission on roDir before cleanup
+        const roDir = path.join(dirs.root, 'ro-audit-dir');
+        if (fs.existsSync(roDir)) {
+          runPs51Command(`
+            $acl = Get-Acl -LiteralPath '${roDir}'
+            foreach ($r in @($acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]))) {
+              if ($r.AccessControlType -eq 'Deny') { [void]$acl.RemoveAccessRuleSpecific($r) }
+            }
+            Set-Acl -LiteralPath '${roDir}' -AclObject $acl
+          `);
+        }
+        cleanupDirsAndSpawned([], dirs.root);
+      }
+    });
+  }
+
   return { passed, failed };
 }
 

@@ -86,7 +86,88 @@ function readVerifiedRecoveryDiagnostic(controlDir, hash, deviceId) {
   return undefined;
 }
 
+function readVerifiedDaemonOwnerContext(controlDir, hash, deviceId) {
+  try {
+    const ownerPath = path.join(controlDir, `${hash}.daemon.lock`);
+    if (!fs.existsSync(ownerPath)) return null;
+    assertPrivateDirectory(controlDir);
+    assertPrivateFile(ownerPath);
+    const owner = readBoundedJson(ownerPath, 16384);
+    if (owner && typeof owner === 'object' && !Array.isArray(owner) &&
+        owner.schemaVersion === 2 &&
+        typeof owner.deviceId === 'string' && owner.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+        /^[a-f0-9]{32}$/.test(owner.instanceId || '')) {
+      const bootFp = owner.bootIdentity && typeof owner.bootIdentity.bootEpochFingerprint === 'string' &&
+        /^[a-f0-9]{64}$/.test(owner.bootIdentity.bootEpochFingerprint)
+        ? owner.bootIdentity.bootEpochFingerprint
+        : undefined;
+      return {
+        instanceId: owner.instanceId,
+        ...(bootFp ? { bootEpochFingerprint: bootFp } : {}),
+        ...(Number.isFinite(owner.startedAt) ? { startedAt: owner.startedAt } : {})
+      };
+    }
+  } catch { /* Missing or unverifiable owner lock must never hide offline status. */ }
+  return null;
+}
+
+function readVerifiedRecoveryContext(controlDir, hash, deviceId, ownerContext = null) {
+  try {
+    const journalPath = path.join(controlDir, `${hash}.recovery-journal.json`);
+    if (fs.existsSync(journalPath)) {
+      assertPrivateDirectory(controlDir);
+      assertPrivateFile(journalPath);
+      const journal = readBoundedJson(journalPath, 65536);
+      if (journal && typeof journal === 'object' && !Array.isArray(journal) &&
+          journal.schemaVersion === 2 &&
+          typeof journal.deviceId === 'string' && journal.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+          /^[a-f0-9]{32}$/.test(journal.newInstanceId || '') &&
+          /^[a-f0-9]{32}$/.test(journal.previousInstanceId || '') &&
+          journal.targetBootIdentity &&
+          /^[a-f0-9]{64}$/.test(journal.targetBootIdentity.bootEpochFingerprint || '')) {
+        const ts = Date.parse(journal.resumedAt || journal.createdAt);
+        return {
+          source: 'recovery-journal',
+          expectedAttemptInstanceId: journal.newInstanceId,
+          expectedPreviousInstanceId: journal.previousInstanceId,
+          bootEpochFingerprint: journal.targetBootIdentity.bootEpochFingerprint,
+          ...(typeof journal.state === 'string' ? { journalState: journal.state } : {}),
+          ...(Number.isFinite(ts) ? { startedAt: ts } : {})
+        };
+      }
+    }
+  } catch { /* Unverifiable recovery journal must never leak or crash offline status. */ }
+
+  try {
+    const recoveryLockPath = path.join(controlDir, `${hash}.recovery.lock`);
+    if (fs.existsSync(recoveryLockPath)) {
+      assertPrivateDirectory(controlDir);
+      assertPrivateFile(recoveryLockPath);
+      const lock = readBoundedJson(recoveryLockPath, 16384);
+      if (lock && typeof lock === 'object' && !Array.isArray(lock) &&
+          lock.schemaVersion === 2 &&
+          typeof lock.deviceId === 'string' && lock.deviceId.toLowerCase() === deviceId.toLowerCase() &&
+          /^[a-f0-9]{32}$/.test(lock.instanceId || '') &&
+          lock.bootIdentity &&
+          /^[a-f0-9]{64}$/.test(lock.bootIdentity.bootEpochFingerprint || '')) {
+        const ts = Date.parse(lock.acquiredAt);
+        return {
+          source: 'recovery-lock',
+          expectedAttemptInstanceId: lock.instanceId,
+          ...(ownerContext && ownerContext.instanceId ? { expectedPreviousInstanceId: ownerContext.instanceId } : {}),
+          bootEpochFingerprint: lock.bootIdentity.bootEpochFingerprint,
+          ...(Number.isFinite(ts) ? { startedAt: ts } : {})
+        };
+      }
+    }
+  } catch { /* Unverifiable recovery lock must never leak or crash offline status. */ }
+
+  return null;
+}
+
 function attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ownerContext = null) {
+  const effectiveOwnerContext = ownerContext || readVerifiedDaemonOwnerContext(controlDir, hash, deviceId);
+  const recoveryContext = readVerifiedRecoveryContext(controlDir, hash, deviceId, effectiveOwnerContext);
   const lastKnownHealth = readVerifiedLastKnownHealth(controlDir, hash, deviceId);
   if (lastKnownHealth) {
     result.lastKnownHealth = lastKnownHealth;
@@ -95,17 +176,26 @@ function attachVerifiedOfflineDiagnostics(result, controlDir, hash, deviceId, ow
   if (diag) {
     const diagMs = Date.parse(diag.recordedAt);
     const diagAttempt = diag.attemptInstanceId || diag.newInstanceId;
-    const staleAgainstOwner = ownerContext && Number.isFinite(ownerContext.startedAt) &&
-      diagMs < ownerContext.startedAt && diagAttempt !== ownerContext.instanceId;
+    const staleAgainstOwner = effectiveOwnerContext && Number.isFinite(effectiveOwnerContext.startedAt) &&
+      diagMs < effectiveOwnerContext.startedAt && diagAttempt !== effectiveOwnerContext.instanceId;
     const staleAgainstHealth = lastKnownHealth &&
       Date.parse(lastKnownHealth.recordedAt) > diagMs &&
       (!lastKnownHealth.instanceId || !diagAttempt || lastKnownHealth.instanceId !== diagAttempt);
-    if (!staleAgainstOwner && !staleAgainstHealth) {
+    const attemptMismatch = recoveryContext && recoveryContext.expectedAttemptInstanceId &&
+      diagAttempt !== recoveryContext.expectedAttemptInstanceId;
+    const expectedPrev = (recoveryContext && recoveryContext.expectedPreviousInstanceId) ||
+      (effectiveOwnerContext && effectiveOwnerContext.instanceId);
+    const previousMismatch = expectedPrev && diag.previousInstanceId &&
+      diag.previousInstanceId !== expectedPrev && diagAttempt !== expectedPrev;
+    if (!staleAgainstOwner && !staleAgainstHealth && !attemptMismatch && !previousMismatch) {
       result.recoveryDiagnostic = diag;
     }
   }
-  if (ownerContext) {
-    result.ownerContext = ownerContext;
+  if (effectiveOwnerContext) {
+    result.ownerContext = effectiveOwnerContext;
+  }
+  if (recoveryContext) {
+    result.recoveryContext = recoveryContext;
   }
   return result;
 }
@@ -224,7 +314,8 @@ async function main() {
       error: resolved.error,
       ...(resolved.lastKnownHealth ? { lastKnownHealth: resolved.lastKnownHealth } : {}),
       ...(resolved.recoveryDiagnostic ? { recoveryDiagnostic: resolved.recoveryDiagnostic } : {}),
-      ...(resolved.ownerContext ? { ownerContext: resolved.ownerContext } : {})
+      ...(resolved.ownerContext ? { ownerContext: resolved.ownerContext } : {}),
+      ...(resolved.recoveryContext ? { recoveryContext: resolved.recoveryContext } : {})
     }));
     else {
       console.error(resolved.error);

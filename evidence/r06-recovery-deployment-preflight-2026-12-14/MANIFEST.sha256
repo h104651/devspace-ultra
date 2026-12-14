@@ -1,9 +1,9 @@
-321ecb0c83b2aedf04e7f7eac6fba93a3111926ba5405bed40ed3a17bc5dcac4  evidence/raw-logs/r06-arm64-and-ps-parity-2026-12-14.json
+965815d29ca29a51cd4e54e5aab59cf0b06bd3e1c967b3da1a856adb428c1fea  evidence/raw-logs/r06-arm64-and-ps-parity-2026-12-14.json
 a080a064d177d5cc78877cef716ed41381761b8129748173f53d5b8ee1ac8a81  evidence/raw-logs/r06-issue29-windows-tests-2026-12-14.log
-1b6c7c487eb76183b5a4779bf03debc8223e193ddd6242168f9b60fffa8a2189  evidence/raw-logs/r06-issue31-windows-tests-2026-12-14.log
-55c388b5eb54a0cc4f8c57d621c3be14f899633218cbf1ea8f91ad3ac220a783  evidence/raw-logs/r06-root-build-and-pack-2026-12-14.log
+5d76cec51918c382accd776156a9316c1af56f256b5efda947eb433f931239a0  evidence/raw-logs/r06-issue31-windows-tests-2026-12-14.log
+2a91ef233886492b85e698ad70184a512b91e01040c9c4bf8ade3210c135473b  evidence/raw-logs/r06-root-build-and-pack-2026-12-14.log
 1fc6f2cdadc480cd955ac128c4dcf52fbf70fb91b9a8f1fbed0c141d1fea95a7  evidence/raw-logs/r06-vnext-e2e-runner-oauth-2026-12-14.log
 77ff683da5c0451132e3f001b71df0114c0d4bae79c9cd98bb8f2294c520244c  evidence/raw-logs/r06-vnext-integration-2026-12-14.log
 6897884868e46e7dc3aa6e555b00929c8b1473546532954488acda18a47e587c  evidence/raw-logs/r06-vnext-unit-and-security-2026-12-14.log
-54abf7a60685ea89c8a50f26eccaec068d38832b0b73a8259a1cac95d05d36fd  evidence/raw-logs/r06-windows-tests-2026-12-14.log
+b7f35b6cfd01019b83acd589392e54edb2a93017af08ffe7bd70da7c9732361e  evidence/raw-logs/r06-windows-tests-2026-12-14.log
 aaca9654dccf84a01402a9a1d1123154e1f201272bfd461080bb6d6c40b89e0d  evidence/r06-recovery-deployment-preflight-2026-12-14/R06_CANDIDATE_ACCEPTANCE_REPORT.md

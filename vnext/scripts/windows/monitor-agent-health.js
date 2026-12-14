@@ -50,6 +50,12 @@ function validateRecoveryDiagnostic(recDiag, status, context, historical, previo
   if (recDiag.recordedAt !== undefined) {
     recMs = Date.parse(recDiag.recordedAt);
     if (!Number.isFinite(recMs) || recMs > now + MAX_CLOCK_SKEW_MS) return null;
+  } else if (context.requireAttemptCorrelation) {
+    return null;
+  }
+
+  if (context.requireAttemptCorrelation && typeof recDiag.deviceId !== 'string') {
+    return null;
   }
 
   if (recDiag.bootEpochFingerprint !== undefined) {
@@ -69,6 +75,14 @@ function validateRecoveryDiagnostic(recDiag, status, context, historical, previo
   if (context.expectedAttemptInstanceId && attemptId !== context.expectedAttemptInstanceId) return null;
 
   const ownerCtx = status && status.ownerContext;
+  const anchorOwnerId = context.expectedPreviousInstanceId || (ownerCtx && ownerCtx.instanceId);
+  if (context.requireAttemptCorrelation && ['FAIL_CLOSED', 'RECOVERY_PENDING_GATEWAY'].includes(recDiag.state)) {
+    if (!attemptId) return null;
+    if (!context.expectedAttemptInstanceId && !anchorOwnerId) return null;
+    if (anchorOwnerId && attemptId !== anchorOwnerId && recDiag.previousInstanceId !== anchorOwnerId) {
+      return null;
+    }
+  }
   if (ownerCtx && ownerCtx.instanceId && recDiag.previousInstanceId &&
       recDiag.previousInstanceId !== ownerCtx.instanceId && attemptId !== ownerCtx.instanceId) {
     return null;
@@ -165,6 +179,10 @@ function run() {
     assertPrivateFile(reportPath);
     previous = readBoundedJson(reportPath, 4096);
     if (previous.version !== 1 || previous.deviceId !== deviceId) throw new Error('Monitor identity mismatch');
+    if ((previous.releaseDir && !samePath(previous.releaseDir, cfg.releaseDir)) ||
+        (previous.configDir && !samePath(previous.configDir, cfg.configDir))) {
+      previous = undefined;
+    }
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
@@ -192,13 +210,37 @@ function run() {
     } catch {}
   }
   const now = Date.now();
+  const expectedAttemptInstanceId = status && status.recoveryContext && typeof status.recoveryContext.expectedAttemptInstanceId === 'string'
+    ? status.recoveryContext.expectedAttemptInstanceId
+    : undefined;
+  const expectedPreviousInstanceId = (status && status.recoveryContext && typeof status.recoveryContext.expectedPreviousInstanceId === 'string'
+    ? status.recoveryContext.expectedPreviousInstanceId
+    : undefined) || (status && status.ownerContext && typeof status.ownerContext.instanceId === 'string'
+    ? status.ownerContext.instanceId
+    : undefined);
   const health = classifyHealth(status, {
     ...cfg,
     deviceId,
     ...(currentBootEpochFingerprint ? { currentBootEpochFingerprint } : {}),
-    requireCurrentBootMatch
+    requireCurrentBootMatch,
+    requireAttemptCorrelation: true,
+    ...(expectedAttemptInstanceId ? { expectedAttemptInstanceId } : {}),
+    ...(expectedPreviousInstanceId ? { expectedPreviousInstanceId } : {})
   }, ownerExists, previous, now);
-  const report = { version: 1, deviceId, ...health, recordedAt: new Date(now).toISOString() };
+  const report = {
+    version: 1,
+    deviceId,
+    releaseDir: cfg.releaseDir,
+    configDir: cfg.configDir,
+    ...(currentBootEpochFingerprint ? { bootEpochFingerprint: currentBootEpochFingerprint } : {}),
+    ...(status && status.ok === true ? {
+      daemonPid: status.daemonPid,
+      ...(typeof status.instanceId === 'string' ? { instanceId: status.instanceId } : {}),
+      ...(Number.isSafeInteger(status.agentPid) ? { agentPid: status.agentPid } : {})
+    } : {}),
+    ...health,
+    recordedAt: new Date(now).toISOString()
+  };
   atomicJson(reportPath, report);
   // Scheduler exit status is the local alert surface; no external delivery is implied.
   console.log(JSON.stringify(report));
