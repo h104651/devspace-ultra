@@ -1,0 +1,141 @@
+{
+    "verifiedAtUtc":  "2026-12-14T08:37:27.4071289Z",
+    "scheduledTask":  {
+                          "name":  "DevSpaceUltra_LocalAgent",
+                          "state":  "Running",
+                          "lastRunTimeUtc":  "2026-12-14T08:26:37.0000000Z",
+                          "lastTaskResult":  267009
+                      },
+    "processCount":  5,
+    "processes":  [
+                      {
+                          "pid":  21520,
+                          "ppid":  2848,
+                          "name":  "wscript.exe",
+                          "commandLine":  "\"C:\\Windows\\System32\\wscript.exe\" \"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\launch-daemon.vbs\""
+                      },
+                      {
+                          "pid":  16156,
+                          "ppid":  21520,
+                          "name":  "node.exe",
+                          "commandLine":  "\"C:\\Program Files\\nodejs\\node.exe\"  \"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\agent-daemon.js\""
+                      },
+                      {
+                          "pid":  2976,
+                          "ppid":  16156,
+                          "name":  "shutdown-watcher-arm64.exe",
+                          "commandLine":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe --lifecycle-guard"
+                      },
+                      {
+                          "pid":  6892,
+                          "ppid":  16156,
+                          "name":  "shutdown-watcher-arm64.exe",
+                          "commandLine":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe"
+                      },
+                      {
+                          "pid":  26932,
+                          "ppid":  16156,
+                          "name":  "node.exe",
+                          "commandLine":  "\"C:\\Program Files\\nodejs\\node.exe\" C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\dist\\cli\\agent-cli.js --supervised-recovery-delay-ms 0 --recovery-mode"
+                      }
+                  ],
+    "tcp443Connections":  [
+                              {
+                                  "LocalAddress":  "192.168.183.242",
+                                  "LocalPort":  58232,
+                                  "RemoteAddress":  "172.67.136.236",
+                                  "RemotePort":  443,
+                                  "State":  5,
+                                  "OwningProcess":  26932
+                              }
+                          ],
+    "healthRecord":  {
+                         "version":  1,
+                         "deviceId":  "win11-arm64-node2",
+                         "instanceId":  "62d14cc9cd7272f210b4350f7bc94958",
+                         "daemonPid":  16156,
+                         "workerPid":  26932,
+                         "phase":  "WORKER_RUNNING",
+                         "reason":  "LOCAL_LOCK_CONFIRMED",
+                         "exitCode":  null,
+                         "recordedAt":  "2026-12-14T08:26:44.411Z"
+                     },
+    "recoveryDiagnostic":  {
+                               "version":  1,
+                               "deviceId":  "win11-arm64-node2",
+                               "state":  "COMMITTED",
+                               "reason":  "REBOOT_RECOVERY_COMMITTED",
+                               "recordedAt":  "2026-12-14T08:26:45.858Z",
+                               "journalId":  "9b49ba8f0928bed23401877dc3582969",
+                               "backupDirName":  "reboot-recovery-2026-12-14T08-26-40-785Z-5a651e3c",
+                               "recoveryEpoch":  2
+                           },
+    "samples":  [
+                    {
+                        "sampleIndex":  1,
+                        "sampledAtUtc":  "2026-12-14T08:37:13.8920873Z",
+                        "ok":  true,
+                        "deviceId":  "win11-arm64-node2",
+                        "instanceId":  "62d14cc9cd7272f210b4350f7bc94958",
+                        "daemonPid":  16156,
+                        "agentPid":  26932,
+                        "uptimeMs":  630340,
+                        "isTerminating":  false,
+                        "consecutiveRapidExits":  0,
+                        "lastExitClassification":  null,
+                        "recoveryPendingCommit":  false,
+                        "lockExists":  true,
+                        "lockOwnerPid":  26932,
+                        "gatewayConnection":  {
+                                                  "state":  "HEARTBEAT_ACK",
+                                                  "lastAckAt":  "2026-12-14T08:37:05.685Z",
+                                                  "ageMs":  8110,
+                                                  "recentAck":  true
+                                              }
+                    },
+                    {
+                        "sampleIndex":  2,
+                        "sampledAtUtc":  "2026-12-14T08:37:20.0237054Z",
+                        "ok":  true,
+                        "deviceId":  "win11-arm64-node2",
+                        "instanceId":  "62d14cc9cd7272f210b4350f7bc94958",
+                        "daemonPid":  16156,
+                        "agentPid":  26932,
+                        "uptimeMs":  636533,
+                        "isTerminating":  false,
+                        "consecutiveRapidExits":  0,
+                        "lastExitClassification":  null,
+                        "recoveryPendingCommit":  false,
+                        "lockExists":  true,
+                        "lockOwnerPid":  26932,
+                        "gatewayConnection":  {
+                                                  "state":  "HEARTBEAT_ACK",
+                                                  "lastAckAt":  "2026-12-14T08:37:15.636Z",
+                                                  "ageMs":  4352,
+                                                  "recentAck":  true
+                                              }
+                    },
+                    {
+                        "sampleIndex":  3,
+                        "sampledAtUtc":  "2026-12-14T08:37:26.0816703Z",
+                        "ok":  true,
+                        "deviceId":  "win11-arm64-node2",
+                        "instanceId":  "62d14cc9cd7272f210b4350f7bc94958",
+                        "daemonPid":  16156,
+                        "agentPid":  26932,
+                        "uptimeMs":  642599,
+                        "isTerminating":  false,
+                        "consecutiveRapidExits":  0,
+                        "lastExitClassification":  null,
+                        "recoveryPendingCommit":  false,
+                        "lockExists":  true,
+                        "lockOwnerPid":  26932,
+                        "gatewayConnection":  {
+                                                  "state":  "HEARTBEAT_ACK",
+                                                  "lastAckAt":  "2026-12-14T08:37:25.639Z",
+                                                  "ageMs":  415,
+                                                  "recentAck":  true
+                                              }
+                    }
+                ]
+}

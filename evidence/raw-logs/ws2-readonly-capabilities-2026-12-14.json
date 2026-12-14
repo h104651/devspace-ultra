@@ -1,0 +1,294 @@
+﻿{
+  "projects": [
+    {
+      "projectId": "mcp-newpc-smoke",
+      "root": "C:\\Users\\testuser\\DevSpace\\mcp-smoke",
+      "enabled": true,
+      "permissions": {
+        "write": false,
+        "hostExecution": false,
+        "read": true,
+        "build": false,
+        "test": false
+      }
+    },
+    {
+      "projectId": "sandbox",
+      "root": "C:\\Users\\testuser\\DevSpace\\mcp-node2-sandbox",
+      "enabled": true,
+      "permissions": {
+        "read": true,
+        "write": false,
+        "test": false,
+        "build": false,
+        "hostExecution": false
+      }
+    },
+    {
+      "projectId": "astor-tuneup-nextgen",
+      "root": "C:\\project\\GOLF APP\\Astor-TuneUp",
+      "enabled": true,
+      "permissions": {
+        "read": true,
+        "write": false,
+        "test": false,
+        "build": false,
+        "hostExecution": false
+      }
+    }
+  ],
+  "capabilities": {
+    "all": [
+      "local:list_projects",
+      "local:project_status",
+      "local:git_status",
+      "local:read_file",
+      "local:write_file",
+      "local:patch_file",
+      "local:list_directory",
+      "local:find_files",
+      "local:search_text",
+      "local:find_repositories",
+      "local:create_directory",
+      "local:run_tests",
+      "local:build_project",
+      "local:raw_shell"
+    ],
+    "readOnlyScopeAuthorized": [
+      "local:list_projects",
+      "local:project_status",
+      "local:git_status",
+      "local:read_file",
+      "local:list_directory",
+      "local:find_files",
+      "local:search_text",
+      "local:find_repositories"
+    ],
+    "sideEffectCapabilities": [
+      "local:write_file",
+      "local:patch_file",
+      "local:create_directory",
+      "local:run_tests",
+      "local:build_project",
+      "local:raw_shell"
+    ]
+  },
+  "positive": {
+    "local:list_projects": {
+      "count": 3,
+      "projects": [
+        {
+          "projectId": "mcp-newpc-smoke",
+          "displayName": "MCP New PC Smoke Test",
+          "enabled": true,
+          "permissions": {
+            "read": true,
+            "write": false,
+            "test": false,
+            "build": false,
+            "hostExecution": false
+          },
+          "hostExecutionEnabled": false,
+          "securityModel": {
+            "fileOperations": "PROJECT_ROOT_CONFINED",
+            "processExecution": "HOST_EXECUTION_NOT_OS_SANDBOXED"
+          },
+          "gitDetected": true,
+          "availableCapabilities": [
+            "local:project_status",
+            "local:read_file",
+            "local:git_status"
+          ]
+        },
+        {
+          "projectId": "sandbox",
+          "displayName": "Node2 M15 Isolation Sandbox",
+          "enabled": true,
+          "permissions": {
+            "read": true,
+            "write": false,
+            "test": false,
+            "build": false,
+            "hostExecution": false
+          },
+          "hostExecutionEnabled": false,
+          "securityModel": {
+            "fileOperations": "PROJECT_ROOT_CONFINED",
+            "processExecution": "HOST_EXECUTION_NOT_OS_SANDBOXED"
+          },
+          "gitDetected": false,
+          "availableCapabilities": [
+            "local:project_status",
+            "local:read_file"
+          ]
+        },
+        {
+          "projectId": "astor-tuneup-nextgen",
+          "displayName": "Astor TuneUp NextGen (Workstation-2)",
+          "enabled": true,
+          "permissions": {
+            "read": true,
+            "write": false,
+            "test": false,
+            "build": false,
+            "hostExecution": false
+          },
+          "hostExecutionEnabled": false,
+          "securityModel": {
+            "fileOperations": "PROJECT_ROOT_CONFINED",
+            "processExecution": "HOST_EXECUTION_NOT_OS_SANDBOXED"
+          },
+          "gitDetected": true,
+          "availableCapabilities": [
+            "local:project_status",
+            "local:read_file",
+            "local:git_status"
+          ]
+        }
+      ]
+    },
+    "local:project_status": {
+      "projectId": "mcp-newpc-smoke",
+      "displayName": "MCP New PC Smoke Test",
+      "exists": true,
+      "gitDetected": true,
+      "branch": "master",
+      "headCommit": "79f3f1757c594cead211734eb169901b7423e7bc",
+      "isClean": true,
+      "permissions": {
+        "read": true,
+        "write": false,
+        "test": false,
+        "build": false,
+        "hostExecution": false
+      },
+      "hostExecutionEnabled": false,
+      "securityModel": {
+        "fileOperations": "PROJECT_ROOT_CONFINED",
+        "processExecution": "HOST_EXECUTION_NOT_OS_SANDBOXED"
+      }
+    },
+    "local:git_status": {
+      "projectId": "mcp-newpc-smoke",
+      "repoRelativePath": ".",
+      "gitDetected": true,
+      "branch": "master",
+      "headCommit": "79f3f1757c594cead211734eb169901b7423e7bc",
+      "isClean": true,
+      "changes": [],
+      "gitStatusAvailable": true
+    },
+    "local:list_directory": {
+      "projectId": "mcp-newpc-smoke",
+      "relativePath": ".",
+      "totalEntries": 2,
+      "returnedEntries": 2,
+      "hasMore": false,
+      "entries": [
+        {
+          "name": ".git",
+          "type": "directory",
+          "relativePath": ".git",
+          "sizeBytes": 0,
+          "modifiedTime": "2026-12-14T08:29:38.831Z"
+        },
+        {
+          "name": "README.txt",
+          "type": "file",
+          "relativePath": "README.txt",
+          "sizeBytes": 122,
+          "modifiedTime": "2026-11-20T08:30:15.469Z"
+        }
+      ]
+    },
+    "local:read_file": {
+      "projectId": "mcp-newpc-smoke",
+      "relativePath": "README.txt",
+      "sizeBytes": 122,
+      "sha256": "39463add43fae215b0ed0e180a57cc802219a336db6a3fbc12038dbef2b34dba",
+      "content": "DevSpace Ultra vNext - New Windows Agent Smoke Test Directory\r\nEnvironment: Windows 11 ARM64\r\nAccess: Read-Only Verified\r\n"
+    },
+    "local:find_files": {
+      "projectId": "mcp-newpc-smoke",
+      "baseRelativePath": ".",
+      "count": 1,
+      "truncated": false,
+      "files": [
+        {
+          "relativePath": "README.txt",
+          "name": "README.txt",
+          "isDirectory": false,
+          "sizeBytes": 122,
+          "modifiedTime": "2026-11-20T08:30:15.469Z"
+        }
+      ]
+    },
+    "local:search_text": {
+      "projectId": "mcp-newpc-smoke",
+      "baseRelativePath": ".",
+      "query": "smoke",
+      "count": 1,
+      "truncated": false,
+      "matches": [
+        {
+          "relativePath": "README.txt",
+          "lineNumber": 1,
+          "lineContent": "DevSpace Ultra vNext - New Windows Agent Smoke Test Directory"
+        }
+      ]
+    },
+    "local:find_repositories": {
+      "projectId": "mcp-newpc-smoke",
+      "baseRelativePath": ".",
+      "count": 1,
+      "repositories": [
+        {
+          "repoRelativePath": ".",
+          "branch": "master",
+          "headCommit": "79f3f1757c594cead211734eb169901b7423e7bc",
+          "remoteUrl": null,
+          "isClean": true,
+          "projectIndicators": [],
+          "projectTypes": []
+        }
+      ]
+    }
+  },
+  "negative": {
+    "local:write_file": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:patch_file": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:create_directory": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:run_tests": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for tests is forbidden on project 'sandbox'. Set permissions.test = true and permissions.hostExecution = true to allow."
+    },
+    "local:build_project": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for build is forbidden on project 'sandbox'. Set permissions.build = true and permissions.hostExecution = true to allow."
+    },
+    "local:raw_shell": {
+      "denied": true,
+      "code": "RAW_SHELL_DENIED",
+      "message": "RAW_SHELL_DENIED: Raw shell execution is disabled on this agent"
+    },
+    "path_escape": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PATH_ESCAPE",
+      "message": "LOCAL_PROJECT_PATH_ESCAPE: Path traversal escaping project root is forbidden: '../../.env'"
+    }
+  }
+}

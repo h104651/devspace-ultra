@@ -1,0 +1,147 @@
+﻿{
+    "capturedAtUtc":  "2026-12-14T08:26:26.6153552Z",
+    "backupRoot":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+    "validatorScript":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\ipc-private-acl.ps1",
+    "validatorExitCode":  0,
+    "ownerSid":  "S-1-5-32-544",
+    "ownerAccount":  "BUILTIN\\Administrators",
+    "areAccessRulesProtected":  true,
+    "sddl":  "O:BAG:S-1-5-21-2698635606-195122065-1297062025-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)",
+    "aces":  [
+                 {
+                     "Sid":  "S-1-5-18",
+                     "Identity":  "NT AUTHORITY\\SYSTEM",
+                     "Rights":  "FullControl",
+                     "Type":  "Allow",
+                     "IsInherited":  false,
+                     "InheritanceFlags":  "ContainerInherit, ObjectInherit",
+                     "PropagationFlags":  "None"
+                 },
+                 {
+                     "Sid":  "S-1-5-32-544",
+                     "Identity":  "BUILTIN\\Administrators",
+                     "Rights":  "FullControl",
+                     "Type":  "Allow",
+                     "IsInherited":  false,
+                     "InheritanceFlags":  "ContainerInherit, ObjectInherit",
+                     "PropagationFlags":  "None"
+                 },
+                 {
+                     "Sid":  "S-1-5-21-2698635606-195122065-1297062025-1000",
+                     "Identity":  "TESTPC\\testuser",
+                     "Rights":  "FullControl",
+                     "Type":  "Allow",
+                     "IsInherited":  false,
+                     "InheritanceFlags":  "ContainerInherit, ObjectInherit",
+                     "PropagationFlags":  "None"
+                 }
+             ],
+    "hashMismatchesCount":  0,
+    "checkedFileCount":  9,
+    "items":  [
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\acl-remediation-20261207",
+                      "IsDirectory":  true,
+                      "Attributes":  "Directory",
+                      "Length":  null,
+                      "LastWriteTimeUtc":  "2026-12-07T08:17:19.4420496Z",
+                      "SHA256":  null
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\acl-remediation-20261207\\agent-locks-legacy-acl",
+                      "IsDirectory":  true,
+                      "Attributes":  "Directory",
+                      "Length":  null,
+                      "LastWriteTimeUtc":  "2026-12-07T08:17:02.1584367Z",
+                      "SHA256":  null
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\acl-remediation-20261207\\agent-locks-pre-archive-audit.json",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  603,
+                      "LastWriteTimeUtc":  "2026-12-07T08:17:19.4328200Z",
+                      "SHA256":  "76D87A0074ABEAE730342B56C9CBB89752143CC7B9F61DDB0DA2026A51E3C61A"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207",
+                      "IsDirectory":  true,
+                      "Attributes":  "Directory",
+                      "Length":  null,
+                      "LastWriteTimeUtc":  "2026-12-07T08:04:55.9830238Z",
+                      "SHA256":  null
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207\\DevSpaceUltra_LocalAgent.post-switch.xml",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  1737,
+                      "LastWriteTimeUtc":  "2026-12-07T08:04:55.9840218Z",
+                      "SHA256":  "DD996603A5AB1C1F1212575C3511DABB76EC094DCEE85AB461D7A9AFD1118F09"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207\\DevSpaceUltra_LocalAgent.xml",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  1737,
+                      "LastWriteTimeUtc":  "2026-12-07T08:04:35.2792184Z",
+                      "SHA256":  "13B208F93C18C673880EB7F44512169EDC7A90EDC68DA2B0E74BA826C412E36D"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207\\service-config-df8152f.json",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  377,
+                      "LastWriteTimeUtc":  "2026-12-03T04:06:25.1635129Z",
+                      "SHA256":  "176C9DCA6FC196D6120E39E7BC8FA9B152FDE8DC4358F070AB782269B3811068"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-139c5b9-20261207\\version-info.json",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  286,
+                      "LastWriteTimeUtc":  "2026-12-07T08:04:35.3218048Z",
+                      "SHA256":  "D3A39CB2C67F8A814B42A762FAD39343CB04F2CCD987E98A5E9CE73E4B955A12"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203",
+                      "IsDirectory":  true,
+                      "Attributes":  "Directory",
+                      "Length":  null,
+                      "LastWriteTimeUtc":  "2026-12-03T04:06:26.7255970Z",
+                      "SHA256":  null
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203\\DevSpaceUltra_LocalAgent.post-switch.xml",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  3466,
+                      "LastWriteTimeUtc":  "2026-12-03T04:06:26.7263507Z",
+                      "SHA256":  "94BDB0BADB3E4C498D20415CBF618F58E7CDC47856511386566EC44F5B98CD71"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203\\DevSpaceUltra_LocalAgent.xml",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  3466,
+                      "LastWriteTimeUtc":  "2026-12-03T04:05:50.2625071Z",
+                      "SHA256":  "F7EF578D4681ADE280FC77036CFE75CBE5AED30DEBA0CA92CABF5E0F769A02B3"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203\\service-config-983bce1.json",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  348,
+                      "LastWriteTimeUtc":  "2026-11-26T00:43:11.2564943Z",
+                      "SHA256":  "7829F26BE9E7AE2B6B3617E6A27E13E464BA3AC94660C96CFAEF2AABCF38AE9E"
+                  },
+                  {
+                      "FullName":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-df8152f-20261203\\version-info.json",
+                      "IsDirectory":  false,
+                      "Attributes":  "Archive",
+                      "Length":  533,
+                      "LastWriteTimeUtc":  "2026-12-03T04:05:50.3178456Z",
+                      "SHA256":  "4885D508F579D5FEC2938F4DC7AAB20299A0D92664A496434C9B44294A7B6058"
+                  }
+              ]
+}

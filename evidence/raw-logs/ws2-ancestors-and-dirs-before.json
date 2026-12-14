@@ -1,0 +1,106 @@
+{
+    "capturedAtUtc":  "2026-12-14T08:34:44.2116036Z",
+    "hostname":  "TESTPC",
+    "deviceId":  "win11-arm64-node2",
+    "arch":  "ARM64",
+    "user":  "TESTPC\\testuser",
+    "userSid":  "S-1-5-21-2698635606-195122065-1297062025-1000",
+    "osVersion":  "Microsoft Windows NT 10.0.28000.0",
+    "psVersion":  "5.1.28000.2804",
+    "productionReleaseSha":  "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+    "productionReleaseDir":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+    "systemEvents":  [
+                         {
+                             "timeCreatedUtc":  "2026-12-11T09:38:09.4387423Z",
+                             "id":  1074,
+                             "provider":  "User32",
+                             "message":  "The process C:\\Windows\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\\StartMenuExperienceHost.exe (TESTPC) has initiated the power off of computer TESTPC on behalf of user TESTPC\\testuser for the following reason: Other (Unplanned)\r\n Reason Code: 0x0\r\n Shutdown Type: power off\r\n Comment:"
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-11T09:38:27.3211065Z",
+                             "id":  6006,
+                             "provider":  "EventLog",
+                             "message":  "The Event log service was stopped."
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-11T09:38:28.5053988Z",
+                             "id":  109,
+                             "provider":  "Microsoft-Windows-Kernel-Power",
+                             "message":  "The kernel power manager has initiated a shutdown transition.\r\n\r\nAction: Power Action Shutdown Off \r\nEvent Code: 0x0 \r\nReason: Kernel API"
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-11T09:38:29.5628843Z",
+                             "id":  13,
+                             "provider":  "Microsoft-Windows-Kernel-General",
+                             "message":  "The operating system is shutting down at system time ‎2026‎-‎12‎-‎11T09:38:29.562882400Z."
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-14T00:43:10.5342445Z",
+                             "id":  12,
+                             "provider":  "Microsoft-Windows-Kernel-General",
+                             "message":  "The operating system started at system time ‎2026‎-‎12‎-‎14T00:43:10.030543000Z."
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-14T00:43:21.1382974Z",
+                             "id":  12,
+                             "provider":  "Microsoft-Windows-Wininit",
+                             "message":  "LSASS.exe was started as a protected process with level: 4."
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-14T00:43:22.8338825Z",
+                             "id":  6009,
+                             "provider":  "EventLog",
+                             "message":  "Microsoft (R) Windows (R) 10.00. 28000  Multiprocessor Free."
+                         },
+                         {
+                             "timeCreatedUtc":  "2026-12-14T00:43:22.8341395Z",
+                             "id":  6005,
+                             "provider":  "EventLog",
+                             "message":  "The Event log service was started."
+                         }
+                     ],
+    "directoryAcls":  [
+                          {
+                              "path":  "C:\\Users\\testuser\\AppData\\Local",
+                              "attributes":  "Directory",
+                              "owner":  "BUILTIN\\Administrators",
+                              "areAccessRulesProtected":  false,
+                              "sddl":  "O:BAG:S-1-5-21-2698635606-195122065-1297062025-513D:(A;;LO;;;S-1-5-21-2698635606-195122065-1297062025-1003)(A;;LO;;;S-1-5-21-2698635606-195122065-1297062025-1004)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)"
+                          },
+                          {
+                              "path":  "C:\\Users\\testuser\\.devspace-ultra",
+                              "attributes":  "Directory",
+                              "owner":  "BUILTIN\\Administrators",
+                              "areAccessRulesProtected":  false,
+                              "sddl":  "O:BAG:S-1-5-21-2698635606-195122065-1297062025-513D:AI(A;OICI;0x1200a9;;;S-1-5-21-2698635606-195122065-1297062025-1002)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)"
+                          },
+                          {
+                              "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-control",
+                              "attributes":  "Directory",
+                              "owner":  "TESTPC\\testuser",
+                              "areAccessRulesProtected":  true,
+                              "sddl":  "O:S-1-5-21-2698635606-195122065-1297062025-1000G:S-1-5-21-2698635606-195122065-1297062025-513D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)"
+                          },
+                          {
+                              "path":  "C:\\Users\\testuser\\.devspace-ultra\\agent-locks",
+                              "attributes":  "Directory",
+                              "owner":  "TESTPC\\testuser",
+                              "areAccessRulesProtected":  true,
+                              "sddl":  "O:S-1-5-21-2698635606-195122065-1297062025-1000G:S-1-5-21-2698635606-195122065-1297062025-513D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)"
+                          },
+                          {
+                              "path":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+                              "attributes":  "Directory",
+                              "owner":  "TESTPC\\testuser",
+                              "areAccessRulesProtected":  true,
+                              "sddl":  "O:S-1-5-21-2698635606-195122065-1297062025-1000G:S-1-5-21-2698635606-195122065-1297062025-513D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-2698635606-195122065-1297062025-1000)"
+                          },
+                          {
+                              "path":  "C:\\project\\MCP",
+                              "attributes":  "Directory",
+                              "owner":  "BUILTIN\\Administrators",
+                              "areAccessRulesProtected":  false,
+                              "sddl":  "O:BAG:S-1-5-21-2698635606-195122065-1297062025-513D:AI(D;CIID;DT;;;WD)(A;OICIID;0x110156;;;S-1-4-611165047-57128064)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)"
+                          }
+                      ]
+}
