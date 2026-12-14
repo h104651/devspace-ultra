@@ -1,0 +1,57 @@
+{
+  "generatedAtUtc": "2026-12-14T08:38:38.171Z",
+  "deviceId": "win11-arm64-node2",
+  "releaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/ws2-agent-daemon-2026-12-11-to-14.sanitized.log",
+      "bytes": 3665,
+      "sha256": "e533c4c655b58a3c8081987b7deb4c0de56b56806b21630f01b2306d5815d0d0"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-ancestors-and-dirs-before.json",
+      "bytes": 7293,
+      "sha256": "189b7b079db4ca2f356db8f6692fdc879862b1b26a8650d26ce8198e13ce5a96"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-backup-root-acl-after.json",
+      "bytes": 8223,
+      "sha256": "d8cd65224f92742006761b93cf1d4263b37afe3e0dbbedc856a82cd1288c54c0"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-backup-root-acl-before.json",
+      "bytes": 8108,
+      "sha256": "e683ecb5e78602ffa1167064cd9e5ca1fef832d08681306f091cbd8a61368341"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-r06-r2-baseline-check-2026-12-14.log",
+      "bytes": 33665,
+      "sha256": "2bed773c2ef73d5949c6e2fa95301b366d5fef31e9fa4e6fa743409a5629cb22"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-readonly-capabilities-2026-12-14.json",
+      "bytes": 8983,
+      "sha256": "83af2b2c8cac35f67b2ca43cc6e68de892f77a217bd3aac46dbd4024b01b56aa"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-recovery-journal-2026-12-14.sanitized.json",
+      "bytes": 4806,
+      "sha256": "5ecf30211cb14c205ddc46156fe6e05a3ead023466fc419022876f2d6246ea64"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-scheduled-task-2026-12-14.sanitized.xml",
+      "bytes": 1732,
+      "sha256": "26ff476553505eb793a3b8c57a72aa0b7cf0d56416dfd41aeb70f43bd38a3d50"
+    },
+    {
+      "path": "evidence/raw-logs/ws2-stability-10m-2026-12-14.json",
+      "bytes": 7586,
+      "sha256": "7625b429164d4ade6f7b2e4064a74a7b9eda895cae5aa817be37560160f36e62"
+    },
+    {
+      "path": "evidence/ws2-recovery-acceptance-2026-12-14/WORKSTATION2_RECOVERY_ACCEPTANCE_REPORT.md",
+      "bytes": 13702,
+      "sha256": "4b0985c49c1799f7798923210f68f584df81d79dc50a0173fb0b73de5c38c661"
+    }
+  ]
+}

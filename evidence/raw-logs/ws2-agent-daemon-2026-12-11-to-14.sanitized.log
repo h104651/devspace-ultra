@@ -1,0 +1,40 @@
+[2026-12-11T09:38:09.747Z] [DAEMON][OS_SHUTDOWN] WM_QUERYENDSESSION received (responded TRUE); awaiting WM_ENDSESSION confirmation.
+[2026-12-11T09:38:09.751Z] [DAEMON][OS_SHUTDOWN] WM_ENDSESSION(TRUE) confirmed; draining local agent (timeout=3500ms).
+[2026-12-11T09:38:09.782Z] [DAEMON][STOP] Initiating graceful shutdown (OS_WM_ENDSESSION, timeout=3500ms). Auto-restart disabled.
+
+[AGENT] Received IPC SHUTDOWN, stopping agent gracefully (timeout=3500ms)...
+[AGENT] Agent stopped cleanly.
+[2026-12-11T09:38:11.337Z] [DAEMON] Agent worker PID 46060 exited (code=0, signal=null, reason=CLEAN_STOP, lived=350307s).
+[2026-12-11T09:38:11.338Z] [DAEMON][STOP_COMPLETE] Worker PID 46060 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false).
+[2026-12-14T00:43:43.652Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-14T00:43:43.706Z] Release Directory  : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext
+[2026-12-14T00:43:43.707Z] Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+[2026-12-14T00:43:43.707Z] Log Directory      : C:\Users\testuser\AppData\Local\devspace-ultra-config\logs
+[2026-12-14T00:43:43.707Z] Device ID          : win11-arm64-node2
+[2026-12-14T00:43:43.708Z] Device Name        : Workstation-2
+[2026-12-14T00:43:47.142Z] [DAEMON][FAIL_CLOSED] IPC_ACL_INVALID_BACKUP_DIR. Operator audit required.
+[2026-12-14T08:26:37.639Z] === DevSpace Ultra Local Agent Daemon Starting ===
+[2026-12-14T08:26:37.640Z] Release Directory  : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext
+[2026-12-14T08:26:37.641Z] Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+[2026-12-14T08:26:37.641Z] Log Directory      : C:\Users\testuser\AppData\Local\devspace-ultra-config\logs
+[2026-12-14T08:26:37.641Z] Device ID          : win11-arm64-node2
+[2026-12-14T08:26:37.641Z] Device Name        : Workstation-2
+[2026-12-14T08:26:43.215Z] [DAEMON][RECOVERY] Cross-boot recovery authorized (epoch=2, backupDir=C:\Users\testuser\AppData\Local\devspace-ultra-backups\reboot-recovery-2026-12-14T08-26-40-785Z-5a651e3c).
+[2026-12-14T08:26:43.472Z] [DAEMON] Private Windows IPC mailbox ready.
+[2026-12-14T08:26:43.691Z] [DAEMON] Starting agent-cli process (lockPath=C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock, recoveryMode=true, initialDelayMs=0)...
+[2026-12-14T08:26:43.700Z] [DAEMON] Agent worker started with PID: 26932
+[2026-12-14T08:26:43.966Z] [DAEMON][SHUTDOWN_WATCHER] Native watcher ready (pid=6892, hwnd=3605922).
+====================================================
+       DevSpace Ultra - Local Outbound Agent        
+====================================================
+Gateway URL        : wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent
+Device ID          : win11-arm64-node2
+Device Name        : Workstation-2
+Config Directory   : C:\Users\testuser\AppData\Local\devspace-ultra-config
+Projects Config    : C:\Users\testuser\AppData\Local\devspace-ultra-config\projects.json
+Allow Raw Shell    : false
+----------------------------------------------------
+[AGENT] Lock acquired: C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock (pid=26932)
+[AGENT] Local Agent started; awaiting gateway registration.
+[2026-12-14T08:26:44.410Z] [DAEMON] Lock ownership confirmed for PID 26932 (C:\Users\testuser\.devspace-ultra\agent-locks\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock).
+[2026-12-14T08:26:45.861Z] [DAEMON][RECOVERY] Recovery journal committed for session 8aad529d-037f-41b0-914c-eb7ab612dde8.
