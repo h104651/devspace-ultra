@@ -1,0 +1,101 @@
+{
+  "collectedAtUtc": "2026-12-15T02:42:00Z",
+  "host": "Workstation-1 (TESTPC, win32/arm64)",
+  "deviceId": "win11-arm64-workstation",
+  "gatewayBaseUrl": "https://devspace-ultra-gateway.abdul-hsu.workers.dev",
+  "s01Status": "BLOCKED",
+  "publicAndUnauthProbes": [
+    {
+      "method": "GET",
+      "path": "/health",
+      "httpStatus": 200,
+      "body": {
+        "ok": true
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/admin/health",
+      "httpStatus": 401,
+      "body": {
+        "error": "AUTH_REQUIRED",
+        "message": "Admin credential required (X-Admin-Secret header)"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/admin/devices",
+      "httpStatus": 401,
+      "body": {
+        "error": "AUTH_REQUIRED",
+        "message": "Admin credential required (X-Admin-Secret header)"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/admin/kill-switch",
+      "httpStatus": 401,
+      "body": {
+        "error": "AUTH_REQUIRED",
+        "message": "Admin credential required (X-Admin-Secret header)"
+      }
+    }
+  ],
+  "localAdminCredentialChecks": {
+    "userAndMachineEnvVars": "NONE_SET",
+    "windowsCredentialManager": "NO_GATEWAY_ADMIN_SECRET",
+    "productionAgentConfigEnv": {
+      "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\.env",
+      "containsAdminSecret": false,
+      "keysPresent": [
+        "GATEWAY_URL",
+        "AGENT_ID",
+        "AGENT_NAME",
+        "AGENT_TOKEN",
+        "LOCAL_PROJECTS_CONFIG",
+        "ALLOW_RAW_SHELL"
+      ]
+    },
+    "legacyAndSourceEnvProbes": [
+      {
+        "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-a5ef275\\vnext\\.env",
+        "adminSecretSha256Prefix": "9755dae04501",
+        "getAdminDevicesStatus": 401,
+        "getAdminDevicesError": "AUTH_INVALID",
+        "getAdminKillSwitchStatus": 401,
+        "getAdminKillSwitchError": "AUTH_INVALID"
+      },
+      {
+        "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-src\\vnext\\.env",
+        "getAdminDevicesStatus": 401,
+        "getAdminDevicesError": "AUTH_INVALID",
+        "getAdminKillSwitchStatus": 401,
+        "getAdminKillSwitchError": "AUTH_INVALID"
+      },
+      {
+        "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\pre-55a8e39-20261125\\config\\.env",
+        "adminSecretSha256Prefix": "9755dae04501",
+        "note": "Same stale hash prefix as devspace-ultra-a5ef275"
+      }
+    ],
+    "wranglerAndCloudflareAccess": {
+      "wranglerBinaryInstalled": false,
+      "wranglerCachedConfigPath": "C:\\Users\\testuser\\AppData\\Roaming\\xdg.config\\.wrangler\\config\\default.toml",
+      "wranglerCachedOAuthExpirationUtc": "2026-09-24T03:05:20.678Z",
+      "wranglerCachedOAuthExpired": true,
+      "cloudflareMcpPluginSignedIn": false
+    },
+    "gatewayDoAuditLogHttpEndpoint": {
+      "available": false,
+      "note": "vnext/src/cloudflare/gateway-durable-object.ts exposes no /admin/audit HTTP route; AuditLogger emits to Cloudflare Workers Observability logs."
+    }
+  },
+  "unverifiedAssertionsDueToBlocked": [
+    "win11-arm64-workstation not revoked",
+    "revokedAt is null / no active revocation",
+    "no other online WORK1 session on Gateway",
+    "globalEmergencyStop is false",
+    "disableLocalAgentExecution is false",
+    "Audit log query for 2026-12-14T12:55:00Z..13:10:00Z (SESSION_FENCED_REJECT, AGENT_SESSION_SUPERSEDED, Device Revocation, AGENT_REGISTER, Session Authority changes)"
+  ]
+}

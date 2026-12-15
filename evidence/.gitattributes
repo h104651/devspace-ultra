@@ -1,2 +1,5 @@
 ws1-operational-recovery-2026-12-14/** -text
 raw-logs/ws1-operational-recovery-* -text
+ws1-session-fenced-recovery-2026-12-15/** -text
+raw-logs/ws1-session-fenced-* -text
+

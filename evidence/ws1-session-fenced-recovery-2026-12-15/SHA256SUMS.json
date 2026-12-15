@@ -1,0 +1,32 @@
+{
+  "generatedAtUtc": "2026-12-15T02:43:09.577660Z",
+  "deviceId": "win11-arm64-workstation",
+  "releaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/ws1-session-fenced-agent-daemon-2026-12-14.sanitized.log",
+      "bytes": 2685,
+      "sha256": "5eb54303274e2d1994c023ef54f314f204d28ed73e1ca6b53ff43c8d2185fcbf"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-session-fenced-gateway-admin-check-2026-12-15.json",
+      "bytes": 3477,
+      "sha256": "7529868a9baca9d215afd7b9fc6bd3065fb68c9ce15d68da5dfac173577d791a"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-session-fenced-legacy-contention-audit-2026-12-15.json",
+      "bytes": 6035,
+      "sha256": "4020f30e8506ad1cf1779ffd8a17039bb06bcdf0810071660c5fe59628aa32ac"
+    },
+    {
+      "path": "evidence/raw-logs/ws1-session-fenced-recovery-execution-2026-12-15.json",
+      "bytes": 856,
+      "sha256": "94bb8b6a521abc347b5a0141bb7fb60d0395c6293200bc77da2fe335d304730e"
+    },
+    {
+      "path": "evidence/ws1-session-fenced-recovery-2026-12-15/WORKSTATION1_SESSION_FENCED_RECOVERY_REPORT.md",
+      "bytes": 8658,
+      "sha256": "bcd2a41a9e0a7a28aab0a0bb07347a4412f6e1dae1746a69a08ee51a4065ca9d"
+    }
+  ]
+}

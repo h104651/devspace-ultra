@@ -1,0 +1,16 @@
+{
+  "collectedAtUtc": "2026-12-15T02:42:00Z",
+  "host": "Workstation-1 (TESTPC, win32/arm64)",
+  "deviceId": "win11-arm64-workstation",
+  "productionReleaseSha": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+  "s03Status": "BLOCKED_NOT_EXECUTED",
+  "formalStartExecuted": false,
+  "preconditionGate": {
+    "s01GatewayAdminConfirmed": false,
+    "s01Result": "BLOCKED",
+    "s02LocalContentionClear": true,
+    "localAclOwnershipLockCompliant": true
+  },
+  "reason": "S03 requires Gateway confirmation that win11-arm64-workstation is not revoked, has no duplicate active session, and is not blocked by Kill Switch. Because S01 is BLOCKED on Workstation-1 (no valid ADMIN_SECRET or Cloudflare API access), S03 was fail-closed withheld without executing start-agent.ps1 or DevSpaceUltra_LocalAgent.",
+  "chatgptMcpAcceptance": "NOT_APPLICABLE_AGENT_OFFLINE"
+}

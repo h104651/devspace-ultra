@@ -1,0 +1,128 @@
+{
+  "collectedAtUtc": "2026-12-15T02:42:00Z",
+  "host": "Workstation-1 (TESTPC, win32/arm64)",
+  "deviceId": "win11-arm64-workstation",
+  "incidentTimestampUtc": "2026-12-14T13:02:30.473Z",
+  "incidentTimestampLocal": "2026-12-14T21:02:30.473+08:00",
+  "s02Status": "COMPLETED_NO_LOCAL_CONTENTION",
+  "checks": {
+    "legacy983bce1": {
+      "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1",
+      "filesModifiedSince20261201": 0,
+      "configuredLogDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs",
+      "daemonLogEntriesFound": 0,
+      "conclusion": "NOT_STARTED_AT_2102"
+    },
+    "desktopLegacyShortcuts": {
+      "folderPath": "C:\\Users\\testuser\\Desktop\\DevSpace Ultra Agent",
+      "shortcutCount": 6,
+      "shortcutsLastWriteLocal": "2026-11-26T13:37:00+08:00",
+      "shortcutsTargetRelease": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-983bce1\\vnext\\scripts\\windows\\*.bat",
+      "desktopStandaloneLogPath": "C:\\Users\\testuser\\Desktop\\devspace-ultra\\logs\\agent-daemon.log",
+      "desktopStandaloneLogLastWriteLocal": "2026-11-25T10:54:19+08:00",
+      "executedAround2102": false,
+      "latentOperationalHazard": "Desktop shortcuts in 'Desktop\\DevSpace Ultra Agent' still point to legacy release devspace-ultra-983bce1 instead of devspace-ultra-139c5b9."
+    },
+    "legacyProdSymlink": {
+      "npmLink": "C:\\Users\\testuser\\AppData\\Roaming\\npm\\node_modules\\devspace-ultra -> C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-prod",
+      "filesModifiedSince20261201": 0
+    },
+    "antigravityAndCodexIsolatedTests": {
+      "geminiAndCodexFilesModified20261214_1900_to_2359": 0,
+      "priorRecoverySessionTranscriptLastWrite": "2026-12-14T17:46:13.0249018+08:00",
+      "testArtifactDirsModifiedOn20261214": 0,
+      "powershellHistoryTail": [
+        "Get-ScheduledTask -TaskName \"DevSpaceUltra_LocalAgent\"",
+        "Get-ScheduledTaskInfo -TaskName \"DevSpaceUltra_LocalAgent\"",
+        "Get-CimInstance Win32_OperatingSystem | Select-Object LastBootUpTime",
+        "& (Join-Path $dir \"check-status.ps1\")",
+        "Get-Content \"$env:LOCALAPPDATA\\devspace-ultra-config\\logs\\agent-daemon.log\" -Tail 100"
+      ],
+      "conclusion": "NO_ANTIGRAVITY_OR_TEST_CONTENTION"
+    },
+    "scheduledTasksServicesAndStartup": {
+      "matchingScheduledTasks": [
+        {
+          "taskName": "DevSpaceUltra_LocalAgent",
+          "state": "Ready",
+          "lastRunTimeLocal": "2026-12-14T17:53:13+08:00",
+          "lastTaskResult": 0,
+          "execute": "C:\\Windows\\System32\\wscript.exe",
+          "arguments": "\"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\launch-daemon.vbs\""
+        }
+      ],
+      "duplicateScheduledTasks": 0,
+      "windowsServicesMatchingDevspace": 0,
+      "startupFolderEntries": 0,
+      "registryRunKeysMatchingDevspace": 0
+    },
+    "windowsSystemAndEventLogs": {
+      "lastBootUpTimeLocal": "2026-12-14T08:43:16.3298880+08:00",
+      "events2045To2115Local": {
+        "system": 0,
+        "taskSchedulerOperational": 0,
+        "powerShellOperational": 0,
+        "networkProfileOperational1750To2200": 0,
+        "application": "Only Software Protection (16384/16394) and VBScriptDeprecationAlert (4096); zero Node/DevSpace errors"
+      }
+    },
+    "localRuntimeAclOwnershipAndLocks": {
+      "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9",
+      "releaseGitHead": "139c5b90b319e9a3e048fd2c83e7b217375717e9",
+      "releaseGitClean": true,
+      "nodeVersion": "v22.24.0",
+      "runningDevspaceProcesses": 0,
+      "lockDir": "C:\\Users\\testuser\\.devspace-ultra\\agent-locks",
+      "lockFilesPresent": 0,
+      "aclValidatorResults": {
+        "backupRoot": {
+          "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+          "exitCode": 0,
+          "owner": "TESTPC\\testuser",
+          "areAccessRulesProtected": true
+        },
+        "controlDir": {
+          "path": "C:\\Users\\testuser\\.devspace-ultra\\agent-control",
+          "exitCode": 0,
+          "owner": "TESTPC\\testuser",
+          "areAccessRulesProtected": true
+        },
+        "lockDir": {
+          "path": "C:\\Users\\testuser\\.devspace-ultra\\agent-locks",
+          "exitCode": 0,
+          "owner": "BUILTIN\\Administrators",
+          "areAccessRulesProtected": false,
+          "allowTrustedInherited": true
+        }
+      },
+      "controlStateFiles": {
+        "healthJson": {
+          "version": 1,
+          "deviceId": "win11-arm64-workstation",
+          "instanceId": "bed0365397e39a54230f238a72c7a13b",
+          "daemonPid": 9948,
+          "workerPid": null,
+          "phase": "FAIL_CLOSED",
+          "reason": "POLICY_REJECTED",
+          "exitCode": 12,
+          "recordedAt": "2026-12-14T13:02:30.476Z"
+        },
+        "monitorHealthJson": {
+          "version": 1,
+          "deviceId": "win11-arm64-workstation",
+          "phase": "HEALTHY",
+          "reason": "RECENT_GATEWAY_ACK",
+          "firstUnhealthyAt": null,
+          "recordedAt": "2026-12-14T10:06:57.731Z"
+        },
+        "residualEmptyIpcDir": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.bed0365397e39a54230f238a72c7a13b.ipc"
+      }
+    },
+    "protocolAndCodeCorrelation": {
+      "observedClientLog": "[STDERR] [AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.",
+      "clientSourceRef": "vnext/src/local-agent/client.ts:L343-L350,L495-L498",
+      "gatewayDoSourceRef": "vnext/src/cloudflare/gateway-durable-object.ts:L429-L449",
+      "analysis": "Logging '(Session fenced)' rather than '(SESSION_FENCED: Session is no longer active)' or '(SESSION_FENCED: Authority missing)' indicates WebSocket close(1008, 'Session fenced') without a preceding JSON ERROR frame, matching GatewayDurableObject.runWatchdogStaleEviction() when sessionAuthority mismatch, device revocation, or competing socket occurs."
+    }
+  }
+}
