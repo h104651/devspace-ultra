@@ -1,0 +1,54 @@
+{
+  "work": "G04 — Windows W32Time NTP Operational Sync",
+  "host": "TESTPC",
+  "deviceId": "win11-arm64-workstation",
+  "separatedFromCodeFixes": true,
+  "recoveryTicketTtlModified": false,
+  "preSyncChecks": {
+    "activeDevSpaceProcesses": 0,
+    "activeLocksInAgentLocksDir": 0,
+    "activeRecoveryTransaction": false,
+    "activeCooldownRecord": false,
+    "lastRecoveryDiagnostic": {
+      "state": "COMMITTED",
+      "reason": "REBOOT_RECOVERY_COMMITTED",
+      "recordedAt": "2026-12-14T02:48:24.729Z",
+      "recoveryEpoch": 2
+    },
+    "w32timeInitialServiceState": {
+      "status": "Stopped",
+      "startType": "Manual"
+    },
+    "operatorAuthorization": "Granted via interactive ask_question confirmation before Start-Service w32time / w32tm /resync"
+  },
+  "beforeSync": {
+    "capturedAtUtc": "2026-12-15T10:07:27.0875981Z",
+    "ntpTarget": "time.windows.com [20.189.79.72:123]",
+    "stripchartSamples": [
+      "18:07:22, -17.1492215s",
+      "18:07:24, -17.1678936s",
+      "18:07:26, -17.1679626s"
+    ]
+  },
+  "syncExecution": {
+    "commands": [
+      "Start-Service w32time",
+      "w32tm /resync /force",
+      "w32tm /resync"
+    ],
+    "w32tmResyncExitCode": 0,
+    "serviceStatus": "Running",
+    "source": "time.windows.com,0x9",
+    "stratum": 5,
+    "referenceId": "0x14BD4F48 (20.189.79.72)",
+    "lastSuccessfulSyncLocal": "2026-12-15 18:07:46"
+  },
+  "afterSync": {
+    "ntpTarget": "time.windows.com [20.189.79.72:123]",
+    "stripchartSamples": [
+      "18:07:49, +00.0086177s",
+      "18:07:52, -00.0348229s",
+      "18:07:54, -00.0803778s"
+    ]
+  }
+}

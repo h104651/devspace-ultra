@@ -1,0 +1,58 @@
+{
+  "generatedAtUtc": "2026-12-15T11:27:29.249Z",
+  "baseSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
+  "codeCommitSha": "d863d6627a767a7c7af293813b35f0d0e75709df",
+  "branch": "fix/issue29-watchdog-session-lifecycle",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/issue29-g01-baseline-repro-2026-12-15.log",
+      "bytes": 2698,
+      "sha256": "ee18ef1889a5f1ea830be35f0efb0197f453566ff8d156b6c4d66f86ce7504d6"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-g04-w32time-sync-2026-12-15.json",
+      "bytes": 1594,
+      "sha256": "57763d22b6ed8257702116f2793610fcfee0d1aac01d7f2deee69c6cf82de86e"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-code-diff-2026-12-15.patch",
+      "bytes": 135571,
+      "sha256": "e40235ac0bc8de83cb109b7d28cbe04974b89c126f1f773b3a38875d21ac28a4"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-issue29-tests-2026-12-15.log",
+      "bytes": 3507,
+      "sha256": "d693f39ccf2e38b3178db339f153a42b2110bc097bbe9278448436264355198d"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-issue31-tests-2026-12-15.log",
+      "bytes": 48856,
+      "sha256": "e42b7c29768dcee2a09406d0ddd74eb9d353c83becd35f43ec033ed3058af5c6"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-r06-tests-2026-12-15.log",
+      "bytes": 47519,
+      "sha256": "e06f52c49d3eebb6ec58bff11189d9993bcb944f7aed527a5cdee3d6a7b5d019"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-root-build-and-pack-2026-12-15.log",
+      "bytes": 24982,
+      "sha256": "29484e19cf6d4d36c9c2e76769e8fc3bcee183b1fcb88a0c86e4f35ec3228c09"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-run-all-tests-2026-12-15.log",
+      "bytes": 71737,
+      "sha256": "803f4b260efaf02b85b5bfe388198ff0ee7a8fd30b23b6ab7ed4bbfb84ed6e7e"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-watchdog-vnext-build-and-dist-parity-2026-12-15.log",
+      "bytes": 9799,
+      "sha256": "558af68c614cf9dd7260ddc38550557826252fc8a71582e732d2e26d315a24fb"
+    },
+    {
+      "path": "evidence/issue29-watchdog-closure-2026-12-15/ISSUE29_WATCHDOG_CLOSURE_REPORT.md",
+      "bytes": 10825,
+      "sha256": "924a30efa73beba7dea186ba029d7f253d5cae4303485e008a24bc60467fec9f"
+    }
+  ]
+}
