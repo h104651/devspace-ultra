@@ -1,0 +1,40 @@
+{
+    "checkedAtUtc":  "2026-12-15T00:51:17.8750184Z",
+    "r06VerifyHead":  "b7f676ce26374dfba64e978650f26926fa7b2d70",
+    "r06VerifyDiffCount":  0,
+    "leftoverDsuCount":  0,
+    "leftoverTestTaskCount":  0,
+    "prodIpcExitCode":  0,
+    "prodIpcStatus":  {
+                          "ok":  true,
+                          "schemaVersion":  2,
+                          "daemonPid":  16156,
+                          "daemonCreationFileTime":  "134417103971239910",
+                          "startedAt":  1797236803455,
+                          "agentPid":  26932,
+                          "workerCreationFileTime":  "134417104037000941",
+                          "bootEpochFingerprint":  "b18626885251c802705523f53fdcbf45a0af61a9902ae414d4d2bfb9a6d2ea6d",
+                          "deviceId":  "win11-arm64-node2",
+                          "instanceId":  "62d14cc9cd7272f210b4350f7bc94958",
+                          "agentName":  "Workstation-2",
+                          "releaseDir":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+                          "configDir":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+                          "logFile":  "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\logs\\agent-daemon.log",
+                          "lockPath":  "C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\8b33571eeb3396c0ec9ac7e218d71bd9d95d59db31efbed13d4eae4bfee1d49f.lock",
+                          "lockExists":  true,
+                          "lockOwnerPid":  26932,
+                          "isTerminating":  false,
+                          "consecutiveRapidExits":  0,
+                          "lastExitClassification":  null,
+                          "recoveryPendingCommit":  false,
+                          "gatewayConnection":  {
+                                                    "state":  "HEARTBEAT_ACK",
+                                                    "lastAckAt":  "2026-12-15T00:51:15.869Z",
+                                                    "ageMs":  1743,
+                                                    "recentAck":  true
+                                                },
+                          "uptimeMs":  59074157
+                      },
+    "prodBackupAclExitCode":  0,
+    "prodBackupAclOut":  ""
+}

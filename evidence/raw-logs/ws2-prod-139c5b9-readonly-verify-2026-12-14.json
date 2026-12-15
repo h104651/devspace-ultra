@@ -1,0 +1,88 @@
+{
+  "checkedAtUtc": "2026-12-14T10:09:09.019Z",
+  "releaseDir": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext",
+  "allowRawShell": false,
+  "projects": [
+    {
+      "root": "C:\\Users\\testuser\\DevSpace\\mcp-smoke",
+      "enabled": true,
+      "displayName": "MCP New PC Smoke Test",
+      "permissions": {
+        "write": false,
+        "hostExecution": false,
+        "read": true,
+        "build": false,
+        "test": false
+      },
+      "projectId": "mcp-newpc-smoke"
+    },
+    {
+      "projectId": "sandbox",
+      "displayName": "Node2 M15 Isolation Sandbox",
+      "root": "C:\\Users\\testuser\\DevSpace\\mcp-node2-sandbox",
+      "enabled": true,
+      "permissions": {
+        "read": true,
+        "write": false,
+        "test": false,
+        "build": false,
+        "hostExecution": false
+      }
+    },
+    {
+      "projectId": "astor-tuneup-nextgen",
+      "displayName": "Astor TuneUp NextGen (Workstation-2)",
+      "root": "C:\\project\\GOLF APP\\Astor-TuneUp",
+      "enabled": true,
+      "permissions": {
+        "read": true,
+        "write": false,
+        "test": false,
+        "build": false,
+        "hostExecution": false
+      }
+    }
+  ],
+  "positiveCount": 8,
+  "positiveOk": true,
+  "negativeCount": 7,
+  "allNegativeDenied": true,
+  "negative": {
+    "local:write_file": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:patch_file": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:create_directory": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_WRITE_FORBIDDEN",
+      "message": "LOCAL_PROJECT_WRITE_FORBIDDEN: Write permission is forbidden on read-only project 'sandbox'"
+    },
+    "local:run_tests": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for tests is forbidden on project 'sandbox'. Set permissions.test = true and permissions.hostExecution = true to allow."
+    },
+    "local:build_project": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PERMISSION_DENIED",
+      "message": "LOCAL_PROJECT_PERMISSION_DENIED: Host process execution for build is forbidden on project 'sandbox'. Set permissions.build = true and permissions.hostExecution = true to allow."
+    },
+    "local:raw_shell": {
+      "denied": true,
+      "code": "RAW_SHELL_DENIED",
+      "message": "RAW_SHELL_DENIED: Raw shell execution is disabled on this agent"
+    },
+    "path_escape": {
+      "denied": true,
+      "code": "LOCAL_PROJECT_PATH_ESCAPE",
+      "message": "LOCAL_PROJECT_PATH_ESCAPE: Path traversal escaping project root is forbidden: '../../.env'"
+    }
+  }
+}
+

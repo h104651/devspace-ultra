@@ -1,0 +1,84 @@
+{
+    "recordedAtUtc":  "2026-12-14T09:52:24.1621222Z",
+    "candidateSha":  "b7f676ce26374dfba64e978650f26926fa7b2d70",
+    "hostname":  "TESTPC",
+    "osCaption":  "Microsoft Windows 11 Pro",
+    "osVersion":  "10.0.28000",
+    "osBuild":  "28000",
+    "osArchitecture":  "ARM 64-bit Processor",
+    "model":  "OEMBDC Product",
+    "platform":  "win32",
+    "arch":  "arm64",
+    "nodeVersion":  "v24.18.0",
+    "nodePeMachineHex":  "0xaa64",
+    "powershellVersion":  "5.1.28000.2804",
+    "pwshVersion":  "7.7.0",
+    "shutdownWatcherBuildExitCode":  0,
+    "shutdownWatcherBuildOutput":  "[BUILD] arm64 -\u003e C:\\Users\\testuser\\.gemini\\antigravity\\brain\\cfcce7c1-6b85-4acc-a208-ab25e4d6ba7f\\scratch\\r06-verify\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe (sha256=27c0fb4ae35f9c4ff4cd2bea7a98a305306deeae5633ce061445243c186d736d, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=b7f676ce26374dfba64e978650f26926fa7b2d70)",
+    "shutdownWatcherVerifyExitCode":  0,
+    "shutdownWatcherVerifyOutput":  "[VERIFY] arm64 -\u003e C:\\Users\\testuser\\.gemini\\antigravity\\brain\\cfcce7c1-6b85-4acc-a208-ab25e4d6ba7f\\scratch\\r06-verify\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe (sha256=27c0fb4ae35f9c4ff4cd2bea7a98a305306deeae5633ce061445243c186d736d, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=b7f676ce26374dfba64e978650f26926fa7b2d70)",
+    "shutdownWatcherPeMachineHex":  "0x014c",
+    "shutdownWatcherSha256":  "27c0fb4ae35f9c4ff4cd2bea7a98a305306deeae5633ce061445243c186d736d",
+    "powershellAstCount":  14,
+    "powershellSyntaxChecks":  [
+                                   {
+                                       "file":  "build-shutdown-watcher.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "check-status.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "ipc-private-acl.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "migrate-private-dir-acl.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "provision-native-helper.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "register-agent-task.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "register-health-monitor-task.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "restart-agent.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "run-phase4-local-acceptance.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "service-common.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "start-agent.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "stop-agent.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "unregister-agent-task.ps1",
+                                       "parseErrors":  0
+                                   },
+                                   {
+                                       "file":  "verify-health-monitor.ps1",
+                                       "parseErrors":  0
+                                   }
+                               ],
+    "powershellAstTotalErrors":  0,
+    "provisionNativeHelperExitCode":  0,
+    "provisionNativeHelperOutput":  "[BUILD] arm64 -\u003e C:\\Users\\testuser\\.gemini\\antigravity\\brain\\cfcce7c1-6b85-4acc-a208-ab25e4d6ba7f\\scratch\\r06-verify\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe (sha256=0aefad13d8ebc6cd3ce209872c022eae84e5265a373d733f847d0585e50ab958, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=b7f676ce26374dfba64e978650f26926fa7b2d70)\r\n[VERIFY] arm64 -\u003e C:\\Users\\testuser\\.gemini\\antigravity\\brain\\cfcce7c1-6b85-4acc-a208-ab25e4d6ba7f\\scratch\\r06-verify\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe (sha256=0aefad13d8ebc6cd3ce209872c022eae84e5265a373d733f847d0585e50ab958, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=b7f676ce26374dfba64e978650f26926fa7b2d70)\r\n[PROVISION_OK] Host (arm64) native helper verified: C:\\Users\\testuser\\.gemini\\antigravity\\brain\\cfcce7c1-6b85-4acc-a208-ab25e4d6ba7f\\scratch\\r06-verify\\vnext\\dist\\windows\\shutdown-watcher-arm64.exe (pid=9836, filetime=134417155578903306)"
+}
