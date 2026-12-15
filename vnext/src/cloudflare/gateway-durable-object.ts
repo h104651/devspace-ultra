@@ -31,7 +31,19 @@ import { OAuthManager } from '../oauth/oauth-manager';
 import { GatewayMessage } from '../types/gateway';
 import { TokenPayload } from '../types/auth';
 import { ACTIVE_TASK_STATUSES, DurableTask } from '../types/task';
-import { isSessionHealthy, HEARTBEAT_TTL_MS, AgentSessionAttachment, AgentSessionInfo, parseReconnectIdentity, isSameReconnectIdentity, canResumeSession } from '../gateway/connection-health-policy';
+import {
+  isSessionHealthy,
+  HEARTBEAT_TTL_MS,
+  PENDING_REGISTRATION_TTL_MS,
+  MAX_PENDING_AGENT_SOCKETS,
+  AgentSessionAttachment,
+  AgentSessionInfo,
+  PendingRegistrationAttachment,
+  isPendingRegistrationAttachment,
+  parseReconnectIdentity,
+  isSameReconnectIdentity,
+  canResumeSession
+} from '../gateway/connection-health-policy';
 import {
   DeviceRecoveryReservation,
   RECOVERY_TICKET_TTL_MS,
@@ -119,6 +131,9 @@ export class GatewayDurableObject {
   private recoveryReservations = new Map<string, DeviceRecoveryReservation>();
   private deviceGates = new Map<string, Promise<void>>();
   private authorityPersistQueue: Promise<void> = Promise.resolve();
+  private alarmQueue: Promise<void> = Promise.resolve();
+  private inFlightRegistrations = new Map<any, { deviceId: string; sessionId?: string; closedDuringRegister: boolean }>();
+  private lastRetentionCleanupAt?: number;
   private cleanupInFlight?: Promise<number>;
   private readonly retentionDeletingArtifactIds = new Set<string>();
   private watchdogDueAt?: number;
@@ -363,14 +378,29 @@ export class GatewayDurableObject {
 
   private async scheduleKagglePoll(taskId: string, kernelSlug: string, delayMs = DEFAULT_KAGGLE_POLL_MS): Promise<void> {
     if (typeof this.ctx.storage?.put !== 'function' || typeof this.ctx.storage?.setAlarm !== 'function') return;
-    const polls = await this.readPendingKagglePolls();
-    polls[taskId] = { taskId, kernelSlug, dueAt: Date.now() + Math.max(1000, delayMs) };
-    await this.writePendingKagglePolls(polls);
-    await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
+    await this.withAlarmQueue(async () => {
+      const polls = await this.readPendingKagglePolls();
+      polls[taskId] = { taskId, kernelSlug, dueAt: Date.now() + Math.max(1000, delayMs) };
+      await this.writePendingKagglePolls(polls);
+      await this.rearmUnifiedAlarmLocked(polls, { minRetentionDelayMs: 60_000 });
+    });
   }
 
   private async rearmKaggleAlarm(polls?: PendingKagglePolls): Promise<void> {
     await this.rearmUnifiedAlarm(polls);
+  }
+
+  private async withAlarmQueue<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.alarmQueue;
+    let release!: () => void;
+    const next = new Promise<void>(resolve => { release = resolve; });
+    this.alarmQueue = prev.then(() => next, () => next);
+    await prev.catch(() => {});
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   private async withAuthorityPersistLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -485,14 +515,30 @@ export class GatewayDurableObject {
   }
 
   private async rearmUnifiedAlarm(polls?: PendingKagglePolls, options?: { minRetentionDelayMs?: number }): Promise<void> {
+    await this.withAlarmQueue(() => this.rearmUnifiedAlarmLocked(polls, options));
+  }
+
+  private async rearmUnifiedAlarmLocked(polls?: PendingKagglePolls, options?: { minRetentionDelayMs?: number }): Promise<void> {
     if (typeof this.ctx.storage?.setAlarm !== 'function') return;
     const current = polls || await this.readPendingKagglePolls();
     const kaggleEntries = Object.values(current);
     const earliestKaggle = kaggleEntries.length > 0 ? Math.min(...kaggleEntries.map(item => item.dueAt)) : undefined;
 
-    // Watchdog check: only schedule if there are connected WebSockets
+    // Separate pending registrations (explicit short deadline) from registered session watchdog checks.
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
-    if (sockets.length > 0) {
+    let hasWatchdogTarget = false;
+    let earliestPendingDeadline: number | undefined;
+    for (const ws of sockets) {
+      const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
+      if (isPendingRegistrationAttachment(att)) {
+        earliestPendingDeadline = earliestPendingDeadline === undefined
+          ? att.registrationDeadlineAt
+          : Math.min(earliestPendingDeadline, att.registrationDeadlineAt);
+      } else {
+        hasWatchdogTarget = true;
+      }
+    }
+    if (hasWatchdogTarget) {
       if (this.watchdogDueAt === undefined) this.watchdogDueAt = Date.now() + 30_000;
     } else {
       this.watchdogDueAt = undefined;
@@ -503,11 +549,13 @@ export class GatewayDurableObject {
 
     const candidates: number[] = [];
     if (earliestKaggle !== undefined) candidates.push(earliestKaggle);
+    if (earliestPendingDeadline !== undefined) candidates.push(earliestPendingDeadline);
     if (this.watchdogDueAt !== undefined) candidates.push(this.watchdogDueAt);
     if (this.env.ARTIFACTS_R2) {
       const retentionDays = Math.max(1, this.r2Storage.getGuard()?.getLimits().retentionDays ?? 7);
       const retentionMs = retentionDays * 24 * 60 * 60 * 1000;
-      const minRetentionDue = Date.now() + (options?.minRetentionDelayMs ?? 0);
+      const cooldownUntil = this.lastRetentionCleanupAt !== undefined ? this.lastRetentionCleanupAt + 60_000 : 0;
+      const minRetentionDue = Math.max(Date.now() + (options?.minRetentionDelayMs ?? 0), cooldownUntil);
       const earliestCreated = this.storage.getEarliestPendingRetentionCreatedAt();
       if (earliestCreated !== undefined) {
         candidates.push(Math.max(minRetentionDue, earliestCreated + retentionMs));
@@ -528,32 +576,74 @@ export class GatewayDurableObject {
     await this.ctx.storage.setAlarm(Math.max(Date.now(), earliest));
   }
 
-  private sessionFenceReason(deviceId: string | undefined, socket: any): string {
-    // Missing authority is recoverable only with no competing registered socket.
+  private sessionFenceReason(deviceId: string | undefined, socket: any, now = Date.now(), peersOverride?: any[]): string {
+    // Missing authority is recoverable only with no competing active/unrelated registered socket.
     if (!deviceId || this.sessionAuthority.has(deviceId) || this.killSwitch.isDeviceRevoked(deviceId) || this.authManager.getDevice(deviceId)?.status === 'revoked') return 'Session fenced';
-    const peers = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
+    const socketAtt = (typeof socket?.deserializeAttachment === 'function' ? socket.deserializeAttachment() : null) as AgentSessionAttachment | null;
+    if (!socketAtt || socketAtt.deviceId !== deviceId || !socketAtt.sessionId || !isSessionHealthy(socketAtt, now, HEARTBEAT_TTL_MS)) {
+      return 'Session fenced';
+    }
+    const peers = peersOverride || (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []);
     const competing = peers.some((peer: any) => {
-      if (peer === socket || peer.readyState !== undefined && peer.readyState !== 1) return false;
-      const att = peer.deserializeAttachment?.();
-      return att?.deviceId === deviceId && !!att.sessionId;
+      if (peer === socket) return false;
+      if ((peer.readyState !== undefined && peer.readyState !== 1) || (peer as any).closed === true) return false;
+      const att = peer.deserializeAttachment?.() as AgentSessionAttachment | null;
+      if (!att || att.deviceId !== deviceId || !att.sessionId) return false;
+      // Only a live peer (or a peer not provably superseded by the same process identity/sequence) is competing.
+      if (!isSessionHealthy(att, now, HEARTBEAT_TTL_MS)) return false;
+      if (canResumeSession(att, socketAtt as any)) return false;
+      return true;
     });
     return competing ? 'Session fenced' : 'Session fenced: authority missing';
   }
 
-  private async runWatchdogStaleEviction(now = Date.now()): Promise<void> {
+  private hasDuePendingRegistrationSocket(now = Date.now()): boolean {
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
     for (const ws of sockets) {
-      const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as AgentSessionAttachment | null;
-      if (!att || !att.deviceId || !att.sessionId || this.sessionAuthority.get(att.deviceId) !== att.sessionId) {
-        const reason = att?.sessionId ? this.sessionFenceReason(att.deviceId, ws) : 'Session fenced';
-        try { ws.close(1008, reason); } catch {}
-        this.auditLogger.log({ actor: att?.deviceId || 'unknown', actorType: 'device', action: 'SESSION_FENCED_REJECT', result: 'DENY', details: { reason, source: 'watchdog' } });
+      const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null);
+      if (isPendingRegistrationAttachment(att) && now >= att.registrationDeadlineAt) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async runWatchdogStaleEviction(now = Date.now()): Promise<void> {
+    const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
+    const peersSnapshot = [...sockets];
+    for (const ws of sockets) {
+      const inFlight = this.inFlightRegistrations.get(ws);
+      if (inFlight && !inFlight.closedDuringRegister && (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
         continue;
       }
-      if (!isSessionHealthy(att, now, HEARTBEAT_TTL_MS) || this.killSwitch.isDeviceRevoked(att.deviceId) || this.authManager.getDevice(att.deviceId)?.status === 'revoked') {
+      const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
+      if (isPendingRegistrationAttachment(att)) {
+        if (now < att.registrationDeadlineAt) {
+          continue;
+        }
+        try { ws.close(1008, 'Registration timeout'); } catch {}
+        this.auditLogger.log({
+          actor: 'unknown',
+          actorType: 'device',
+          action: 'PENDING_REGISTRATION_TIMEOUT',
+          result: 'DENY',
+          details: { acceptedAt: att.acceptedAt, registrationDeadlineAt: att.registrationDeadlineAt, source: 'watchdog' }
+        });
+        continue;
+      }
+      const sessionAtt = att as AgentSessionAttachment | null;
+      if (!sessionAtt || !sessionAtt.deviceId || !sessionAtt.sessionId || this.sessionAuthority.get(sessionAtt.deviceId) !== sessionAtt.sessionId) {
+        const reason = sessionAtt?.sessionId ? this.sessionFenceReason(sessionAtt.deviceId, ws, now, peersSnapshot) : 'Session fenced';
+        try { ws.close(1008, reason); } catch {}
+        this.auditLogger.log({ actor: sessionAtt?.deviceId || 'unknown', actorType: 'device', action: 'SESSION_FENCED_REJECT', result: 'DENY', details: { reason, source: 'watchdog' } });
+        continue;
+      }
+      if (!isSessionHealthy(sessionAtt, now, HEARTBEAT_TTL_MS) || this.killSwitch.isDeviceRevoked(sessionAtt.deviceId) || this.authManager.getDevice(sessionAtt.deviceId)?.status === 'revoked') {
         // Invalidate the authority before asking the transport to close.
-        await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Heartbeat timeout or revoked session');
-        try { ws.close(1000, 'Heartbeat timeout'); } catch {}
+        const disconnected = await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Heartbeat timeout or revoked session', now);
+        if (disconnected) {
+          try { ws.close(1000, 'Heartbeat timeout'); } catch {}
+        }
       }
     }
   }
@@ -586,6 +676,7 @@ export class GatewayDurableObject {
       console.warn('[DO] Failed reconciling expired large SQLite transfers:', err?.message || String(err));
     }
     if (!this.env.ARTIFACTS_R2) return cleaned;
+    this.lastRetentionCleanupAt = now;
     const r2Guard = this.r2Storage.getGuard();
     if (r2Guard?.isPersistenceUncertain()) {
       return cleaned;
@@ -637,29 +728,65 @@ export class GatewayDurableObject {
     await this.ready;
     const now = Date.now();
     await this.cleanupExpiredArtifacts(now);
-    const polls = await this.readPendingKagglePolls();
-    const due = Object.values(polls).filter(item => item.dueAt <= now + 250);
-    if (this.watchdogDueAt !== undefined && this.watchdogDueAt <= now) {
-      this.watchdogDueAt = undefined;
-      await this.runWatchdogStaleEviction(now);
-    }
+    let rearmed = false;
+    try {
+      if ((this.watchdogDueAt !== undefined && this.watchdogDueAt <= now) || this.hasDuePendingRegistrationSocket(now)) {
+        await this.runWatchdogStaleEviction(now);
+        this.watchdogDueAt = undefined;
+      }
 
-    for (const item of due) {
-      try {
-        const stillRunning = await this.kaggleBackend.pollKaggleTask(item.taskId, item.kernelSlug, false);
-        if (stillRunning) {
-          polls[item.taskId] = { ...item, dueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS };
-        } else {
-          delete polls[item.taskId];
+      const initialPolls = await this.readPendingKagglePolls();
+      const due = Object.values(initialPolls).filter(item => item.dueAt <= now + 250);
+      const pollOutcomes = new Map<string, { originalDueAt: number; stillRunning: boolean; nextDueAt?: number }>();
+
+      for (const item of due) {
+        try {
+          const stillRunning = await this.kaggleBackend.pollKaggleTask(item.taskId, item.kernelSlug, false);
+          if (stillRunning) {
+            pollOutcomes.set(item.taskId, {
+              originalDueAt: item.dueAt,
+              stillRunning: true,
+              nextDueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS
+            });
+          } else {
+            pollOutcomes.set(item.taskId, { originalDueAt: item.dueAt, stillRunning: false });
+          }
+        } catch (err: any) {
+          console.error(`Durable Kaggle poll failed for ${item.taskId}:`, err?.message || String(err));
+          pollOutcomes.set(item.taskId, {
+            originalDueAt: item.dueAt,
+            stillRunning: true,
+            nextDueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS
+          });
         }
-      } catch (err: any) {
-        console.error(`Durable Kaggle poll failed for ${item.taskId}:`, err?.message || String(err));
-        polls[item.taskId] = { ...item, dueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS };
+      }
+
+      await this.withAlarmQueue(async () => {
+        const latestPolls = await this.readPendingKagglePolls();
+        for (const [taskId, outcome] of pollOutcomes.entries()) {
+          const currentEntry = latestPolls[taskId];
+          // Preserve any concurrent scheduleKagglePoll update that wrote a newer dueAt while polling ran.
+          if (currentEntry && currentEntry.dueAt > outcome.originalDueAt) {
+            continue;
+          }
+          if (outcome.stillRunning && outcome.nextDueAt !== undefined) {
+            latestPolls[taskId] = {
+              ...(currentEntry || initialPolls[taskId]),
+              dueAt: outcome.nextDueAt
+            };
+          } else {
+            delete latestPolls[taskId];
+          }
+        }
+        await this.writePendingKagglePolls(latestPolls);
+        await this.rearmUnifiedAlarmLocked(latestPolls, { minRetentionDelayMs: 60_000 });
+        rearmed = true;
+      });
+    } finally {
+      if (!rearmed) {
+        await this.rearmUnifiedAlarm(undefined, { minRetentionDelayMs: 60_000 }).catch(() => {});
       }
     }
-
-    await this.writePendingKagglePolls(polls);
-    await this.rearmUnifiedAlarm(polls, { minRetentionDelayMs: 60_000 });
   }
 
   private corsHeaders(): Record<string, string> {
@@ -894,9 +1021,38 @@ export class GatewayDurableObject {
         if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
           return new Response('Expected WebSocket upgrade', { status: 426 });
         }
+        const now = Date.now();
+        const existingSockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
+        let activePending = 0;
+        for (const s of existingSockets) {
+          const att = (typeof (s as any).deserializeAttachment === 'function' ? (s as any).deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
+          if (isPendingRegistrationAttachment(att)) {
+            if (now >= att.registrationDeadlineAt) {
+              try { s.close(1008, 'Registration timeout'); } catch {}
+            } else {
+              activePending++;
+            }
+          } else if (!att || !('sessionId' in att) || !att.sessionId) {
+            if (!this.inFlightRegistrations.has(s)) {
+              activePending++;
+            }
+          }
+        }
+        if (activePending >= MAX_PENDING_AGENT_SOCKETS) {
+          return new Response('Too many pending agent registrations', { status: 429 });
+        }
         const pair = new (globalThis as any).WebSocketPair();
         const [client, server] = [pair[0], pair[1]];
         this.ctx.acceptWebSocket(server);
+        if (typeof server.serializeAttachment === 'function') {
+          const pendingAtt: PendingRegistrationAttachment = {
+            pendingRegistration: true,
+            acceptedAt: now,
+            registrationDeadlineAt: now + PENDING_REGISTRATION_TTL_MS
+          };
+          server.serializeAttachment(pendingAtt);
+        }
+        await this.rearmUnifiedAlarm();
         return new Response(null, { status: 101, webSocket: client } as any);
       }
 
@@ -1448,7 +1604,7 @@ export class GatewayDurableObject {
           }
           // Evict stale zombie sockets & orphaned authority before eligibility evaluation.
           for (const ws of deviceSockets) {
-            await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Stale session evicted during recovery preflight');
+            await this.handleSocketDisconnectUnderGate(ws, 'ERROR', 1006, 'Stale session evicted during recovery preflight');
             try { ws.close(1000, 'Stale session evicted'); } catch {}
           }
           const orphanSessionId = this.sessionAuthority.get(authoritativeDeviceId);
@@ -1793,16 +1949,33 @@ export class GatewayDurableObject {
           });
 
           // A healthy incumbent can only be replaced by the same authenticated process with a newer sequence.
-          const priorAttachment = (ws as any).deserializeAttachment?.() as AgentSessionAttachment | null;
-          if (priorAttachment?.sessionId) { ws.close(1008, 'Already registered'); return; }
+          const priorAttachment = (ws as any).deserializeAttachment?.() as (AgentSessionAttachment | PendingRegistrationAttachment | null);
+          if (priorAttachment && 'sessionId' in priorAttachment && priorAttachment.sessionId) { ws.close(1008, 'Already registered'); return; }
+          if (isPendingRegistrationAttachment(priorAttachment) && Date.now() >= priorAttachment.registrationDeadlineAt) {
+            ws.close(1008, 'Registration timeout');
+            return;
+          }
+          if ((ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
+            return;
+          }
           let reconnectIdentity: ReturnType<typeof parseReconnectIdentity>;
           try { reconnectIdentity = parseReconnectIdentity(msg); }
           catch { ws.close(1008, 'Invalid reconnect identity'); return; }
 
+          const regEntry: { deviceId: string; sessionId?: string; closedDuringRegister: boolean } = {
+            deviceId: authoritativeDeviceId,
+            closedDuringRegister: false
+          };
+          this.inFlightRegistrations.set(ws, regEntry);
+          try {
           const recoveryClaim = extractRecoveryTicketClaim(msg);
           let persistedLocalTasks: DurableTask[] | undefined;
           if (recoveryClaim.present || !canResumeSession(this.getActiveSession(authoritativeDeviceId), reconnectIdentity)) {
             persistedLocalTasks = await this.storage.listTasks({ backend: 'local' });
+          }
+
+          if (regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
+            return;
           }
 
           // Zero-await atomic re-check immediately prior to consuming ticket and publishing session authority.
@@ -1948,6 +2121,7 @@ export class GatewayDurableObject {
           };
 
           let previousSessionId: string | undefined;
+          regEntry.sessionId = newSessionId;
           try {
             await this.withAuthorityPersistLock(async () => {
               const priorReservation = this.recoveryReservations.get(authoritativeDeviceId);
@@ -1972,10 +2146,32 @@ export class GatewayDurableObject {
                 }
                 throw err;
               }
+              if (regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
+                if (priorAuthority !== undefined) this.sessionAuthority.set(authoritativeDeviceId, priorAuthority);
+                else this.sessionAuthority.delete(authoritativeDeviceId);
+                if (consumedReservation) {
+                  if (priorReservation) this.recoveryReservations.set(authoritativeDeviceId, priorReservation);
+                  else this.recoveryReservations.delete(authoritativeDeviceId);
+                }
+                if (consumedReservation) {
+                  await this.persistRecoveryAndSessionAuthorityAtomic().catch(() => {});
+                } else {
+                  await this.persistSessionAuthority().catch(() => {});
+                }
+                regEntry.closedDuringRegister = true;
+                return;
+              }
+              // Attach session metadata synchronously before leaving the lock so watchdog cannot observe authority without attachment.
+              (ws as any).serializeAttachment(attachmentData);
             });
           } catch {
-            ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_PERSISTENCE_FAILED' }));
-            ws.close(1011, 'Persistence failed');
+            if (!regEntry.closedDuringRegister && (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+              ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_PERSISTENCE_FAILED' }));
+              ws.close(1011, 'Persistence failed');
+            }
+            return;
+          }
+          if (regEntry.closedDuringRegister) {
             return;
           }
 
@@ -2004,8 +2200,6 @@ export class GatewayDurableObject {
           }
 
           if (previousSessionId) this.taskStore.failTasksForSupersededSession(authoritativeDeviceId, previousSessionId, 'Stale session replaced');
-
-          (ws as any).serializeAttachment(attachmentData);
 
           this.activeSessions.set(authoritativeDeviceId, {
             ...attachmentData,
@@ -2038,6 +2232,9 @@ export class GatewayDurableObject {
             supportsGitNetwork,
             ...(recoveryCommitPending ? { recoveryCommitRequired: true, recoveryEpoch } : {})
           }));
+          } finally {
+            this.inFlightRegistrations.delete(ws);
+          }
         });
         return;
       }
@@ -2090,6 +2287,13 @@ export class GatewayDurableObject {
         }
         this.authManager.updateDeviceHeartbeat(authenticatedDeviceId, attachment.lastHeartbeatAt);
         await this.storage.updateDeviceHeartbeat(authenticatedDeviceId, attachment.lastHeartbeatAt);
+
+        const postAwaitActive = this.getActiveSession(authenticatedDeviceId);
+        if ((ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true ||
+            !postAwaitActive || postAwaitActive.sessionId !== currentSessionId || postAwaitActive.socket !== ws ||
+            this.killSwitch.isDeviceRevoked(authenticatedDeviceId) || this.authManager.getDevice(authenticatedDeviceId)?.status === 'revoked') {
+          return;
+        }
 
         if (msg.activeTaskIds && Array.isArray(msg.activeTaskIds)) {
           for (const tid of msg.activeTaskIds) {
@@ -2401,12 +2605,42 @@ export class GatewayDurableObject {
     await this.handleSocketDisconnect(ws, 'ERROR', 1006, error?.message || String(error));
   }
 
-  private async handleSocketDisconnect(ws: WebSocket, source: 'CLOSE' | 'ERROR', code: number, reason: string): Promise<void> {
+  private async handleSocketDisconnect(
+    ws: WebSocket,
+    source: 'CLOSE' | 'ERROR',
+    code: number,
+    reason: string,
+    staleCheckNow?: number
+  ): Promise<boolean> {
     const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as AgentSessionAttachment | null;
-    if (!att || !att.deviceId || !att.sessionId) return;
+    const inFlight = this.inFlightRegistrations.get(ws);
+    if (inFlight) {
+      inFlight.closedDuringRegister = true;
+    }
+    const deviceId = att?.deviceId || inFlight?.deviceId;
+    if (!deviceId) return false;
+    return await this.withDeviceGate(deviceId, () => this.handleSocketDisconnectUnderGate(ws, source, code, reason, staleCheckNow));
+  }
 
-    const deviceId = att.deviceId;
-    const sessionId = att.sessionId;
+  private async handleSocketDisconnectUnderGate(
+    ws: WebSocket,
+    source: 'CLOSE' | 'ERROR',
+    code: number,
+    reason: string,
+    staleCheckNow?: number
+  ): Promise<boolean> {
+    const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as AgentSessionAttachment | null;
+    const inFlight = this.inFlightRegistrations.get(ws);
+    const deviceId = att?.deviceId || inFlight?.deviceId;
+    const sessionId = att?.sessionId || inFlight?.sessionId;
+    if (!deviceId || !sessionId) return false;
+
+    if (staleCheckNow !== undefined) {
+      const revoked = this.killSwitch.isDeviceRevoked(deviceId) || this.authManager.getDevice(deviceId)?.status === 'revoked';
+      if (att && isSessionHealthy(att, staleCheckNow, HEARTBEAT_TTL_MS) && !revoked) {
+        return false;
+      }
+    }
 
     // A closed or stale session must never be restored from its attachment.
     if (this.sessionAuthority.get(deviceId) === sessionId) {
@@ -2423,7 +2657,7 @@ export class GatewayDurableObject {
           throw err;
         }
       });
-      if (!cleared) return;
+      if (!cleared) return false;
       try {
         this.taskStore.failTasksForSupersededSession(deviceId, sessionId, 'Connection ended');
       } catch (err) {
@@ -2444,6 +2678,7 @@ export class GatewayDurableObject {
       result: 'SUCCESS',
       details: { sessionId, code, reason }
     });
+    return true;
   }
 
   private async authenticate(request: Request, requireMcpAccess = false): Promise<{ payload?: TokenPayload; error?: Response }> {
