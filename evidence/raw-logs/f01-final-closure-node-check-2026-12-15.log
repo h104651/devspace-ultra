@@ -1,0 +1,8 @@
+# Command: C:\Program Files\nodejs\node.exe --check vnext/scripts/windows/ipc-security.js
+# CWD: C:/Users/testuser/.gemini/antigravity/brain/fb92c794-9115-4439-a536-7ae3ad580a9b/scratch/fix-f01-wt
+# Started: 2026-12-15T09:09:22.969Z
+# Finished: 2026-12-15T09:09:23.067Z
+# ExitCode: 0
+
+# Command: node --check vnext/scripts/windows/agent-daemon.js
+# ExitCode: 0

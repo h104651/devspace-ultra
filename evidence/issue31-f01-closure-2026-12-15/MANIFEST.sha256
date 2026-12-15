@@ -1,8 +1,8 @@
-5352d713972a594b053bfdf1c797c28afcc7cb03fca8622c0d1e15a21b0d2aac  vnext/scripts/windows/ipc-security.js
-3fa156e9ec9ccbef3156e9220ede656825a13e58fb3f2ad25d109085deae1e9e  vnext/scripts/windows/agent-daemon.js
-f3152f849b2305ab78b966457c28e325847762dddd300355ee44f84be64dbede  vnext/tests/unit/issue31-boot-recovery.test.ts
-7d29eb3ae76bf25e30ccbdf10b600075b5941623be2fba97488ab2b7824d6e0a  vnext/tests/integration/issue31-local-recovery-and-shutdown.test.ts
-685f9a08b9569b4b9efb8f46cf00cfe0c18611ff4b3c42dd5b014eb81e5d6cb2  evidence/issue31-f01-closure-2026-12-15/ISSUE31_F01_CLOSURE_REPORT.md
+6a692ab4a9825be7015a5f69a7522a9577241d375c796ce4d431601db3ba79b0  vnext/scripts/windows/ipc-security.js
+d910a51ffb9a994c7ea19f966d169a04a8d08576779091d4b507a5af448f745a  vnext/scripts/windows/agent-daemon.js
+d703a3c40c248e59d97d9c40e1423cbc8a7b89900e83d314d359ea4434a4f789  vnext/tests/unit/issue31-boot-recovery.test.ts
+cba6aa6f8c24769c8b475f7cd117bd5fd52e5b035bf9708417e8b7fb4ee41977  vnext/tests/integration/issue31-local-recovery-and-shutdown.test.ts
+d6d985ae044b3482b1a090404343ea643372d2cdfa2f4ab27a98ebc7220855b8  evidence/issue31-f01-closure-2026-12-15/ISSUE31_F01_CLOSURE_REPORT.md
 545687685dca897d1e15bffeb5149e58a712aa4fcf19e3a4246e886a6e3634d8  evidence/raw-logs/f01-diag-repro-2026-12-15.log
 9dcfb5a6e7c0a75cb3ce2569b94813eb67cd26c5442d012998c7a19314ae67b1  evidence/raw-logs/f01-diag-repro-errors-2026-12-15.jsonl
 e8483dead26ccea66cca3b2285a19f1041a6b0643373a466e47435cbf8f83d7f  evidence/raw-logs/f01-repeat-20x-after-fix-2026-12-15.jsonl
@@ -12,3 +12,6 @@ e8483dead26ccea66cca3b2285a19f1041a6b0643373a466e47435cbf8f83d7f  evidence/raw-l
 8f9915a9064ab27f36fc7be513a35dd534fc4f28bb52264faea823c8a7bebe90  evidence/raw-logs/f01-issue31-windows-tests-2026-12-15.log
 f772a88f47092894d567dfe1dad9dc0ebb5580026ba157f9261aa5912905f147  evidence/raw-logs/f01-r06-windows-tests-2026-12-15.log
 5fedc304483fab30b1b130458b1d7edcd590fd06deaca537b093e2079cf3c4a4  evidence/raw-logs/f01-run-all-tests-2026-12-15.log
+237b445d792910d49fcbc2842658e04394024e99355c26612019623fdcfaf228  evidence/raw-logs/f01-final-closure-node-check-2026-12-15.log
+1bfec1de6afc89539fa3bc682267954cd35d7aa4edfcf828a3124d33b64fffbd  evidence/raw-logs/f01-final-closure-issue31-windows-tests-2026-12-15.log
+99417d0fe856450b5a452f9badd42ee32e8dd9a7ff50f6245f13155b15bb3398  evidence/raw-logs/f01-final-closure-r06-windows-tests-2026-12-15.log

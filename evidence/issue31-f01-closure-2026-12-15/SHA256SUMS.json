@@ -1,33 +1,35 @@
 {
-  "generatedAtUtc": "2026-12-15T08:57:37.619Z",
-  "baseSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
-  "codeCommitSha": "836d83a15543b59cb8e65abd13c595c76f5167bf",
+  "generatedAtUtc": "2026-12-15T09:47:09.415Z",
+  "originalBaseSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
+  "baseSha": "139002b7e57314f0115d439592891b44e1e42912",
+  "initialCodeCommitSha": "836d83a15543b59cb8e65abd13c595c76f5167bf",
+  "codeCommitSha": "30cab79f83fffe8cd2c9c73e5bca919de53b2734",
   "branch": "fix/issue31-ipc-control-publish-contention",
   "evidenceFiles": [
     {
       "path": "vnext/scripts/windows/ipc-security.js",
-      "bytes": 7776,
-      "sha256": "5352d713972a594b053bfdf1c797c28afcc7cb03fca8622c0d1e15a21b0d2aac"
+      "bytes": 9607,
+      "sha256": "6a692ab4a9825be7015a5f69a7522a9577241d375c796ce4d431601db3ba79b0"
     },
     {
       "path": "vnext/scripts/windows/agent-daemon.js",
-      "bytes": 45329,
-      "sha256": "3fa156e9ec9ccbef3156e9220ede656825a13e58fb3f2ad25d109085deae1e9e"
+      "bytes": 46801,
+      "sha256": "d910a51ffb9a994c7ea19f966d169a04a8d08576779091d4b507a5af448f745a"
     },
     {
       "path": "vnext/tests/unit/issue31-boot-recovery.test.ts",
-      "bytes": 20740,
-      "sha256": "f3152f849b2305ab78b966457c28e325847762dddd300355ee44f84be64dbede"
+      "bytes": 28048,
+      "sha256": "d703a3c40c248e59d97d9c40e1423cbc8a7b89900e83d314d359ea4434a4f789"
     },
     {
       "path": "vnext/tests/integration/issue31-local-recovery-and-shutdown.test.ts",
-      "bytes": 87623,
-      "sha256": "7d29eb3ae76bf25e30ccbdf10b600075b5941623be2fba97488ab2b7824d6e0a"
+      "bytes": 89150,
+      "sha256": "cba6aa6f8c24769c8b475f7cd117bd5fd52e5b035bf9708417e8b7fb4ee41977"
     },
     {
       "path": "evidence/issue31-f01-closure-2026-12-15/ISSUE31_F01_CLOSURE_REPORT.md",
-      "bytes": 8229,
-      "sha256": "685f9a08b9569b4b9efb8f46cf00cfe0c18611ff4b3c42dd5b014eb81e5d6cb2"
+      "bytes": 10292,
+      "sha256": "d6d985ae044b3482b1a090404343ea643372d2cdfa2f4ab27a98ebc7220855b8"
     },
     {
       "path": "evidence/raw-logs/f01-diag-repro-2026-12-15.log",
@@ -73,6 +75,21 @@
       "path": "evidence/raw-logs/f01-run-all-tests-2026-12-15.log",
       "bytes": 142458,
       "sha256": "5fedc304483fab30b1b130458b1d7edcd590fd06deaca537b093e2079cf3c4a4"
+    },
+    {
+      "path": "evidence/raw-logs/f01-final-closure-node-check-2026-12-15.log",
+      "bytes": 361,
+      "sha256": "237b445d792910d49fcbc2842658e04394024e99355c26612019623fdcfaf228"
+    },
+    {
+      "path": "evidence/raw-logs/f01-final-closure-issue31-windows-tests-2026-12-15.log",
+      "bytes": 49034,
+      "sha256": "1bfec1de6afc89539fa3bc682267954cd35d7aa4edfcf828a3124d33b64fffbd"
+    },
+    {
+      "path": "evidence/raw-logs/f01-final-closure-r06-windows-tests-2026-12-15.log",
+      "bytes": 47701,
+      "sha256": "99417d0fe856450b5a452f9badd42ee32e8dd9a7ff50f6245f13155b15bb3398"
     }
   ]
 }
