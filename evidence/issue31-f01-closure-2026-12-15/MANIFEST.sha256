@@ -1,7 +1,7 @@
-6a692ab4a9825be7015a5f69a7522a9577241d375c796ce4d431601db3ba79b0  vnext/scripts/windows/ipc-security.js
-d910a51ffb9a994c7ea19f966d169a04a8d08576779091d4b507a5af448f745a  vnext/scripts/windows/agent-daemon.js
-d703a3c40c248e59d97d9c40e1423cbc8a7b89900e83d314d359ea4434a4f789  vnext/tests/unit/issue31-boot-recovery.test.ts
-cba6aa6f8c24769c8b475f7cd117bd5fd52e5b035bf9708417e8b7fb4ee41977  vnext/tests/integration/issue31-local-recovery-and-shutdown.test.ts
+3f17c9f226e0a1921f03a4a6f8ad3140b739c9009037f109f1f58d0a0fecfff7  vnext/scripts/windows/ipc-security.js
+c114600996f9f08a2bd2b91e53ee8affa42ccbd310d597ca42dd493a903b7465  vnext/scripts/windows/agent-daemon.js
+4991ad87909d80d064c3c6c618d50c73302a842534d4c13625a7bb0be45e2492  vnext/tests/unit/issue31-boot-recovery.test.ts
+7d29eb3ae76bf25e30ccbdf10b600075b5941623be2fba97488ab2b7824d6e0a  vnext/tests/integration/issue31-local-recovery-and-shutdown.test.ts
 d6d985ae044b3482b1a090404343ea643372d2cdfa2f4ab27a98ebc7220855b8  evidence/issue31-f01-closure-2026-12-15/ISSUE31_F01_CLOSURE_REPORT.md
 545687685dca897d1e15bffeb5149e58a712aa4fcf19e3a4246e886a6e3634d8  evidence/raw-logs/f01-diag-repro-2026-12-15.log
 9dcfb5a6e7c0a75cb3ce2569b94813eb67cd26c5442d012998c7a19314ae67b1  evidence/raw-logs/f01-diag-repro-errors-2026-12-15.jsonl
