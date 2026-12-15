@@ -342,6 +342,29 @@ async function runDaemon(overrides = {}) {
 
   writeHealth('STARTING', recoverySession ? 'RECOVERY_DAEMON_INITIALIZING' : 'DAEMON_INITIALIZING');
 
+  function assertControlPublishAuthorized() {
+    if (lifecycleGuard && typeof lifecycleGuard.isHeld === 'function' && !lifecycleGuard.isHeld()) {
+      throw new Error('LIFECYCLE_GUARD_LOST');
+    }
+    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) {
+      throw new Error('IPC owner record changed');
+    }
+  }
+
+  function formatSanitizedControlPublishError(err) {
+    if (!err) return 'UNKNOWN';
+    const parts = [];
+    if (typeof err.code === 'string' && err.code) parts.push(`code=${err.code}`);
+    if (typeof err.errno === 'number') parts.push(`errno=${err.errno}`);
+    if (typeof err.syscall === 'string' && err.syscall) parts.push(`syscall=${err.syscall}`);
+    if (parts.length > 0) return parts.join(' ');
+    const msg = typeof err.message === 'string' ? err.message : '';
+    if (/^(LIFECYCLE_GUARD_LOST|IPC_FILE_INVALID|IPC owner record changed)/.test(msg)) {
+      return msg.split(':')[0];
+    }
+    return 'ERROR';
+  }
+
   function writeControlFile() {
     const payload = {
       schemaVersion: 2,
@@ -361,18 +384,22 @@ async function runDaemon(overrides = {}) {
       bootEpochFingerprint: bootIdentity.bootEpochFingerprint,
       startedAt: daemonStartedAt
     };
-    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) throw new Error('IPC owner record changed');
-    atomicJson(controlPath, payload);
+    assertControlPublishAuthorized();
+    atomicJson(controlPath, payload, { beforeRetry: assertControlPublishAuthorized });
   }
 
   function updateOwnerWorkerProcess(workerProc) {
-    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) throw new Error('IPC owner record changed');
+    assertControlPublishAuthorized();
     const nextOwnerObj = {
       ...ownerRecordObj,
       workerProcess: workerProc
     };
-    atomicJson(ownerPath, nextOwnerObj);
-    ownerRecord = fs.readFileSync(ownerPath, 'utf8');
+    atomicJson(ownerPath, nextOwnerObj, { beforeRetry: assertControlPublishAuthorized });
+    const verifiedOwnerRaw = fs.readFileSync(ownerPath, 'utf8');
+    if (verifiedOwnerRaw !== JSON.stringify(nextOwnerObj)) {
+      throw new Error('IPC owner record changed');
+    }
+    ownerRecord = verifiedOwnerRaw;
     ownerRecordObj = nextOwnerObj;
   }
 
@@ -830,7 +857,11 @@ async function runDaemon(overrides = {}) {
             });
           }
           writeControlFile();
-        } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
+        } catch (err) {
+          logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+          failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+          return;
+        }
         logger.log(`[DAEMON] Lock ownership confirmed for PID ${activeAgentPid} (${msg.lockPath || lockPath}).`);
         writeHealth('WORKER_RUNNING', 'LOCAL_LOCK_CONFIRMED');
       }
@@ -846,7 +877,11 @@ async function runDaemon(overrides = {}) {
         activeWorkerCreationFileTime = null;
         activeWorkerNonce = null;
         connectionState = 'DISCONNECTED';
-        try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
+        try { writeControlFile(); } catch (err) {
+          logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+          failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+          return;
+        }
       }
 
       logger.log(`[DAEMON] Agent worker PID ${child.pid} exited (code=${code}, signal=${signal}, reason=${reason}, lived=${Math.round(lifespan / 1000)}s).`);
@@ -880,7 +915,10 @@ async function runDaemon(overrides = {}) {
     child.on('error', (err) => {
       logger.log(`[DAEMON] Child spawn error: ${redactSensitiveLogLine(err.message)}`);
     });
-    try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); }
+    try { writeControlFile(); } catch (err) {
+      logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+      failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+    }
   }
 
   async function handleIpcRequest(req) {

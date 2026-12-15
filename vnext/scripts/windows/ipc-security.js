@@ -67,7 +67,72 @@ function assertPrivateFile(target) {
   else if (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) throw new Error('IPC_ACL_INVALID: private control file not verified');
 }
 
-function atomicJson(target, value) {
+const WIN_ATOMIC_RENAME_RETRY_DELAYS_MS = Object.freeze([10, 20, 30, 50, 75, 100]);
+const WIN_ATOMIC_RENAME_MAX_ELAPSED_MS = 350;
+const WIN_TRANSIENT_RENAME_ERROR_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+function sleepSyncMs(ms) {
+  if (!(ms > 0)) return;
+  const sab = new SharedArrayBuffer(4);
+  Atomics.wait(new Int32Array(sab), 0, 0, ms);
+}
+
+function assertSafeAtomicTarget(target) {
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error('IPC_FILE_INVALID: target is not a regular file');
+  }
+}
+
+function isTransientWindowsRenameError(err) {
+  return process.platform === 'win32' &&
+    Boolean(err) &&
+    err.syscall === 'rename' &&
+    WIN_TRANSIENT_RENAME_ERROR_CODES.has(err.code);
+}
+
+function renameWithBoundedWindowsRetry(temp, target, options = {}) {
+  const renameFn = typeof options.renameSync === 'function' ? options.renameSync : fs.renameSync;
+  const beforeRetry = typeof options.beforeRetry === 'function' ? options.beforeRetry : null;
+  const maxDelays = Array.isArray(options.retryDelaysMs)
+    ? options.retryDelaysMs.slice(0, WIN_ATOMIC_RENAME_RETRY_DELAYS_MS.length).map(d => Math.min(100, Math.max(0, Number(d) || 0)))
+    : WIN_ATOMIC_RENAME_RETRY_DELAYS_MS;
+  const maxElapsedMs = Number.isFinite(options.maxElapsedMs)
+    ? Math.min(WIN_ATOMIC_RENAME_MAX_ELAPSED_MS, Math.max(0, options.maxElapsedMs))
+    : WIN_ATOMIC_RENAME_MAX_ELAPSED_MS;
+  const startedAt = Date.now();
+
+  assertSafeAtomicTarget(target);
+  let attempt = 0;
+  while (true) {
+    try {
+      renameFn(temp, target);
+      return;
+    } catch (err) {
+      if (!isTransientWindowsRenameError(err) || attempt >= maxDelays.length) {
+        throw err;
+      }
+      const elapsed = Date.now() - startedAt;
+      const delayMs = maxDelays[attempt];
+      if (elapsed + delayMs > maxElapsedMs) {
+        throw err;
+      }
+      attempt += 1;
+      if (beforeRetry) beforeRetry();
+      sleepSyncMs(delayMs);
+      if (beforeRetry) beforeRetry();
+      assertSafeAtomicTarget(target);
+    }
+  }
+}
+
+function atomicJson(target, value, options = {}) {
   const temp = target + '.' + process.pid + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
   try {
     const fd = fs.openSync(temp, 'wx', 0o600);
@@ -77,7 +142,7 @@ function atomicJson(target, value) {
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(temp, target);
+    renameWithBoundedWindowsRetry(temp, target, options);
   } finally {
     try { fs.unlinkSync(temp); } catch {}
   }

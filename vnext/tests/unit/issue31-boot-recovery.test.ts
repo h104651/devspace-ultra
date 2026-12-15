@@ -1,9 +1,12 @@
 import * as assert from 'assert';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { execFileSync } from 'child_process';
 
 const bootIdentityMod = require(path.resolve(__dirname, '../../scripts/windows/windows-boot-identity.js'));
 const monitorMod = require(path.resolve(__dirname, '../../scripts/windows/monitor-agent-health.js'));
+const ipcSecurityMod = require(path.resolve(__dirname, '../../scripts/windows/ipc-security.js'));
 const {
   FILETIME_REGEX,
   parseBoundedRecordId,
@@ -328,6 +331,140 @@ export async function runIssue31BootRecoveryUnitTests(): Promise<{ passed: numbe
       }
     });
   }
+
+  // 9. Bounded Windows atomicJson rename sharing retry + fail-closed invariants
+  test('atomicJson bounded Windows rename retry preserves atomicity, guards, and fail-closed errors', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsu-atomic-unit-'));
+    try {
+      const target = path.join(tmpDir, 'control.json');
+      fs.writeFileSync(target, JSON.stringify({ seq: 0 }), 'utf8');
+
+      // 9a. Transient EPERM/EBUSY on win32 recovers within bounded attempts
+      let calls = 0;
+      let beforeRetryCount = 0;
+      ipcSecurityMod.atomicJson(target, { seq: 1 }, {
+        retryDelaysMs: [1, 1, 1],
+        beforeRetry: () => { beforeRetryCount++; },
+        renameSync: (src: string, dst: string) => {
+          calls++;
+          if (process.platform === 'win32' && calls <= 2) {
+            const err: any = new Error('EPERM: transient sharing');
+            err.code = calls === 1 ? 'EPERM' : 'EBUSY';
+            err.errno = -4048;
+            err.syscall = 'rename';
+            throw err;
+          }
+          fs.renameSync(src, dst);
+        }
+      });
+      assert.strictEqual(JSON.parse(fs.readFileSync(target, 'utf8')).seq, 1);
+      if (process.platform === 'win32') {
+        assert.strictEqual(calls, 3);
+        assert.strictEqual(beforeRetryCount, 4); // pre-sleep + post-sleep per retry
+      }
+
+      // 9b. Non-transient error (e.g. EXDEV) NEVER retries
+      let nonTransientCalls = 0;
+      assert.throws(() => {
+        ipcSecurityMod.atomicJson(target, { seq: 2 }, {
+          retryDelaysMs: [1, 1, 1],
+          renameSync: () => {
+            nonTransientCalls++;
+            const err: any = new Error('EXDEV');
+            err.code = 'EXDEV';
+            err.syscall = 'rename';
+            throw err;
+          }
+        });
+      }, /EXDEV/);
+      assert.strictEqual(nonTransientCalls, 1, 'Non-transient errors must fail immediately without retry');
+      assert.strictEqual(JSON.parse(fs.readFileSync(target, 'utf8')).seq, 1);
+
+      // 9c. Persistent EPERM exhausts bounded retries and fails closed without leaking .tmp
+      let persistentCalls = 0;
+      assert.throws(() => {
+        ipcSecurityMod.atomicJson(target, { seq: 3 }, {
+          retryDelaysMs: [1, 1],
+          renameSync: () => {
+            persistentCalls++;
+            const err: any = new Error('EPERM: persistent');
+            err.code = 'EPERM';
+            err.errno = -4048;
+            err.syscall = 'rename';
+            throw err;
+          }
+        });
+      }, /EPERM/);
+      if (process.platform === 'win32') {
+        assert.strictEqual(persistentCalls, 3, 'Must cap at 1 initial + 2 retries');
+      }
+      assert.strictEqual(fs.readdirSync(tmpDir).filter(f => f.endsWith('.tmp')).length, 0, 'No leftover .tmp files');
+      assert.strictEqual(JSON.parse(fs.readFileSync(target, 'utf8')).seq, 1);
+
+      // 9d. beforeRetry abort (owner mismatch / lifecycle guard lost) stops retrying immediately
+      if (process.platform === 'win32') {
+        let abortCalls = 0;
+        assert.throws(() => {
+          ipcSecurityMod.atomicJson(target, { seq: 4 }, {
+            retryDelaysMs: [1, 1, 1],
+            beforeRetry: () => { throw new Error('IPC owner record changed'); },
+            renameSync: () => {
+              abortCalls++;
+              const err: any = new Error('EPERM');
+              err.code = 'EPERM';
+              err.syscall = 'rename';
+              throw err;
+            }
+          });
+        }, /IPC owner record changed/);
+        assert.strictEqual(abortCalls, 1, 'Must abort immediately when owner/lifecycle check fails');
+      }
+
+      // 9e. Reparse point / non-regular target is rejected immediately
+      if (process.platform === 'win32') {
+        const realDir = path.join(tmpDir, 'real-dir');
+        const junctionPath = path.join(tmpDir, 'junction-target.json');
+        fs.mkdirSync(realDir);
+        fs.symlinkSync(realDir, junctionPath, 'junction');
+        let junctionRenameCalled = false;
+        assert.throws(() => {
+          ipcSecurityMod.atomicJson(junctionPath, { seq: 5 }, {
+            renameSync: () => { junctionRenameCalled = true; }
+          });
+        }, /IPC_FILE_INVALID/);
+        assert.strictEqual(junctionRenameCalled, false);
+
+        // 9f. Real Windows ACL deny / read-only fail-closed checks
+        const roTarget = path.join(tmpDir, 'ro.control.json');
+        fs.writeFileSync(roTarget, JSON.stringify({ seq: 10 }), 'utf8');
+        execFileSync('attrib', ['+R', roTarget], { windowsHide: true });
+        try {
+          assert.throws(() => {
+            ipcSecurityMod.atomicJson(roTarget, { seq: 11 }, { retryDelaysMs: [1, 1] });
+          });
+          assert.strictEqual(JSON.parse(fs.readFileSync(roTarget, 'utf8')).seq, 10);
+        } finally {
+          try { execFileSync('attrib', ['-R', roTarget], { windowsHide: true }); } catch {}
+        }
+
+        const denyDir = path.join(tmpDir, 'deny-dir');
+        fs.mkdirSync(denyDir);
+        const denyTarget = path.join(denyDir, 'control.json');
+        fs.writeFileSync(denyTarget, JSON.stringify({ seq: 20 }), 'utf8');
+        const userPrincipal = process.env.USERNAME || os.userInfo().username;
+        execFileSync('icacls', [denyDir, '/deny', `${userPrincipal}:(W,DC)`], { stdio: 'ignore', windowsHide: true });
+        try {
+          assert.throws(() => {
+            ipcSecurityMod.atomicJson(denyTarget, { seq: 21 }, { retryDelaysMs: [1, 1] });
+          });
+        } finally {
+          try { execFileSync('icacls', [denyDir, '/remove:d', userPrincipal], { stdio: 'ignore', windowsHide: true }); } catch {}
+        }
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true, maxRetries: 15, retryDelay: 50 });
+    }
+  });
 
   return { passed, failed };
 }
