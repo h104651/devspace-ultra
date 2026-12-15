@@ -346,6 +346,10 @@ async function runDaemon(overrides = {}) {
     if (lifecycleGuard && typeof lifecycleGuard.isHeld === 'function' && !lifecycleGuard.isHeld()) {
       throw new Error('LIFECYCLE_GUARD_LOST');
     }
+    const ownerStat = fs.lstatSync(ownerPath);
+    if (!ownerStat.isFile() || ownerStat.isSymbolicLink()) {
+      throw new Error('IPC_FILE_INVALID: owner record is not a regular file');
+    }
     if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) {
       throw new Error('IPC owner record changed');
     }
@@ -359,7 +363,7 @@ async function runDaemon(overrides = {}) {
     if (typeof err.syscall === 'string' && err.syscall) parts.push(`syscall=${err.syscall}`);
     if (parts.length > 0) return parts.join(' ');
     const msg = typeof err.message === 'string' ? err.message : '';
-    if (/^(LIFECYCLE_GUARD_LOST|IPC_FILE_INVALID|IPC owner record changed)/.test(msg)) {
+    if (/^(LIFECYCLE_GUARD_LOST|IPC_FILE_INVALID|IPC_RETRY_GUARD_REQUIRED|IPC owner record changed)/.test(msg)) {
       return msg.split(':')[0];
     }
     return 'ERROR';
@@ -385,7 +389,10 @@ async function runDaemon(overrides = {}) {
       startedAt: daemonStartedAt
     };
     assertControlPublishAuthorized();
-    atomicJson(controlPath, payload, { beforeRetry: assertControlPublishAuthorized });
+    atomicJson(controlPath, payload, {
+      windowsRenameRetry: true,
+      beforeRenameAttempt: assertControlPublishAuthorized
+    });
   }
 
   function updateOwnerWorkerProcess(workerProc) {
@@ -394,7 +401,10 @@ async function runDaemon(overrides = {}) {
       ...ownerRecordObj,
       workerProcess: workerProc
     };
-    atomicJson(ownerPath, nextOwnerObj, { beforeRetry: assertControlPublishAuthorized });
+    atomicJson(ownerPath, nextOwnerObj, {
+      windowsRenameRetry: true,
+      beforeRenameAttempt: assertControlPublishAuthorized
+    });
     const verifiedOwnerRaw = fs.readFileSync(ownerPath, 'utf8');
     if (verifiedOwnerRaw !== JSON.stringify(nextOwnerObj)) {
       throw new Error('IPC owner record changed');

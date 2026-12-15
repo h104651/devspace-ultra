@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { performance } = require('perf_hooks');
 
 function validateWindowsAcl(target, kind, create = false, options = {}) {
   const root = process.env.SystemRoot || process.env.SYSTEMROOT || process.env.WINDIR;
@@ -77,6 +78,8 @@ function sleepSyncMs(ms) {
   Atomics.wait(new Int32Array(sab), 0, 0, ms);
 }
 
+// Checks via lstatSync that an existing target is a regular file and not a symlink or
+// directory junction. This does not claim to detect every Windows reparse point tag.
 function assertSafeAtomicTarget(target) {
   let stat;
   try {
@@ -97,18 +100,27 @@ function isTransientWindowsRenameError(err) {
     WIN_TRANSIENT_RENAME_ERROR_CODES.has(err.code);
 }
 
+// Opt-in bounded Windows sharing-contention retry for control/owner publish.
+// Uses monotonic performance.now() for the retry scheduling budget; synchronous OS
+// syscalls (fs.renameSync, fs.lstatSync, callback I/O) are not preempted by this budget.
 function renameWithBoundedWindowsRetry(temp, target, options = {}) {
   const renameFn = typeof options.renameSync === 'function' ? options.renameSync : fs.renameSync;
-  const beforeRetry = typeof options.beforeRetry === 'function' ? options.beforeRetry : null;
+  const beforeRenameAttempt = options.beforeRenameAttempt;
+  if (typeof beforeRenameAttempt !== 'function') {
+    throw new Error('IPC_RETRY_GUARD_REQUIRED: beforeRenameAttempt callback is required');
+  }
   const maxDelays = Array.isArray(options.retryDelaysMs)
     ? options.retryDelaysMs.slice(0, WIN_ATOMIC_RENAME_RETRY_DELAYS_MS.length).map(d => Math.min(100, Math.max(0, Number(d) || 0)))
     : WIN_ATOMIC_RENAME_RETRY_DELAYS_MS;
   const maxElapsedMs = Number.isFinite(options.maxElapsedMs)
     ? Math.min(WIN_ATOMIC_RENAME_MAX_ELAPSED_MS, Math.max(0, options.maxElapsedMs))
     : WIN_ATOMIC_RENAME_MAX_ELAPSED_MS;
-  const startedAt = Date.now();
+  const startedAt = performance.now();
 
+  // Verify ownership/lifecycle guard and target safety before the initial rename.
+  beforeRenameAttempt();
   assertSafeAtomicTarget(target);
+
   let attempt = 0;
   while (true) {
     try {
@@ -118,21 +130,34 @@ function renameWithBoundedWindowsRetry(temp, target, options = {}) {
       if (!isTransientWindowsRenameError(err) || attempt >= maxDelays.length) {
         throw err;
       }
-      const elapsed = Date.now() - startedAt;
       const delayMs = maxDelays[attempt];
-      if (elapsed + delayMs > maxElapsedMs) {
+      const elapsedBeforeSleep = performance.now() - startedAt;
+      if (elapsedBeforeSleep + delayMs > maxElapsedMs) {
         throw err;
       }
-      attempt += 1;
-      if (beforeRetry) beforeRetry();
-      sleepSyncMs(delayMs);
-      if (beforeRetry) beforeRetry();
+      // Abort immediately without sleeping if ownership, lifecycle guard, or target safety already failed.
+      beforeRenameAttempt();
       assertSafeAtomicTarget(target);
+
+      attempt += 1;
+      sleepSyncMs(delayMs);
+
+      // Re-verify ownership, lifecycle guard, target safety, and monotonic retry budget
+      // after waiting and validation, immediately before the next rename attempt.
+      beforeRenameAttempt();
+      assertSafeAtomicTarget(target);
+      const elapsedAfterWaitAndValidation = performance.now() - startedAt;
+      if (elapsedAfterWaitAndValidation > maxElapsedMs) {
+        throw err;
+      }
     }
   }
 }
 
 function atomicJson(target, value, options = {}) {
+  if (options && options.windowsRenameRetry === true && typeof options.beforeRenameAttempt !== 'function') {
+    throw new Error('IPC_RETRY_GUARD_REQUIRED: beforeRenameAttempt callback is required');
+  }
   const temp = target + '.' + process.pid + '.' + crypto.randomBytes(8).toString('hex') + '.tmp';
   try {
     const fd = fs.openSync(temp, 'wx', 0o600);
@@ -142,7 +167,12 @@ function atomicJson(target, value, options = {}) {
     } finally {
       fs.closeSync(fd);
     }
-    renameWithBoundedWindowsRetry(temp, target, options);
+    if (options && options.windowsRenameRetry === true) {
+      renameWithBoundedWindowsRetry(temp, target, options);
+    } else {
+      const renameFn = options && typeof options.renameSync === 'function' ? options.renameSync : fs.renameSync;
+      renameFn(temp, target);
+    }
   } finally {
     try { fs.unlinkSync(temp); } catch {}
   }
