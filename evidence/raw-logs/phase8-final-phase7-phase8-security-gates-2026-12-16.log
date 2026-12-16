@@ -1,0 +1,132 @@
+COMBINED_CANDIDATE_SHA=73d2d5ee3a427bd9bc2db54adb26803963d70c46
+=== PowerShell script syntax validation ===
+PS_SYNTAX_OK: install.ps1
+PS_SYNTAX_OK: scripts/chat-swarm-classic-controller.ps1
+PS_SYNTAX_OK: scripts/chat-swarm-classic-runtime-clone.ps1
+PS_SYNTAX_OK: scripts/chat-swarm-classic-update-manager.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\build-shutdown-watcher.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\check-status.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\ipc-private-acl.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\migrate-private-dir-acl.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\provision-native-helper.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\register-agent-task.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\register-health-monitor-task.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\restart-agent.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\run-phase4-local-acceptance.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\service-common.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\start-agent.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\stop-agent.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\unregister-agent-task.ps1
+PS_SYNTAX_OK: C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\verify-health-monitor.ps1
+=== run-security-tests.ts ===
+====================================================
+       DevSpace Ultra — Security Test Suite         
+====================================================
+
+▶ Running Security: Zero Trust, Injections, Shell & Rate Limits   [32mPASS[0m (13 tests, 100ms)
+▶ Running Security: Bootstrap Token Security & Redaction          [32mPASS[0m (3 tests, 3ms)
+▶ Running Cloudflare: MCP OAuth Insufficient-Scope Step-Up        [32mPASS[0m (3 tests, 18ms)
+▶ Running Cloudflare: OAuth 2.1 & Protected Resource Metadata     [32mPASS[0m (20 tests, 3ms)
+
+====================================================
+Total Security Tests Passed: 39
+Total Security Tests Failed: 0
+====================================================
+=== run-windows-staged-integration-tests.ts ===
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\seed-work'...
+warning: You appear to have cloned an empty repository.
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+ * [new branch]      main -> main
+Switched to a new branch 'feat/net-test'
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+ * [new branch]      feat/net-test -> feat/net-test
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\local-work'...
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+   f9dbfd0..a32b6a1  feat/net-test -> feat/net-test
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+ + 68faa05...b676a4a feat/net-test -> feat/net-test (forced update)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+   b676a4a..00e7705  feat/net-test -> feat/net-test
+From C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare
+ * branch            feat/net-test -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-IWRg0S\remote-bare.git
+   00e7705..35b076e  feat/net-test -> feat/net-test
+Enumerating objects: 18, done.
+Counting objects:   5% (1/18)
+Counting objects:  11% (2/18)
+Counting objects:  16% (3/18)
+Counting objects:  22% (4/18)
+Counting objects:  27% (5/18)
+Counting objects:  33% (6/18)
+Counting objects:  38% (7/18)
+Counting objects:  44% (8/18)
+Counting objects:  50% (9/18)
+Counting objects:  55% (10/18)
+Counting objects:  61% (11/18)
+Counting objects:  66% (12/18)
+Counting objects:  72% (13/18)
+Counting objects:  77% (14/18)
+Counting objects:  83% (15/18)
+Counting objects:  88% (16/18)
+Counting objects:  94% (17/18)
+Counting objects: 100% (18/18)
+Counting objects: 100% (18/18), done.
+Compressing objects:   9% (1/11)
+Compressing objects:  18% (2/11)
+Compressing objects:  27% (3/11)
+Compressing objects:  36% (4/11)
+Compressing objects:  45% (5/11)
+Compressing objects:  54% (6/11)
+Compressing objects:  63% (7/11)
+Compressing objects:  72% (8/11)
+Compressing objects:  81% (9/11)
+Compressing objects:  90% (10/11)
+Compressing objects: 100% (11/11)
+Compressing objects: 100% (11/11), done.
+Total 18 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+WINDOWS_GIT_NETWORK_E2E {"passed":9,"failed":0}
+WINDOWS_LARGE_ARTIFACT_E2E {"passed":12,"failed":0}
+=== workflow-deployment-gate.test.ts ===
+
+--- Running Unit: GitHub Actions Production Deployment Gate Tests ---
+Unit: GitHub Actions Deployment Gate: 57 passed, 0 failed
+{"passed":57,"failed":0}
+PHASE7_PHASE8_SECURITY_GATES_EXIT=0

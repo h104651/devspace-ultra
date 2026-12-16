@@ -1,0 +1,850 @@
+COMBINED_CANDIDATE_SHA=73d2d5ee3a427bd9bc2db54adb26803963d70c46
+RERUN_AFTER_FIRST_FAIL_TEST_10A_15S_WAIT=true
+Issue #31 isolated verification: win32/arm64 v22.24.0
+runIssue31BootRecoveryUnitTests: {"passed":9,"failed":0}
+Failed to hydrate durable session authority: Error: DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:408:15)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+runIssue31GatewayRecoveryTests: {"passed":7,"failed":0}
+Native helper binary SHA-256 mismatch for arm64: expected '0a791cd236dae406702185ec252d901818dc5d927578cefd8ec0e6b76a08
+83b5', actual '650faa00d31f2ae173ea4377bf6ca82902ef4e21ac19ff64235356ce36005ede'
+��� C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\scripts\windows\buil
+d-shutdown-watcher.ps1:92 �r��:13
++             throw "Native helper binary SHA-256 mismatch for ${target ...
++             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Native helper b...5356ce36005ede':String) [], RuntimeException
+    + FullyQualifiedErrorId : Native helper binary SHA-256 mismatch for arm64: expected '0a791cd236dae406702185ec252d9 
+   01818dc5d927578cefd8ec0e6b76a0883b5', actual '650faa00d31f2ae173ea4377bf6ca82902ef4e21ac19ff64235356ce36005ede'
+ 
+runIssue31LocalRecoveryAndShutdownTests: {"passed":10,"failed":0}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-03-3caa9aee268cb59ec83e\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Explicit -ConfirmMigrate switch required. Refusing unconfirmed ACL migration.",
+    "recordedAtUtc":  "2026-12-16T08:53:15.0045130Z"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Untrusted Allow ACE for \u0027S-1-5-32-545\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-16T08:53:57.1700452Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Unexpected Deny ACE for \u0027S-1-5-21-3495889587-2993447374-3618865335-1000\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-16T08:53:58.0464812Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\junction-backup",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Reparse point detected on path or ancestor: \u0027C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\junction-backup\u0027",
+    "recordedAtUtc":  "2026-12-16T08:53:59.2605121Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\unsafe-parent\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Untrusted parent replacement permission for \u0027S-1-5-32-545\u0027 on \u0027C:\\Users\\testuser\\dsu-r06-acl-cf65ed892459133b8bbf\\unsafe-parent\u0027; refusing operation.",
+    "recordedAtUtc":  "2026-12-16T08:54:01.1647960Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_BACKUP_DIR: private directory va
+lidation failed for 'C:\Users\testuser\dsu-r06-task-21f91ff5d3e5ba85a798\home\AppData\Local\devspace-ultra-backups' (IP
+C_ACL_INVALID_BACKUP_DIR)
+��� C:\Users\testuser\dsu-r06-task-21f91ff5d3e5ba85a798\launcher\register-agent-task.ps1:38 �r��:5
++     throw "Deployment directory preflight failed before switching Sch ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Deployment dire...LID_BACKUP_DIR):String) [], RuntimeException
+    + FullyQualifiedErrorId : Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_B 
+   ACKUP_DIR: private directory validation failed for 'C:\Users\testuser\dsu-r06-task-21f91ff5d3e5ba85a798\home\AppDa  
+  ta\Local\devspace-ultra-backups' (IPC_ACL_INVALID_BACKUP_DIR)
+ 
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "AuditOutputPath target or sibling already exists; refusing to overwrite: \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\existing-audit.json\u0027",
+    "recordedAtUtc":  "2026-12-16T08:57:40.9415615Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "AuditOutputPath target or sibling already exists; refusing to overwrite: \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\existing-sibling.pre-mutation.json\u0027",
+    "recordedAtUtc":  "2026-12-16T08:57:41.6257347Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "AuditOutputPath parent is a file, not a directory: \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\not-a-dir\u0027",
+    "recordedAtUtc":  "2026-12-16T08:57:42.2009069Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Unexpected Deny ACE for current user on parent \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\ro-audit-dir\u0027.",
+    "recordedAtUtc":  "2026-12-16T08:57:42.7904365Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Untrusted write/replacement permission for \u0027S-1-5-32-545\u0027 on audit directory \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\untrusted-audit-dir\u0027.",
+    "recordedAtUtc":  "2026-12-16T08:57:43.8075968Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "INIT",
+    "stateHistory":  [
+
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "Reparse point detected on path or ancestor: \u0027C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\audit-junction\u0027",
+    "recordedAtUtc":  "2026-12-16T08:57:44.6522498Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000"
+}
+{
+    "ok":  false,
+    "state":  "ACL_MUTATION_ATTEMPTED",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  false,
+    "error":  "SIMULATED_SET_ACL_FAILURE",
+    "recordedAtUtc":  "2026-12-16T08:57:45.2651120Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\fail-set-acl-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "0c003e5cf00a7af921d47ef03b666ddd0c165688e4c77d374852d11850d719ed",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  2,
+                   "totalSubdirs":  2,
+                   "totalFiles":  2,
+                   "totalBytes":  52,
+                   "protectedChildDirs":  1,
+                   "inheritedChildDirs":  1,
+                   "dataInventorySha256":  "ecfe6884a6d115740a6e0fc9f8f03e42a65890d245f79650d03140848970eb76",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  false,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  2,
+                  "totalSubdirs":  2,
+                  "totalFiles":  2,
+                  "totalBytes":  52,
+                  "protectedChildDirs":  1,
+                  "inheritedChildDirs":  1,
+                  "dataInventorySha256":  "ecfe6884a6d115740a6e0fc9f8f03e42a65890d245f79650d03140848970eb76",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\fail-set-acl-audit.error.json",
+    "auditFilePath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\fail-set-acl-audit.error.json"
+}
+{
+    "ok":  false,
+    "state":  "MUTATION_UNCERTAIN",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED",
+                         "MUTATION_UNCERTAIN"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "aclMutated":  false,
+    "mutationUncertain":  true,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  true,
+    "error":  "Set-Acl completed without observable protected DACL change; operator reconciliation required.",
+    "recordedAtUtc":  "2026-12-16T08:57:45.8074544Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\uncertain-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "74fa969627a752c8ea267302f7327fa747818c7a0d78fff9af0bb2aa85922689",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  2,
+                   "totalSubdirs":  2,
+                   "totalFiles":  2,
+                   "totalBytes":  52,
+                   "protectedChildDirs":  1,
+                   "inheritedChildDirs":  1,
+                   "dataInventorySha256":  "ecfe6884a6d115740a6e0fc9f8f03e42a65890d245f79650d03140848970eb76",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  false,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  2,
+                  "totalSubdirs":  2,
+                  "totalFiles":  2,
+                  "totalBytes":  52,
+                  "protectedChildDirs":  1,
+                  "inheritedChildDirs":  1,
+                  "dataInventorySha256":  "ecfe6884a6d115740a6e0fc9f8f03e42a65890d245f79650d03140848970eb76",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  true,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\uncertain-audit.error.json",
+    "auditFilePath":  "C:\\Users\\testuser\\dsu-r06-b04-bca5689f4cbf7fcc77c3\\uncertain-audit.error.json"
+}
+{
+    "ok":  false,
+    "state":  "ACL_MUTATED",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED",
+                         "ACL_MUTATED"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-val-17832b5b5f33beefe9ab\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  true,
+    "aclMutated":  true,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  false,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  true,
+    "error":  "Official ipc-private-acl.ps1 validation failed after migration check: SIMULATED_VALIDATOR_FAIL",
+    "recordedAtUtc":  "2026-12-16T08:57:46.8207679Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-val-17832b5b5f33beefe9ab\\val-fail-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "b5b39c6a8ca91204d5ec755aed72b407962321aa50f7636914ea18eb325b7ae9",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  0,
+                   "totalSubdirs":  0,
+                   "totalFiles":  0,
+                   "totalBytes":  0,
+                   "protectedChildDirs":  0,
+                   "inheritedChildDirs":  0,
+                   "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  true,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  0,
+                  "totalSubdirs":  0,
+                  "totalFiles":  0,
+                  "totalBytes":  0,
+                  "protectedChildDirs":  0,
+                  "inheritedChildDirs":  0,
+                  "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-val-17832b5b5f33beefe9ab\\val-fail-audit.error.json",
+    "auditFilePath":  "C:\\Users\\testuser\\dsu-r06-b04-val-17832b5b5f33beefe9ab\\val-fail-audit.error.json"
+}
+{
+    "ok":  false,
+    "state":  "VALIDATOR_VERIFIED",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED",
+                         "ACL_MUTATED",
+                         "VALIDATOR_VERIFIED"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-part-a6b03a0a327fd251197f\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  true,
+    "aclMutated":  true,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  true,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  true,
+    "error":  "Final audit commit write failed (pre-mutation audit preserved at \u0027C:\\Users\\testuser\\dsu-r06-b04-part-a6b03a0a327fd251197f\\part-fail-audit.pre-mutation.json\u0027): SIMULATED_PARTIAL_FINAL_AUDIT_WRITE",
+    "recordedAtUtc":  "2026-12-16T08:57:48.3565814Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-part-a6b03a0a327fd251197f\\part-fail-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "94057445508da168b3992012f364ba765153f8afa8b1f2e64481565a58e74fdd",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  0,
+                   "totalSubdirs":  0,
+                   "totalFiles":  0,
+                   "totalBytes":  0,
+                   "protectedChildDirs":  0,
+                   "inheritedChildDirs":  0,
+                   "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  true,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  0,
+                  "totalSubdirs":  0,
+                  "totalFiles":  0,
+                  "totalBytes":  0,
+                  "protectedChildDirs":  0,
+                  "inheritedChildDirs":  0,
+                  "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-part-a6b03a0a327fd251197f\\part-fail-audit.error.json",
+    "auditFilePath":  "C:\\Users\\testuser\\dsu-r06-b04-part-a6b03a0a327fd251197f\\part-fail-audit.error.json"
+}
+{
+    "ok":  false,
+    "state":  "VALIDATOR_VERIFIED",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED",
+                         "ACL_MUTATED",
+                         "VALIDATOR_VERIFIED"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-comm-4bee4fb761996b71b073\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  true,
+    "aclMutated":  true,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  true,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  true,
+    "error":  "Final audit commit write failed (pre-mutation audit preserved at \u0027C:\\Users\\testuser\\dsu-r06-b04-comm-4bee4fb761996b71b073\\comm-fail-audit.pre-mutation.json\u0027): �H \"2\" �޼ƩI�s \"Move\" �ɵo�ͨҥ~���p: \"���ɮפw�s�b�ɡA�L�k�إ߸��ɮסC\r\n\"",
+    "recordedAtUtc":  "2026-12-16T08:57:49.8142884Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-comm-4bee4fb761996b71b073\\comm-fail-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "d9d3d7f0c79c00271a9605e76739e652af96745794252afe907249a8b9b25d6f",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  0,
+                   "totalSubdirs":  0,
+                   "totalFiles":  0,
+                   "totalBytes":  0,
+                   "protectedChildDirs":  0,
+                   "inheritedChildDirs":  0,
+                   "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  true,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  0,
+                  "totalSubdirs":  0,
+                  "totalFiles":  0,
+                  "totalBytes":  0,
+                  "protectedChildDirs":  0,
+                  "inheritedChildDirs":  0,
+                  "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-comm-4bee4fb761996b71b073\\comm-fail-audit.error.json",
+    "auditFilePath":  "C:\\Users\\testuser\\dsu-r06-b04-comm-4bee4fb761996b71b073\\comm-fail-audit.error.json"
+}
+{
+    "ok":  false,
+    "state":  "VALIDATOR_VERIFIED",
+    "stateHistory":  [
+                         "PRECHECK_VERIFIED",
+                         "PRE_MUTATION_AUDIT_PERSISTED",
+                         "ACL_MUTATION_ATTEMPTED",
+                         "ACL_MUTATED",
+                         "VALIDATOR_VERIFIED"
+                     ],
+    "path":  "C:\\Users\\testuser\\dsu-r06-b04-err-0190c1b1ed98672a6897\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  true,
+    "aclMutated":  true,
+    "mutationUncertain":  false,
+    "alreadyProtected":  false,
+    "validatorVerified":  true,
+    "auditCommitted":  false,
+    "operatorReconciliationRequired":  true,
+    "error":  "Final audit commit write failed (pre-mutation audit preserved at \u0027C:\\Users\\testuser\\dsu-r06-b04-err-0190c1b1ed98672a6897\\err-fail-audit.pre-mutation.json\u0027): SIMULATED_FINAL_WRITE_FAIL",
+    "recordedAtUtc":  "2026-12-16T08:57:51.0816803Z",
+    "runningUserSid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+    "preMutationAuditPath":  "C:\\Users\\testuser\\dsu-r06-b04-err-0190c1b1ed98672a6897\\err-fail-audit.pre-mutation.json",
+    "preMutationAuditSha256":  "fc28867113f95e52ad71f83f25ab230c30abd1c5f967cd7eba05fd19fb9401e7",
+    "before":  {
+                   "ownerSid":  "S-1-5-32-544",
+                   "ownerName":  "BUILTIN\\Administrators",
+                   "areAccessRulesProtected":  false,
+                   "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                   "childItemCount":  0,
+                   "totalSubdirs":  0,
+                   "totalFiles":  0,
+                   "totalBytes":  0,
+                   "protectedChildDirs":  0,
+                   "inheritedChildDirs":  0,
+                   "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                   "accessRules":  [
+                                       {
+                                           "identitySid":  "S-1-5-18",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-32-544",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       },
+                                       {
+                                           "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                           "accessControlType":  "Allow",
+                                           "fileSystemRights":  "FullControl",
+                                           "isInherited":  true,
+                                           "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                           "propagationFlags":  "None"
+                                       }
+                                   ]
+               },
+    "after":  {
+                  "ownerSid":  "S-1-5-32-544",
+                  "ownerName":  "BUILTIN\\Administrators",
+                  "areAccessRulesProtected":  true,
+                  "sddl":  "O:BAG:S-1-5-21-3495889587-2993447374-3618865335-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)",
+                  "childItemCount":  0,
+                  "totalSubdirs":  0,
+                  "totalFiles":  0,
+                  "totalBytes":  0,
+                  "protectedChildDirs":  0,
+                  "inheritedChildDirs":  0,
+                  "dataInventorySha256":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                  "accessRules":  [
+                                      {
+                                          "identitySid":  "S-1-5-18",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-32-544",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      },
+                                      {
+                                          "identitySid":  "S-1-5-21-3495889587-2993447374-3618865335-1000",
+                                          "accessControlType":  "Allow",
+                                          "fileSystemRights":  "FullControl",
+                                          "isInherited":  false,
+                                          "inheritanceFlags":  "ContainerInherit, ObjectInherit",
+                                          "propagationFlags":  "None"
+                                      }
+                                  ]
+              },
+    "errorAuditWriteError":  "SIMULATED_ERROR_AUDIT_WRITE_FAIL",
+    "auditUpdateError":  "SIMULATED_ERROR_AUDIT_WRITE_FAIL"
+}
+runR06RecoveryDeploymentPreflightTests: {"passed":10,"failed":0}
+Issue #31 total: {"passed":36,"failed":0}
+ISSUE31_WINDOWS_TESTS_EXIT=0

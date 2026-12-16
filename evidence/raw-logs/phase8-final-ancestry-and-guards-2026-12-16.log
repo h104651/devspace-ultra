@@ -1,0 +1,35 @@
+COMBINED_CANDIDATE_SHA=73d2d5ee3a427bd9bc2db54adb26803963d70c46
+MERGE_COMMIT_SHA=c80d45929ab8c7129a7887a9416c18e9aff1910b
+WORK1_HEAD=2e21f896cc51a8f305df9dd128fe18efe1192903
+WORK2_FROZEN_HEAD=da0fba16a6d2b891807530f2789e4c7888dfdeb9
+R06_R3_BASE=b7f676ce26374dfba64e978650f26926fa7b2d70
+IS_ANCESTOR_WORK1_EXIT=0
+IS_ANCESTOR_WORK2_EXIT=0
+IS_ANCESTOR_R06_R3_EXIT=0
+=== git log --graph --oneline -n 15 ===
+* 73d2d5e fix(vnext): close Phase 8 I02 durable state, admin reconciliation, and watchdog boundaries [skip ci]
+*   c80d459 chore(integration): merge WORK1 (2e21f89) and WORK2 (da0fba1) onto R06 R3 base [skip ci]
+|\  
+| * da0fba1 docs(evidence): record canonical git-blob SHA-256 and byte counts in manifest [skip ci]
+| * 2088566 docs(evidence): update Issue31 F01 final closure report and SHA-256 manifest [skip ci]
+| * 30cab79 fix(vnext): scope Windows atomicJson rename retry to opt-in control/owner publish [skip ci]
+| * 139002b docs(evidence): add Issue31 F01 root cause, 20x verification, and SHA-256 manifest [skip ci]
+| * 836d83a fix(vnext): bound Windows atomicJson rename contention retry for IPC control publish [skip ci]
+* | 2e21f89 docs(evidence): update Issue29 closure report, WORK1 logs, and SHA-256 manifests [skip ci]
+* | 47f891d fix(vnext): close WORK1 Issue29 safety boundaries B01-B04 [skip ci]
+* | 4b4339f docs(evidence): correct R06 remote tip SHA in Issue29 closure report and manifests [skip ci]
+* | 93b55ce docs(evidence): add Issue29 watchdog closure report, logs, and checksums [skip ci]
+* | d863d66 fix(vnext): close Issue29 gateway watchdog and session lifecycle races [skip ci]
+|/  
+* b7f676c fix(vnext): close R06 R3 B03 attempt anchor and B04 immutable audit [skip ci]
+* 3939cc5 fix(vnext): close R06 independent review defects B01-B04
+* 1bac860 fix(vnext): enforce backup root ACL preflight, auditable migration, and health monitor diagnostics
+=== evidence/.gitattributes ===
+r06-recovery-deployment-preflight-2026-12-14/** -text
+r06-r2-review-closure-2026-12-14/** -text
+r06-r3-review-closure-2026-12-14/** -text
+raw-logs/r06-* -text
+issue29-watchdog-closure-2026-12-15/** -text
+raw-logs/issue29-* -text
+issue31-f01-closure-2026-12-15/** -text
+raw-logs/f01-* -text
