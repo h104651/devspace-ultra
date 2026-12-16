@@ -1,0 +1,33 @@
+﻿=== TIMESTAMP ===
+2026-12-17T00:33:34.5666476+08:00
+=== OS / NODE ARCH ===
+Arm64
+win32/arm64 v24.18.0
+=== WORKTREE & ACL ===
+C:\Users\testuser\.gemini\antigravity\brain\24267b20-5f46-4d5e-aefb-602ecaad1dac\scratch\ws2-phase8-acceptance
+C:\Users\testuser\.gemini\antigravity\brain\24267b20-5f46-4d5e-aefb-602ecaad1dac\scratch\ws2-phase8-acceptance TESTPC\CodexSandboxUsers:(I)(OI)(CI)(RX)
+                                                                                                               NT AUTHORITY\SYSTEM:(I)(OI)(CI)(F)
+                                                                                                               BUILTIN\Administrators:(I)(OI)(CI)(F)
+                                                                                                               TESTPC\testuser:(I)(OI)(CI)(F)
+
+Successfully processed 1 files; Failed processing 0 files
+=== GIT BRANCH & SHA ===
+acceptance/phase8-ws2-native-2026-12-17
+de515f58540b556f2796f183d2b02666ef154905
+=== FORMAL AGENT 139c5b9 ===
+
+
+ProcessId    : 16156
+CreationDate : 20261214162637.123991+480
+CommandLine  : "C:\Program Files\nodejs\node.exe"  
+               "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\agent-daemon.js"
+
+ProcessId    : 26932
+CreationDate : 20261214162643.700094+480
+CommandLine  : "C:\Program Files\nodejs\node.exe" 
+               C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\cli\agent-cli.js 
+               --supervised-recovery-delay-ms 0 --recovery-mode
+
+
+
+

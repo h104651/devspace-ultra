@@ -1,0 +1,58 @@
+﻿{
+    "generatedAt":  "2026-12-17T00:47:55.8193261+08:00",
+    "workstation":  "WORK2 (win11-arm64-node2)",
+    "branch":  "acceptance/phase8-ws2-native-2026-12-17",
+    "integrationBranch":  "integration/phase8-final-reliability",
+    "baseDeliveryHead":  "2a97d54969952a0ae6f025981d438ca8c34e583b",
+    "baseCodeSha":  "73d2d5ee3a427bd9bc2db54adb26803963d70c46",
+    "codeSha":  "de515f58540b556f2796f183d2b02666ef154905",
+    "suiteSummary":  "54/54 suites, 832/832 tests passed (0 failed)",
+    "n03Test10aSummary":  "5/5 bounded concurrency runs passed",
+    "files":  [
+                  {
+                      "path":  "vnext/src/cloudflare/gateway-durable-object.ts",
+                      "sha256":  "c5a656b8327b602853c5c7f6eb394770804dd0ad7634650e474f8c3396b9e380",
+                      "bytes":  189657
+                  },
+                  {
+                      "path":  "vnext/dist/cloudflare/gateway-durable-object.js",
+                      "sha256":  "57ed457b2f4ea4724aad7b32aba8772bfd4b3c6385ac8343edb8e22461f136cd",
+                      "bytes":  218501
+                  },
+                  {
+                      "path":  "vnext/tests/integration/issue29-watchdog-lifecycle.test.ts",
+                      "sha256":  "0d9772aab3070001382215754f2df07e96fbd3daaae59c86e8a0789642760725",
+                      "bytes":  107474
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/00-env-and-official-agent.log",
+                      "sha256":  "4b42f8b5d7b057f56af46c479945693ccf6dd67ad41ea36a660ec74d45ed3b4e",
+                      "bytes":  1562
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/01-root-build-and-pack.log",
+                      "sha256":  "32aa870cf9ebcadd65c713e935daa94213004a5e18100866272eafde2f78dfcd",
+                      "bytes":  50654
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/02-vnext-build-and-dist-parity.log",
+                      "sha256":  "c1d026721c8e001c5860d461ff4d9ffbf59ce4a70060a08502b3d1d3ac9f55a4",
+                      "bytes":  30852
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/03-vnext-run-all-tests.log",
+                      "sha256":  "ad94db6c249d7718a37d6a736d9c6cc2c1951471290482b7ce039b5857a82307",
+                      "bytes":  164474
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/04-n03-test10a-5x.log",
+                      "sha256":  "58b6da62adee7666990eaa736e5d1f6b845f415249f9b87497ade50020138ff8",
+                      "bytes":  37806
+                  },
+                  {
+                      "path":  "vnext/validation-evidence/logs/phase8-ws2-final/05-n02-diff.patch",
+                      "sha256":  "99e8d65eaffd9d336f4998e3e581dbec47778c9bc53b1434d80b544857cfe48d",
+                      "bytes":  20112
+                  }
+              ]
+}
