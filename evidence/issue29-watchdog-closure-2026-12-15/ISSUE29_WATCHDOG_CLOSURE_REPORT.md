@@ -7,7 +7,7 @@
 - **Untouched Reference SHAs**:
   - `origin/main`: `69478da115b81d13d0deecbbba39eacf48bdcbe5`
   - `PR #28 HEAD`: `469ae027747362e9c6d91467e12dc6008b981df5`
-  - `fix/vnext-recovery-deployment-preflight` (R06 R3 candidate branch tip): `1bac860c1a1e498f20903061504e35f414992818`
+  - `origin/fix/vnext-recovery-deployment-preflight` (R06 R3 remote branch HEAD): `b7f676ce26374dfba64e978650f26926fa7b2d70`
   - Production Agent (`139c5b9`) and Cloudflare Production Deployment: untouched
 - **Host**: `Workstation-1` (`TESTPC`, `win32/arm64`, Node `v22.24.0`)
 - **S01 Admin Credential Status**: `BLOCKED` (isolated Gateway fixes & tests verified independently without Cloudflare remote admin/deploy credentials)
