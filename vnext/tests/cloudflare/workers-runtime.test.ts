@@ -463,7 +463,7 @@ export async function runWorkersRuntimeTests(): Promise<{ passed: number; failed
         deserializeAttachment(){return gitAttachment?structuredClone(gitAttachment):null;},
         send(value:string){sent.push(JSON.parse(value));},close(){this.readyState=3;}};
       const context=()=>({storage:{sql:sqlite,get:async(key:string)=>authority.get(key),
-        put:async(key:string,value:any)=>{authority.set(key,structuredClone(value));},
+        put:async(keyOrEntries:string|Record<string,any>,value?:any)=>{if(typeof keyOrEntries==='string'){authority.set(keyOrEntries,structuredClone(value));}else if(keyOrEntries&&typeof keyOrEntries==='object'){for(const[k,v]of Object.entries(keyOrEntries))authority.set(k,structuredClone(v));}},
         setAlarm:async()=>{},deleteAlarm:async()=>{}},getWebSockets:()=>[sock,gitSock],
         blockConcurrencyWhile:async(fn:()=>Promise<void>)=>{await fn();}});
       const bucket=new MockR2Bucket();

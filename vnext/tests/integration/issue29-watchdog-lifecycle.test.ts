@@ -20,6 +20,10 @@ function createBarrier() {
   return { promise, resolve, reject };
 }
 
+function hasAuthorityKey(k: any): boolean {
+  return k === 'agent-session-authority-v1' || (!!k && typeof k === 'object' && 'agent-session-authority-v1' in k);
+}
+
 class LifecycleMockSqlStorage implements SqlStorage {
   public tables: Map<string, Map<string, any>> = new Map();
 
@@ -367,7 +371,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
     const releaseBarrier = createBarrier();
     setPutHook(async (k, v, origPut) => {
       await origPut(k, v);
-      if (k === 'agent-session-authority-v1') {
+      if (hasAuthorityKey(k)) {
         persistedBarrier.resolve();
         await releaseBarrier.promise;
       }
@@ -543,7 +547,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       const release = createBarrier();
       setPutHook(async (k, v, origPut) => {
         await origPut(k, v);
-        if (k === 'agent-session-authority-v1') {
+        if (hasAuthorityKey(k)) {
           persisted.resolve();
           await release.promise;
         }
@@ -927,7 +931,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       const releaseInitial = createBarrier();
       let persistCount = 0;
       setPutHook(async (k, v, origPut) => {
-        if (k === 'agent-session-authority-v1') {
+        if (hasAuthorityKey(k)) {
           persistCount++;
           if (persistCount === 1) {
             await origPut(k, v);
@@ -1004,10 +1008,18 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       assert.strictEqual(((await pfAfterRestart.json()) as any).reason, 'DURABLE_STATE_UNCERTAIN');
 
       // Explicit admin reconciliation restores clean state and survives DO re-initialization
+      const healthBeforeRec = await restartedDO.fetch(new Request('https://gw.test/admin/health', {
+        method: 'GET',
+        headers: { 'X-Admin-Secret': env.ADMIN_SECRET }
+      }));
+      assert.strictEqual(healthBeforeRec.status, 200);
+      const healthJson = await healthBeforeRec.json() as any;
+      const uncertaintyEntry = (healthJson.uncertainDurableDevices || []).find((u: any) => u.deviceId === deviceId);
+      assert.ok(uncertaintyEntry && typeof uncertaintyEntry.stateVersion === 'string' && uncertaintyEntry.stateVersion.length > 0);
       const recRes = await restartedDO.fetch(new Request(`https://gw.test/admin/devices/${deviceId}/reconcile-durable-state`, {
         method: 'POST',
         headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operator: 'test-admin', evidence: 'Verified offline' })
+        body: JSON.stringify({ operator: 'test-admin', evidence: 'Verified offline', stateVersion: uncertaintyEntry.stateVersion })
       }));
       assert.strictEqual(recRes.status, 200);
       const recoveredDO = new GatewayDurableObject(ctx, env);
@@ -1018,6 +1030,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       }));
       assert.strictEqual(wsClean.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), true);
       assert.strictEqual(kv.get('agent-durable-uncertainty-v1')?.[deviceId], undefined);
+      assert.strictEqual(kv.get('agent-pending-registration-v1')?.[deviceId], undefined);
     }
 
     // B02-2: Atomic recovery reservation + authority rollback failure
@@ -1132,7 +1145,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       let authorityPuts = 0;
       const origPut = ctx.storage.put;
       ctx.storage.put = async (k: any, v?: any) => {
-        if (k === 'agent-session-authority-v1') {
+        if (hasAuthorityKey(k)) {
           authorityPuts++;
           if (authorityPuts === 2) throw new Error('Injected rollback put failure after attach error');
         }
@@ -1242,7 +1255,7 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       let authorityPuts = 0;
       setPutHook(async (k, v, origPut) => {
         await origPut(k, v);
-        if (k === 'agent-session-authority-v1') {
+        if (hasAuthorityKey(k)) {
           authorityPuts++;
           if (authorityPuts === 1) {
             // Simulate persist taking past the 20s registration deadline
@@ -1418,6 +1431,535 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
       assert.ok(finalPolls['task-same-equal']);
       assert.strictEqual(finalPolls['task-same-equal'].kernelSlug, 'kernel-eq-v2');
       assert.strictEqual(finalPolls['task-same-equal'].dueAt, fixedTs - 100, 'Equal dueAt concurrent update must NOT be overwritten by +15s poll outcome');
+    }
+  });
+
+  // I02-1: Durable State — atomic uncommitted registration marker, dual SQLite+KV failure, re-init before attachment/commit, atomic recovery reservation consistency
+  await test('I02-1: Atomic pending-registration marker enforces fail-closed across dual SQLite+KV failure and mid-persist/pre-commit DO re-init', async () => {
+    // 1. Rollback fails AND BOTH SQLite audit_logs AND KV agent-durable-uncertainty-v1 fail -> pending marker still enforces fail-closed across DO re-init
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('I02-DualAuditKVFail', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const storage = (gateway as any).storage;
+      storage.appendAuditLog = async (ev: any) => {
+        if (ev?.action === 'DURABLE_AUTHORITY_ROLLBACK_FAILED') {
+          throw new Error('Injected SQLite audit_logs write failure');
+        }
+      };
+
+      const initialPersisted = createBarrier();
+      const releaseInitial = createBarrier();
+      let authBatchCount = 0;
+      setPutHook(async (k, v, origPut) => {
+        if (hasAuthorityKey(k)) {
+          authBatchCount++;
+          if (authBatchCount === 1) {
+            await origPut(k, v);
+            initialPersisted.resolve();
+            await releaseInitial.promise;
+            return;
+          }
+          throw new Error('Injected rollback persistence failure');
+        }
+        if (k === 'agent-durable-uncertainty-v1') {
+          throw new Error('Injected KV uncertainty write failure');
+        }
+        return origPut(k, v);
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      await initialPersisted.promise;
+      ws.close(1006, 'Drop mid-persist');
+      const closePromise = gateway.webSocketClose(ws as any, 1006, 'Drop mid-persist');
+      releaseInitial.resolve();
+      await Promise.all([regPromise, closePromise]);
+      setPutHook(undefined);
+
+      assert.strictEqual(kv.get('agent-durable-uncertainty-v1'), undefined, 'KV uncertainty write failed as injected');
+      assert.ok(kv.get('agent-pending-registration-v1')?.[deviceId], 'Atomic pending-registration marker must remain persisted');
+
+      // Re-init DO with zero SQLite uncertainty rows and zero KV uncertainty record -> MUST STILL FAIL CLOSED!
+      const restartedDO = new GatewayDurableObject(ctx, env);
+      await (restartedDO as any).ready;
+      assert.strictEqual((restartedDO as any).isDurableStateUncertain(deviceId), true);
+      assert.strictEqual((restartedDO as any).getActiveSession(deviceId), undefined);
+      assert.throws(() => ((restartedDO as any).taskStore as TaskStore).claimTask(deviceId, ['local:read_file'], undefined, 's'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+      const pfRes = await restartedDO.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          previousInstanceId: 'a'.repeat(32),
+          newInstanceId: 'b'.repeat(32),
+          previousBootFingerprint: '1'.repeat(64),
+          currentBootFingerprint: '2'.repeat(64),
+          nonce: 'nonce-i02-dual-fail'
+        })
+      }));
+      assert.strictEqual(pfRes.status, 409);
+      assert.strictEqual(((await pfRes.json()) as any).reason, 'DURABLE_STATE_UNCERTAIN');
+    }
+
+    // 2. DO re-initialization AFTER Authority Persist and BEFORE serializeAttachment completes -> fail-closed
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('I02-ReinitPreAttach', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const persisted = createBarrier();
+      const holdBeforeAttach = createBarrier();
+      setPutHook(async (k, v, origPut) => {
+        await origPut(k, v);
+        if (hasAuthorityKey(k)) {
+          persisted.resolve();
+          await holdBeforeAttach.promise;
+        }
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      await persisted.promise;
+      setPutHook(undefined);
+
+      assert.ok(kv.get('agent-pending-registration-v1')?.[deviceId], 'Pending marker must be durably present before attachment');
+      // Simulate DO crash/re-init before serializeAttachment & commit complete
+      const crashedAndRestarted = new GatewayDurableObject(ctx, env);
+      await (crashedAndRestarted as any).ready;
+      assert.strictEqual((crashedAndRestarted as any).isDurableStateUncertain(deviceId), true);
+      assert.throws(() => ((crashedAndRestarted as any).taskStore as TaskStore).claimTask(deviceId, ['local:read_file'], undefined, 's'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+      const wsNext = (await acceptWsViaFetch(crashedAndRestarted)).ws!;
+      await crashedAndRestarted.webSocketMessage(wsNext as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(wsNext.closed, true);
+      assert.ok(wsNext.sentMessages.some(m => m.error?.includes('DURABLE_STATE_UNCERTAIN')));
+
+      holdBeforeAttach.resolve();
+      await regPromise;
+    }
+
+    // 3. DO re-initialization AFTER serializeAttachment and BEFORE Registration Commit clear completes -> fail-closed; commit clear failure rolls back cleanly or fails closed
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('I02-ReinitPreCommit', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const commitReached = createBarrier();
+      const releaseCommit = createBarrier();
+      let failCommitPut = false;
+      setPutHook(async (k, v, origPut) => {
+        if (k === 'agent-pending-registration-v1') {
+          if (!failCommitPut) {
+            // Verify serializeAttachment already ran on ws before commit clear
+            assert.ok(ws.deserializeAttachment()?.sessionId, 'serializeAttachment must already have executed before commit clear');
+            commitReached.resolve();
+            await releaseCommit.promise;
+          }
+          if (failCommitPut) {
+            throw new Error('Injected commit clear failure');
+          }
+        }
+        if (failCommitPut && (hasAuthorityKey(k) || k === 'agent-durable-uncertainty-v1')) {
+          throw new Error('Injected rollback + KV failure');
+        }
+        return origPut(k, v);
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      await commitReached.promise;
+
+      // Re-init BEFORE commit clear finishes -> must fail closed!
+      const preCommitRestarted = new GatewayDurableObject(ctx, env);
+      await (preCommitRestarted as any).ready;
+      assert.strictEqual((preCommitRestarted as any).isDurableStateUncertain(deviceId), true);
+      assert.throws(() => ((preCommitRestarted as any).taskStore as TaskStore).claimTask(deviceId, ['local:read_file'], undefined, 's'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+
+      // Now inject failure on commit clear AND rollback -> must fail closed and reject AGENT_REGISTERED
+      failCommitPut = true;
+      releaseCommit.resolve();
+      await regPromise;
+      setPutHook(undefined);
+
+      assert.strictEqual(ws.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), false);
+      assert.strictEqual(ws.closed, true);
+      assert.strictEqual((gateway as any).isDurableStateUncertain(deviceId), true);
+      assert.ok(kv.get('agent-pending-registration-v1')?.[deviceId]);
+    }
+
+    // 4. Atomic Recovery Reservation consistency across publish, rollback, and dual-fail restart
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('I02-AtomicConsistency', 'windows', ['local:read_file']);
+      const prevInst = 'a'.repeat(32);
+      const newInst = 'b'.repeat(32);
+      const prevBoot = 'c'.repeat(64);
+      const curBoot = 'd'.repeat(64);
+
+      const pfRes = await gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId, previousInstanceId: prevInst, newInstanceId: newInst,
+          previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot, nonce: 'nonce-i02-atomic-cons'
+        })
+      }));
+      assert.strictEqual(pfRes.status, 200);
+      const pf = await pfRes.json() as any;
+
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+      const storage = (gateway as any).storage;
+      storage.appendAuditLog = async (ev: any) => {
+        if (ev?.action === 'DURABLE_AUTHORITY_ROLLBACK_FAILED') {
+          throw new Error('Injected SQLite failure during atomic recovery rollback');
+        }
+      };
+
+      const initialAtomicPersisted = createBarrier();
+      const releaseAtomic = createBarrier();
+      let atomicBatchCount = 0;
+      setPutHook(async (k, v, origPut) => {
+        if (k && typeof k === 'object' && 'agent-recovery-reservations-v1' in k && 'agent-session-authority-v1' in k && 'agent-pending-registration-v1' in k) {
+          atomicBatchCount++;
+          if (atomicBatchCount === 1) {
+            await origPut(k, v);
+            initialAtomicPersisted.resolve();
+            await releaseAtomic.promise;
+            return;
+          }
+          throw new Error('Injected atomic recovery rollback failure');
+        }
+        if (k === 'agent-durable-uncertainty-v1') {
+          throw new Error('Injected KV uncertainty failure');
+        }
+        return origPut(k, v);
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true,
+        recoveryTicket: pf.recoveryTicket, recoveryEpoch: pf.recoveryEpoch, recoveryNonce: pf.recoveryNonce,
+        previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      }));
+      await initialAtomicPersisted.promise;
+      ws.close(1006, 'Drop mid-atomic-persist');
+      const closePromise = gateway.webSocketClose(ws as any, 1006, 'Drop mid-atomic-persist');
+      releaseAtomic.resolve();
+      await Promise.all([regPromise, closePromise]);
+      setPutHook(undefined);
+
+      // In-memory and KV must remain mutually consistent (both consumed_pending_commit + newSessionId + pending marker)
+      const persistedRes = kv.get('agent-recovery-reservations-v1')?.[deviceId];
+      const persistedAuth = kv.get('agent-session-authority-v1')?.[deviceId];
+      const persistedPending = kv.get('agent-pending-registration-v1')?.[deviceId];
+      assert.strictEqual(persistedRes?.status, 'consumed_pending_commit');
+      assert.strictEqual(persistedRes?.consumedBySessionId, persistedAuth);
+      assert.strictEqual(persistedPending?.sessionId, persistedAuth);
+      assert.strictEqual((gateway as any).recoveryReservations.get(deviceId)?.consumedBySessionId, persistedAuth);
+      assert.strictEqual((gateway as any).sessionAuthority.get(deviceId), persistedAuth);
+
+      const restartedDO = new GatewayDurableObject(ctx, env);
+      await (restartedDO as any).ready;
+      assert.strictEqual((restartedDO as any).isDurableStateUncertain(deviceId), true);
+      assert.strictEqual((restartedDO as any).recoveryReservations.get(deviceId)?.status, 'consumed_pending_commit');
+    }
+  });
+
+  // I02-2: Admin Reconciliation strict boundaries (uncertainty-only, operator+evidence+stateVersion+eligibility, healthy untouched, persist-before-unblock)
+  await test('I02-2: Admin durable reconciliation rejects healthy devices, validates operator/evidence/stateVersion/tasks, and never unblocks before persistence', async () => {
+    const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+    await (gateway as any).ready;
+    const auth = (gateway as any).authManager as AuthManager;
+    const healthy = auth.registerDevice('I02-Healthy', 'windows', ['local:read_file']);
+    const uncertain = auth.registerDevice('I02-Uncertain', 'windows', ['local:read_file', 'local:write_file']);
+
+    // Connect healthy device
+    const healthyWs = (await acceptWsViaFetch(gateway)).ws!;
+    await gateway.webSocketMessage(healthyWs as any, JSON.stringify({
+      type: 'AGENT_REGISTER', deviceId: healthy.deviceId, token: healthy.token, capabilities: ['local:read_file']
+    }));
+    const healthyAuthBefore = (gateway as any).sessionAuthority.get(healthy.deviceId);
+    assert.ok(healthyAuthBefore);
+
+    // 1. Healthy device without Durable Uncertainty record MUST be rejected without affecting connection or authority
+    const healthyRecRes = await gateway.fetch(new Request(`https://gw.test/admin/devices/${healthy.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op-1', evidence: 'mistaken call', stateVersion: 'v1' })
+    }));
+    assert.strictEqual(healthyRecRes.status, 409);
+    assert.strictEqual(((await healthyRecRes.json()) as any).error, 'NO_DURABLE_UNCERTAINTY_RECORD');
+    assert.strictEqual(healthyWs.closed, false, 'Healthy socket must remain open');
+    assert.strictEqual((gateway as any).sessionAuthority.get(healthy.deviceId), healthyAuthBefore);
+
+    // Put uncertain device into Durable Uncertainty via rollback failure
+    const wsUnc = (await acceptWsViaFetch(gateway)).ws!;
+    const persisted = createBarrier();
+    const release = createBarrier();
+    let uncPutCount = 0;
+    setPutHook(async (k, v, origPut) => {
+      if (hasAuthorityKey(k)) {
+        uncPutCount++;
+        if (uncPutCount === 1) {
+          await origPut(k, v);
+          persisted.resolve();
+          await release.promise;
+          return;
+        }
+        throw new Error('Injected rollback fail for admin test');
+      }
+      return origPut(k, v);
+    });
+    const regP = gateway.webSocketMessage(wsUnc as any, JSON.stringify({
+      type: 'AGENT_REGISTER', deviceId: uncertain.deviceId, token: uncertain.token, capabilities: ['local:read_file', 'local:write_file']
+    }));
+    await persisted.promise;
+    wsUnc.close(1006, 'Drop');
+    const closeP = gateway.webSocketClose(wsUnc as any, 1006, 'Drop');
+    release.resolve();
+    await Promise.all([regP, closeP]);
+    setPutHook(undefined);
+
+    const healthJson = await (await gateway.fetch(new Request('https://gw.test/admin/health', {
+      method: 'GET', headers: { 'X-Admin-Secret': env.ADMIN_SECRET }
+    }))).json() as any;
+    const rec = healthJson.uncertainDurableDevices.find((d: any) => d.deviceId === uncertain.deviceId);
+    assert.ok(rec && rec.stateVersion);
+
+    // 2. Missing operator, missing evidence, missing stateVersion, mismatched stateVersion -> rejected
+    for (const [badBody, expectedCode, expectedErr] of [
+      [{ evidence: 'ev', stateVersion: rec.stateVersion }, 400, 'OPERATOR_REQUIRED'],
+      [{ operator: 'op', stateVersion: rec.stateVersion }, 400, 'EVIDENCE_REQUIRED'],
+      [{ operator: 'op', evidence: 'ev' }, 400, 'STATE_VERSION_REQUIRED'],
+      [{ operator: 'op', evidence: 'ev', stateVersion: 'wrong-version' }, 409, 'DURABLE_STATE_VERSION_MISMATCH']
+    ] as const) {
+      const r = await gateway.fetch(new Request(`https://gw.test/admin/devices/${uncertain.deviceId}/reconcile-durable-state`, {
+        method: 'POST',
+        headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+        body: JSON.stringify(badBody)
+      }));
+      assert.strictEqual(r.status, expectedCode);
+      assert.strictEqual(((await r.json()) as any).error, expectedErr);
+      assert.strictEqual((gateway as any).isDurableStateUncertain(uncertain.deviceId), true);
+    }
+
+    // 3. In-progress task blocks reconciliation
+    const store = (gateway as any).taskStore as TaskStore;
+    const activeTask = {
+      taskId: 'i02-active-task',
+      backend: 'local' as const,
+      capability: 'local:read_file',
+      requiredScope: 'local:read',
+      status: 'running' as const,
+      priority: 1,
+      payload: { path: 'x' },
+      retryPolicy: { maxRetries: 1, retryCount: 0, backoffMs: 1000, requeueOnStale: false },
+      targetDeviceId: uncertain.deviceId,
+      attempts: [{ id: 'att-active', attemptNumber: 1, status: 'running' as const, claimedBy: uncertain.deviceId, sessionId: 's-old', claimedAt: Date.now() }],
+      activeAttemptId: 'att-active',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      logs: [],
+      artifacts: []
+    };
+    store.hydrate([activeTask]);
+    await (gateway as any).storage.saveTask(activeTask);
+    const activeBlockRes = await gateway.fetch(new Request(`https://gw.test/admin/devices/${uncertain.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op', evidence: 'ev', stateVersion: rec.stateVersion })
+    }));
+    assert.strictEqual(activeBlockRes.status, 409);
+    assert.strictEqual(((await activeBlockRes.json()) as any).error, 'INFLIGHT_TASK_ACTIVE');
+
+    // Mark task terminal but leave an unresolved side-effect mutation (stale) -> still blocks reconciliation!
+    const mutTask = {
+      ...activeTask,
+      taskId: 'i02-stale-mut-task',
+      capability: 'local:write_file',
+      requiredScope: 'local:write',
+      status: 'stale' as const,
+      attempts: [{ id: 'att-stale', attemptNumber: 1, status: 'interrupted' as const, claimedBy: uncertain.deviceId, sessionId: 's-old', claimedAt: Date.now() }],
+      activeAttemptId: undefined
+    };
+    const resolvedActive = { ...activeTask, status: 'failed' as const, attempts: [{ id: 'att-active', attemptNumber: 1, status: 'failed' as const, claimedBy: uncertain.deviceId, sessionId: 's-old', claimedAt: Date.now() }], activeAttemptId: undefined };
+    store.hydrate([resolvedActive, mutTask]);
+    await (gateway as any).storage.saveTask(resolvedActive);
+    await (gateway as any).storage.saveTask(mutTask);
+    const mutBlockRes = await gateway.fetch(new Request(`https://gw.test/admin/devices/${uncertain.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op', evidence: 'ev', stateVersion: rec.stateVersion })
+    }));
+    assert.strictEqual(mutBlockRes.status, 409);
+    assert.strictEqual(((await mutBlockRes.json()) as any).error, 'UNRESOLVED_MUTATION_AUDIT_REQUIRED');
+
+    // Acknowledge stale mutation first
+    const ackRes = await gateway.fetch(new Request(`https://gw.test/admin/tasks/${mutTask.taskId}/acknowledge-stale`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: uncertain.deviceId, attemptId: 'att-stale', operator: 'op', evidence: 'verified disk' })
+    }));
+    assert.strictEqual(ackRes.status, 200);
+
+    // 4. Persistence failure during reconcile MUST NOT unblock in memory or storage
+    setPutHook(async (k, _v, origPut) => {
+      if (k && typeof k === 'object' && 'agent-durable-uncertainty-v1' in k) {
+        // Assert in-memory block is STILL active during persistence!
+        assert.strictEqual((gateway as any).isDurableStateUncertain(uncertain.deviceId), true);
+        assert.strictEqual(store.isDeviceLocalDispatchBlocked(uncertain.deviceId), true);
+        throw new Error('Injected reconcile storage failure');
+      }
+      return origPut(k, _v);
+    });
+    const failedRec = await gateway.fetch(new Request(`https://gw.test/admin/devices/${uncertain.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op', evidence: 'ev', stateVersion: rec.stateVersion })
+    }));
+    setPutHook(undefined);
+    assert.strictEqual(failedRec.status, 500);
+    assert.strictEqual((gateway as any).isDurableStateUncertain(uncertain.deviceId), true);
+    assert.strictEqual(store.isDeviceLocalDispatchBlocked(uncertain.deviceId), true);
+
+    // 5. Valid reconcile succeeds and leaves healthy device unaffected
+    const okRec = await gateway.fetch(new Request(`https://gw.test/admin/devices/${uncertain.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op', evidence: 'verified offline & clean', stateVersion: rec.stateVersion })
+    }));
+    assert.strictEqual(okRec.status, 200);
+    assert.strictEqual((gateway as any).isDurableStateUncertain(uncertain.deviceId), false);
+    assert.strictEqual(store.isDeviceLocalDispatchBlocked(uncertain.deviceId), false);
+    assert.strictEqual(kv.get('agent-pending-registration-v1')?.[uncertain.deviceId], undefined);
+    assert.strictEqual(healthyWs.closed, false);
+
+    // Re-init confirms reconciliation persisted cleanly
+    const restarted = new GatewayDurableObject(ctx, env);
+    await (restarted as any).ready;
+    assert.strictEqual((restarted as any).isDurableStateUncertain(uncertain.deviceId), false);
+  });
+
+  // I02-3: Watchdog final safety re-check (downgrade recoverable -> terminal on competing peer/authority/revocation/uncertainty; never upgrade terminal -> recoverable)
+  await test('I02-3: Watchdog final safety re-check downgrades recoverable fencing on live changes and never upgrades terminal fencing', async () => {
+    const proofA = 'a'.repeat(64);
+    const proofB = 'b'.repeat(64);
+
+    // Subcase A: Downgrade 'Session fenced: authority missing' -> 'Session fenced' if competing healthy peer appears before Phase 2 close
+    for (const downgradeCause of ['competing_peer', 'authority_mismatch', 'revoked', 'durable_uncertainty'] as const) {
+      const { gateway, webSockets } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice(`I02-Down-${downgradeCause}`, 'windows', ['local:read_file']);
+
+      // First add a stale/revoked socket of a DIFFERENT device to trigger an async handleSocketDisconnect in Phase 2 before fencing wsTarget
+      const otherDev = auth.registerDevice(`I02-Other-${downgradeCause}`, 'windows', ['local:read_file']);
+      const wsTrigger = new LifecycleMockWebSocket();
+      webSockets.push(wsTrigger);
+      await gateway.webSocketMessage(wsTrigger as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: otherDev.deviceId, token: otherDev.token, capabilities: ['local:read_file']
+      }));
+      const trigAtt = wsTrigger.deserializeAttachment();
+      trigAtt.lastHeartbeatAt = Date.now() - HEARTBEAT_TTL_MS - 10_000;
+      wsTrigger.serializeAttachment(trigAtt);
+
+      const wsTarget = new LifecycleMockWebSocket();
+      webSockets.push(wsTarget);
+      await gateway.webSocketMessage(wsTarget as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 1
+      }));
+      // Delete authority so Phase 1 classifies wsTarget as 'Session fenced: authority missing'
+      (gateway as any).sessionAuthority.delete(deviceId);
+
+      // Arrange order: [wsTrigger (stale_or_revoked -> awaits storage.updateDeviceStatus), wsTarget (fence)]
+      webSockets.splice(0, webSockets.length, wsTrigger, wsTarget);
+
+      const storage = (gateway as any).storage;
+      const origUpdate = storage.updateDeviceStatus.bind(storage);
+      let injected = false;
+      storage.updateDeviceStatus = async (id: string, status: string, ts?: number) => {
+        if (!injected && id === otherDev.deviceId && status === 'offline') {
+          injected = true;
+          if (downgradeCause === 'competing_peer') {
+            const comp = new LifecycleMockWebSocket();
+            comp.serializeAttachment({
+              ...wsTarget.deserializeAttachment(),
+              sessionId: 'new-competing-session',
+              reconnectProofHash: proofB,
+              reconnectSequence: 1
+            });
+            webSockets.push(comp);
+          } else if (downgradeCause === 'authority_mismatch') {
+            (gateway as any).sessionAuthority.set(deviceId, 'different-session-id');
+          } else if (downgradeCause === 'revoked') {
+            await (gateway as any).killSwitch.revokeDevice(deviceId, 'Revoked mid-watchdog');
+          } else if (downgradeCause === 'durable_uncertainty') {
+            (gateway as any).uncertainDurableDevices.set(deviceId, {
+              deviceId,
+              stateVersion: 'v-unc',
+              reason: 'Injected uncertainty',
+              failedOperation: 'authority_rollback',
+              trigger: 'socket_closed_during_persist',
+              persistedSessionId: 'x',
+              hadConsumedReservation: false,
+              error: 'err',
+              recordedAt: Date.now()
+            });
+          }
+        }
+        return origUpdate(id, status, ts);
+      };
+
+      await (gateway as any).runWatchdogStaleEviction(Date.now());
+      assert.strictEqual(wsTarget.closed, true, `${downgradeCause}: target socket must be closed`);
+      assert.strictEqual(wsTarget.closeCode, 1008);
+      assert.strictEqual(wsTarget.closeReason, 'Session fenced', `${downgradeCause}: must downgrade recoverable fencing to terminal 'Session fenced'`);
+    }
+
+    // Subcase B: Never upgrade terminal 'Session fenced' to recoverable just because another competing peer was closed in the same Watchdog round
+    {
+      const { gateway, webSockets } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('I02-NoUpgrade', 'windows', ['local:read_file']);
+
+      const wsA = new LifecycleMockWebSocket();
+      webSockets.push(wsA);
+      await gateway.webSocketMessage(wsA as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 1
+      }));
+      const wsB = new LifecycleMockWebSocket();
+      wsB.serializeAttachment({
+        ...wsA.deserializeAttachment(),
+        sessionId: 'competing-session-b',
+        reconnectProofHash: proofB,
+        reconnectSequence: 1
+      });
+      webSockets.push(wsB);
+      (gateway as any).sessionAuthority.delete(deviceId);
+      webSockets.splice(0, webSockets.length, wsA, wsB);
+
+      await (gateway as any).runWatchdogStaleEviction(Date.now());
+      assert.strictEqual(wsA.closeCode, 1008);
+      assert.strictEqual(wsB.closeCode, 1008);
+      assert.strictEqual(wsA.closeReason, 'Session fenced');
+      assert.strictEqual(wsB.closeReason, 'Session fenced', 'Closing wsA earlier in same round must NEVER upgrade wsB to recoverable');
     }
   });
 

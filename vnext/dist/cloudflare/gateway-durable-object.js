@@ -71,6 +71,7 @@ const protocol_1 = require("../mcp/protocol");
 const DEFAULT_PUBLIC_BASE_URL = 'https://devspace-ultra-gateway.abdul-hsu.workers.dev';
 const KAGGLE_POLLS_STORAGE_KEY = 'devspace:kaggle-polls:v1';
 const DURABLE_UNCERTAINTY_STORAGE_KEY = 'agent-durable-uncertainty-v1';
+const DURABLE_PENDING_REGISTRATION_STORAGE_KEY = 'agent-pending-registration-v1';
 const DEFAULT_KAGGLE_POLL_MS = 15000;
 const SWARM_EVENT_POLL_MS = 1500;
 const SWARM_CHECKPOINT_WAIT_MS = 25000;
@@ -100,6 +101,7 @@ class GatewayDurableObject {
     // Durable authority is independent of residual WebSocket attachments.
     sessionAuthority = new Map();
     recoveryReservations = new Map();
+    pendingRegistrationCommits = new Map();
     uncertainDurableDevices = new Map();
     deviceGates = new Map();
     authorityPersistQueue = Promise.resolve();
@@ -310,7 +312,39 @@ class GatewayDurableObject {
             if (uncertainty && typeof uncertainty === 'object') {
                 for (const [devId, rec] of Object.entries(uncertainty)) {
                     if (devId && rec && typeof rec === 'object') {
-                        this.uncertainDurableDevices.set(devId, rec);
+                        const normalizedRec = {
+                            ...rec,
+                            stateVersion: rec.stateVersion || `${rec.persistedSessionId || 'unknown'}:${rec.recordedAt || 0}`
+                        };
+                        this.uncertainDurableDevices.set(devId, normalizedRec);
+                        this.taskStore.blockDeviceLocalDispatch(devId);
+                    }
+                }
+            }
+            const pendingRegs = await this.ctx.storage.get(DURABLE_PENDING_REGISTRATION_STORAGE_KEY);
+            if (pendingRegs && typeof pendingRegs === 'object') {
+                for (const [devId, rec] of Object.entries(pendingRegs)) {
+                    if (devId && rec && typeof rec === 'object') {
+                        const normalizedPending = {
+                            ...rec,
+                            stateVersion: rec.stateVersion || `${rec.sessionId || 'unknown'}:${rec.persistedAt || 0}`
+                        };
+                        this.pendingRegistrationCommits.set(devId, normalizedPending);
+                        if (!this.uncertainDurableDevices.has(devId)) {
+                            this.uncertainDurableDevices.set(devId, {
+                                deviceId: devId,
+                                stateVersion: normalizedPending.stateVersion,
+                                reason: 'Durable registration commit did not complete before DO re-initialization',
+                                failedOperation: 'pending_registration_incomplete',
+                                trigger: 'reinit_before_registration_commit',
+                                persistedSessionId: normalizedPending.sessionId || this.sessionAuthority.get(devId) || 'unknown',
+                                priorAuthority: normalizedPending.priorAuthority,
+                                hadConsumedReservation: Boolean(normalizedPending.hadConsumedReservation),
+                                recoveryEpoch: normalizedPending.recoveryEpoch,
+                                error: 'Uncommitted registration marker persisted across DO re-initialization',
+                                recordedAt: normalizedPending.persistedAt || Date.now()
+                            });
+                        }
                         this.taskStore.blockDeviceLocalDispatch(devId);
                     }
                 }
@@ -330,17 +364,20 @@ class GatewayDurableObject {
                     if (ev.action === 'DURABLE_AUTHORITY_ROLLBACK_FAILED') {
                         if (!this.uncertainDurableDevices.has(devId)) {
                             const details = ev.details || {};
+                            const persistedSessionId = details.persistedSessionId || this.sessionAuthority.get(devId) || 'unknown';
+                            const recordedAt = ev.timestamp || 0;
                             this.uncertainDurableDevices.set(devId, {
                                 deviceId: devId,
+                                stateVersion: details.stateVersion || `${persistedSessionId}:${recordedAt}`,
                                 reason: details.reason || 'Durable authority rollback failed prior to restart',
                                 failedOperation: details.failedOperation || 'authority_rollback',
                                 trigger: details.trigger || 'socket_closed_during_persist',
-                                persistedSessionId: details.persistedSessionId || this.sessionAuthority.get(devId) || 'unknown',
+                                persistedSessionId,
                                 priorAuthority: details.priorAuthority,
                                 hadConsumedReservation: Boolean(details.hadConsumedReservation),
                                 recoveryEpoch: details.recoveryEpoch,
                                 error: details.error || 'Recorded in durable audit log',
-                                recordedAt: ev.timestamp || Date.now()
+                                recordedAt: recordedAt || Date.now()
                             });
                         }
                         this.taskStore.blockDeviceLocalDispatch(devId);
@@ -442,17 +479,29 @@ class GatewayDurableObject {
         const put = this.assertDurableStoragePut();
         await put('agent-session-authority-v1', Object.fromEntries(this.sessionAuthority));
     }
+    async persistSessionAuthorityWithPendingAtomic() {
+        const put = this.assertDurableStoragePut();
+        await put({
+            'agent-session-authority-v1': Object.fromEntries(this.sessionAuthority),
+            [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(this.pendingRegistrationCommits)
+        });
+    }
     async persistRecoveryReservations() {
         const put = this.assertDurableStoragePut();
         await put('agent-recovery-reservations-v1', Object.fromEntries(this.recoveryReservations));
     }
-    async persistRecoveryAndSessionAuthorityAtomic() {
+    async persistPendingRegistrationCommits() {
+        const put = this.assertDurableStoragePut();
+        await put(DURABLE_PENDING_REGISTRATION_STORAGE_KEY, Object.fromEntries(this.pendingRegistrationCommits));
+    }
+    async persistRecoveryAndSessionAuthorityAtomic(includePending = true) {
         const put = this.assertDurableStoragePut();
         // Always invoke Cloudflare DurableObjectStorage atomic multi-key batch put(entries).
         // Never inspect function arity, never degrade to separate writes, and never silently succeed.
         const entries = {
             'agent-recovery-reservations-v1': Object.fromEntries(this.recoveryReservations),
-            'agent-session-authority-v1': Object.fromEntries(this.sessionAuthority)
+            'agent-session-authority-v1': Object.fromEntries(this.sessionAuthority),
+            ...(includePending ? { [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(this.pendingRegistrationCommits) } : {})
         };
         await put(entries);
     }
@@ -468,13 +517,18 @@ class GatewayDurableObject {
         this.activeSessions.delete(record.deviceId);
         this.taskStore.blockDeviceLocalDispatch(record.deviceId);
         console.error(`[DO] Durable rollback failed for ${record.deviceId}; failing closed:`, record.error);
-        this.auditLogger.log({
-            actor: record.deviceId,
-            actorType: 'device',
-            action: 'DURABLE_AUTHORITY_ROLLBACK_FAILED',
-            result: 'ERROR',
-            details: record
-        });
+        try {
+            this.auditLogger.log({
+                actor: record.deviceId,
+                actorType: 'device',
+                action: 'DURABLE_AUTHORITY_ROLLBACK_FAILED',
+                result: 'ERROR',
+                details: record
+            });
+        }
+        catch (auditErr) {
+            console.error(`[DO] Failed logging audit event for ${record.deviceId}:`, auditErr?.message || String(auditErr));
+        }
         try {
             await this.persistDurableStateUncertainty();
         }
@@ -483,7 +537,7 @@ class GatewayDurableObject {
         }
     }
     async rollbackAuthorityAfterPersist(params) {
-        const { deviceId, persistedSessionId, priorAuthority, consumedReservation, priorReservation, trigger } = params;
+        const { deviceId, persistedSessionId, stateVersion, priorAuthority, consumedReservation, priorReservation, pendingRecord, priorPending, trigger } = params;
         if (priorAuthority !== undefined)
             this.sessionAuthority.set(deviceId, priorAuthority);
         else
@@ -494,12 +548,16 @@ class GatewayDurableObject {
             else
                 this.recoveryReservations.delete(deviceId);
         }
+        if (priorPending)
+            this.pendingRegistrationCommits.set(deviceId, priorPending);
+        else
+            this.pendingRegistrationCommits.delete(deviceId);
         try {
             if (consumedReservation) {
-                await this.persistRecoveryAndSessionAuthorityAtomic();
+                await this.persistRecoveryAndSessionAuthorityAtomic(true);
             }
             else {
-                await this.persistSessionAuthority();
+                await this.persistSessionAuthorityWithPendingAtomic();
             }
             return { rolledBack: true };
         }
@@ -509,8 +567,10 @@ class GatewayDurableObject {
             if (consumedReservation) {
                 this.recoveryReservations.set(deviceId, consumedReservation);
             }
+            this.pendingRegistrationCommits.set(deviceId, pendingRecord);
             await this.recordDurableRollbackFailure({
                 deviceId,
+                stateVersion,
                 reason: 'Durable authority rollback failed after persistence',
                 failedOperation: consumedReservation ? 'recovery_authority_atomic_rollback' : 'authority_rollback',
                 trigger,
@@ -851,8 +911,22 @@ class GatewayDurableObject {
                     this.authManager.getDevice(liveAtt.deviceId)?.status !== 'revoked') {
                     continue;
                 }
+                // Final safety re-check before closing: only allow downgrading recoverable fencing to terminal fencing,
+                // never upgrading terminal fencing to recoverable because another peer was closed in the same round.
+                let finalReason = action.reason;
+                if (finalReason === 'Session fenced: authority missing') {
+                    const liveDeviceId = liveAtt?.deviceId || action.sessionAtt?.deviceId;
+                    if (!liveDeviceId || !liveAtt?.sessionId ||
+                        this.isDurableStateUncertain(liveDeviceId) ||
+                        this.sessionAuthority.has(liveDeviceId) ||
+                        this.killSwitch.isDeviceRevoked(liveDeviceId) ||
+                        this.authManager.getDevice(liveDeviceId)?.status === 'revoked' ||
+                        this.sessionFenceReason(liveDeviceId, ws, Date.now()) !== 'Session fenced: authority missing') {
+                        finalReason = 'Session fenced';
+                    }
+                }
                 try {
-                    ws.close(1008, action.reason);
+                    ws.close(1008, finalReason);
                 }
                 catch { }
                 this.auditLogger.log({
@@ -860,7 +934,7 @@ class GatewayDurableObject {
                     actorType: 'device',
                     action: 'SESSION_FENCED_REJECT',
                     result: 'DENY',
-                    details: { reason: action.reason, source: 'watchdog' }
+                    details: { reason: finalReason, initialReason: action.reason, source: 'watchdog' }
                 });
                 continue;
             }
@@ -1665,17 +1739,95 @@ class GatewayDurableObject {
                     return adminAuthError;
                 const prefix = url.pathname.startsWith('/api/admin/devices/') ? '/api/admin/devices/' : '/admin/devices/';
                 const targetId = decodeURIComponent(url.pathname.slice(prefix.length, -'/reconcile-durable-state'.length));
-                if (!targetId) {
+                if (!targetId || targetId.includes('/')) {
                     return Response.json({ ok: false, error: 'DEVICE_ID_REQUIRED' }, { status: 400 });
                 }
-                let body = {};
+                let body;
                 try {
                     body = await request.json();
                 }
-                catch { }
-                const operator = typeof body?.operator === 'string' && body.operator.trim() ? body.operator.trim() : 'admin';
-                const evidence = typeof body?.evidence === 'string' && body.evidence.trim() ? body.evidence.trim() : 'Manual reconciliation';
+                catch {
+                    return Response.json({ ok: false, error: 'INVALID_JSON' }, { status: 400 });
+                }
+                const operator = typeof body?.operator === 'string' ? body.operator.trim() : '';
+                const evidence = typeof body?.evidence === 'string' ? body.evidence.trim() : '';
+                const requestedStateVersion = typeof body?.stateVersion === 'string' ? body.stateVersion.trim() : '';
+                if (!operator) {
+                    return Response.json({ ok: false, error: 'OPERATOR_REQUIRED' }, { status: 400 });
+                }
+                if (!evidence) {
+                    return Response.json({ ok: false, error: 'EVIDENCE_REQUIRED' }, { status: 400 });
+                }
+                if (!requestedStateVersion) {
+                    return Response.json({ ok: false, error: 'STATE_VERSION_REQUIRED' }, { status: 400 });
+                }
                 return await this.withDeviceGate(targetId, async () => {
+                    const uncertainty = this.uncertainDurableDevices.get(targetId);
+                    if (!uncertainty) {
+                        return Response.json({ ok: false, error: 'NO_DURABLE_UNCERTAINTY_RECORD' }, { status: 409 });
+                    }
+                    if (uncertainty.stateVersion !== requestedStateVersion) {
+                        return Response.json({
+                            ok: false,
+                            error: 'DURABLE_STATE_VERSION_MISMATCH',
+                            expectedStateVersion: uncertainty.stateVersion
+                        }, { status: 409 });
+                    }
+                    let persistedLocalTasks;
+                    try {
+                        persistedLocalTasks = await this.storage.listTasks({ backend: 'local' });
+                    }
+                    catch {
+                        return Response.json({ ok: false, error: 'LOCAL_TASK_INVENTORY_UNAVAILABLE' }, { status: 500 });
+                    }
+                    const localTasks = this.mergeLocalTasksSync(persistedLocalTasks);
+                    const eligibility = (0, recovery_authority_1.evaluateDeviceRecoveryEligibility)(localTasks, targetId);
+                    if (!eligibility.eligible) {
+                        return Response.json({
+                            ok: false,
+                            error: eligibility.reason,
+                            blockingTaskIds: eligibility.blockingTaskIds
+                        }, { status: 409 });
+                    }
+                    await this.withAuthorityPersistLock(async () => {
+                        const latestUncertainty = this.uncertainDurableDevices.get(targetId);
+                        if (!latestUncertainty || latestUncertainty.stateVersion !== requestedStateVersion) {
+                            throw new Error('DURABLE_STATE_VERSION_MISMATCH');
+                        }
+                        const nextAuthority = new Map(this.sessionAuthority);
+                        const nextReservations = new Map(this.recoveryReservations);
+                        const nextPending = new Map(this.pendingRegistrationCommits);
+                        const nextUncertain = new Map(this.uncertainDurableDevices);
+                        nextAuthority.delete(targetId);
+                        if (nextReservations.get(targetId)?.status === 'consumed_pending_commit') {
+                            nextReservations.delete(targetId);
+                        }
+                        nextPending.delete(targetId);
+                        nextUncertain.delete(targetId);
+                        const put = this.assertDurableStoragePut();
+                        // Never clear in-memory block or dispatch gate before durable persistence and audit commit succeed.
+                        await put({
+                            'agent-session-authority-v1': Object.fromEntries(nextAuthority),
+                            'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
+                            [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
+                            [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
+                        });
+                        await this.storage.appendAuditLog({
+                            id: crypto.randomUUID(),
+                            timestamp: Date.now(),
+                            actor: targetId,
+                            actorType: 'admin',
+                            action: 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY',
+                            resource: targetId,
+                            result: 'SUCCESS',
+                            details: { operator, evidence, stateVersion: requestedStateVersion }
+                        });
+                        this.sessionAuthority = nextAuthority;
+                        this.recoveryReservations = nextReservations;
+                        this.pendingRegistrationCommits = nextPending;
+                        this.uncertainDurableDevices = nextUncertain;
+                        this.activeSessions.delete(targetId);
+                    });
                     const liveSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s) => {
                         const att = typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null;
                         return att?.deviceId === targetId && (s.readyState === undefined || s.readyState === 1) && !s.closed;
@@ -1686,45 +1838,14 @@ class GatewayDurableObject {
                         }
                         catch { }
                     }
-                    await this.withAuthorityPersistLock(async () => {
-                        const prevAuth = this.sessionAuthority.get(targetId);
-                        const prevRes = this.recoveryReservations.get(targetId);
-                        const prevUncertainty = this.uncertainDurableDevices.get(targetId);
-                        this.sessionAuthority.delete(targetId);
-                        this.activeSessions.delete(targetId);
-                        if (prevRes?.status === 'consumed_pending_commit') {
-                            this.recoveryReservations.delete(targetId);
-                        }
-                        try {
-                            await this.persistRecoveryAndSessionAuthorityAtomic();
-                        }
-                        catch (err) {
-                            if (prevAuth !== undefined)
-                                this.sessionAuthority.set(targetId, prevAuth);
-                            if (prevRes)
-                                this.recoveryReservations.set(targetId, prevRes);
-                            throw err;
-                        }
-                        this.uncertainDurableDevices.delete(targetId);
-                        try {
-                            await this.persistDurableStateUncertainty();
-                        }
-                        catch (err) {
-                            if (prevUncertainty)
-                                this.uncertainDurableDevices.set(targetId, prevUncertainty);
-                            throw err;
-                        }
-                    });
                     this.taskStore.unblockDeviceLocalDispatch(targetId);
-                    this.auditLogger.log({
-                        actor: targetId,
-                        actorType: 'admin',
-                        action: 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY',
-                        resource: targetId,
-                        result: 'SUCCESS',
-                        details: { operator, evidence }
+                    return Response.json({
+                        ok: true,
+                        deviceId: targetId,
+                        reconciled: true,
+                        stateVersion: requestedStateVersion,
+                        operator
                     });
-                    return Response.json({ ok: true, deviceId: targetId, reconciled: true });
                 });
             }
             if ((url.pathname === '/admin/tasks' || url.pathname === '/api/admin/tasks' || url.pathname === '/admin/tasks/inventory' || url.pathname === '/api/admin/tasks/inventory') && request.method === 'GET') {
@@ -2512,6 +2633,7 @@ class GatewayDurableObject {
                         };
                         let previousSessionId;
                         regEntry.sessionId = newSessionId;
+                        const stateVersion = crypto.randomUUID();
                         try {
                             await this.withAuthorityPersistLock(async () => {
                                 if (this.isDurableStateUncertain(authoritativeDeviceId)) {
@@ -2545,17 +2667,28 @@ class GatewayDurableObject {
                                 }
                                 const priorReservation = this.recoveryReservations.get(authoritativeDeviceId);
                                 const priorAuthority = this.sessionAuthority.get(authoritativeDeviceId);
+                                const priorPending = this.pendingRegistrationCommits.get(authoritativeDeviceId);
                                 previousSessionId = priorAuthority;
+                                const pendingRecord = {
+                                    deviceId: authoritativeDeviceId,
+                                    sessionId: newSessionId,
+                                    stateVersion,
+                                    priorAuthority,
+                                    hadConsumedReservation: !!consumedReservation,
+                                    recoveryEpoch,
+                                    persistedAt: Date.now()
+                                };
                                 if (consumedReservation) {
                                     this.recoveryReservations.set(authoritativeDeviceId, consumedReservation);
                                 }
                                 this.sessionAuthority.set(authoritativeDeviceId, newSessionId);
+                                this.pendingRegistrationCommits.set(authoritativeDeviceId, pendingRecord);
                                 try {
                                     if (consumedReservation) {
-                                        await this.persistRecoveryAndSessionAuthorityAtomic();
+                                        await this.persistRecoveryAndSessionAuthorityAtomic(true);
                                     }
                                     else {
-                                        await this.persistSessionAuthority();
+                                        await this.persistSessionAuthorityWithPendingAtomic();
                                     }
                                 }
                                 catch (err) {
@@ -2569,6 +2702,10 @@ class GatewayDurableObject {
                                         else
                                             this.recoveryReservations.delete(authoritativeDeviceId);
                                     }
+                                    if (priorPending)
+                                        this.pendingRegistrationCommits.set(authoritativeDeviceId, priorPending);
+                                    else
+                                        this.pendingRegistrationCommits.delete(authoritativeDeviceId);
                                     throw err;
                                 }
                                 const deadlineExceeded = regEntry.timedOutDuringRegister || Date.now() >= regEntry.registrationDeadlineAt;
@@ -2577,9 +2714,12 @@ class GatewayDurableObject {
                                     const rollback = await this.rollbackAuthorityAfterPersist({
                                         deviceId: authoritativeDeviceId,
                                         persistedSessionId: newSessionId,
+                                        stateVersion,
                                         priorAuthority,
                                         consumedReservation,
                                         priorReservation,
+                                        pendingRecord,
+                                        priorPending,
                                         trigger: deadlineExceeded ? 'registration_timeout_during_persist' : 'socket_closed_during_persist'
                                     });
                                     regEntry.closedDuringRegister = true;
@@ -2607,7 +2747,7 @@ class GatewayDurableObject {
                                     }
                                     return;
                                 }
-                                // Attach session metadata synchronously before leaving the lock so watchdog cannot observe authority without attachment.
+                                // Attach session metadata synchronously before clearing pending marker so watchdog cannot observe authority without attachment.
                                 try {
                                     ws.serializeAttachment(attachmentData);
                                 }
@@ -2615,9 +2755,12 @@ class GatewayDurableObject {
                                     const rollback = await this.rollbackAuthorityAfterPersist({
                                         deviceId: authoritativeDeviceId,
                                         persistedSessionId: newSessionId,
+                                        stateVersion,
                                         priorAuthority,
                                         consumedReservation,
                                         priorReservation,
+                                        pendingRecord,
+                                        priorPending,
                                         trigger: 'attachment_serialize_failed'
                                     });
                                     if (!rollback.rolledBack) {
@@ -2625,6 +2768,59 @@ class GatewayDurableObject {
                                         throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after attachment serialization failure');
                                     }
                                     throw attachErr;
+                                }
+                                const postAttachDeadlineExceeded = regEntry.timedOutDuringRegister || Date.now() >= regEntry.registrationDeadlineAt;
+                                const postAttachSocketClosed = regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || ws.closed === true;
+                                if (postAttachDeadlineExceeded || postAttachSocketClosed) {
+                                    const rollback = await this.rollbackAuthorityAfterPersist({
+                                        deviceId: authoritativeDeviceId,
+                                        persistedSessionId: newSessionId,
+                                        stateVersion,
+                                        priorAuthority,
+                                        consumedReservation,
+                                        priorReservation,
+                                        pendingRecord,
+                                        priorPending,
+                                        trigger: postAttachDeadlineExceeded ? 'registration_timeout_during_persist' : 'socket_closed_during_persist'
+                                    });
+                                    regEntry.closedDuringRegister = true;
+                                    if (postAttachDeadlineExceeded) {
+                                        regEntry.timedOutDuringRegister = true;
+                                        if ((ws.readyState === undefined || ws.readyState === 1) && !ws.closed) {
+                                            try {
+                                                ws.close(1008, 'Registration timeout');
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                    if (!rollback.rolledBack) {
+                                        throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed');
+                                    }
+                                    return;
+                                }
+                                // Clear uncommitted registration marker only after attachment succeeds.
+                                this.pendingRegistrationCommits.delete(authoritativeDeviceId);
+                                try {
+                                    await this.persistPendingRegistrationCommits();
+                                }
+                                catch (commitErr) {
+                                    this.pendingRegistrationCommits.set(authoritativeDeviceId, pendingRecord);
+                                    const rollback = await this.rollbackAuthorityAfterPersist({
+                                        deviceId: authoritativeDeviceId,
+                                        persistedSessionId: newSessionId,
+                                        stateVersion,
+                                        priorAuthority,
+                                        consumedReservation,
+                                        priorReservation,
+                                        pendingRecord,
+                                        priorPending,
+                                        trigger: 'registration_commit_clear_failed'
+                                    });
+                                    regEntry.closedDuringRegister = true;
+                                    if (!rollback.rolledBack) {
+                                        throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after registration commit clear failure');
+                                    }
+                                    throw commitErr;
                                 }
                             });
                         }
