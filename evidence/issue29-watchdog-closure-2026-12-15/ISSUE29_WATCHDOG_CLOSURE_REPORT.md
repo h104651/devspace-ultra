@@ -109,3 +109,52 @@ Raw record: `evidence/raw-logs/issue29-g04-w32time-sync-2026-12-15.json`
 - **`npx ts-node tests/run-issue31-windows-tests.ts`**: PASS (`34 passed, 0 failed`, `exit=0`, `evidence/raw-logs/issue29-watchdog-issue31-tests-2026-12-15.log`)
 - **`npx ts-node tests/run-r06-windows-tests.ts`**: PASS (`24 passed, 0 failed`, `exit=0`, `evidence/raw-logs/issue29-watchdog-r06-tests-2026-12-15.log`)
 - **Full `npx ts-node tests/run-all-tests.ts`**: PASS (**54/54 suites, 821 passed, 0 failed, exit=0**, `evidence/raw-logs/issue29-watchdog-run-all-tests-2026-12-15.log`)
+
+---
+
+## WORK1 (`2026-12-16`) — Final Safety Boundary Closure (`B01`–`B04`)
+
+- **Base SHA**: `4b4339f290f658f5b33dc00de02261b6b3d186e1`
+- **WORK1 Code & Test Closure Commit SHA**: `47f891dfb9a99aaaa8ba01fb39a94403761f993c`
+- **Code Diff Patch**: `evidence/raw-logs/issue29-work1-code-diff-2026-12-16.patch`
+- **S01 Admin Credential Status**: `BLOCKED` (unchanged; historical production `Session fenced` exact trigger remains unconfirmed / unproven)
+- **Changed Source Files**:
+  - `vnext/src/cloudflare/gateway-durable-object.ts`
+  - `vnext/src/cloudflare/sqlite-storage-adapter.ts`
+  - `vnext/src/storage/task-store.ts`
+- **Tracked Compiled Dist**:
+  - `vnext/dist/cloudflare/gateway-durable-object.js`
+  - `vnext/dist/cloudflare/sqlite-storage-adapter.js`
+  - `vnext/dist/storage/task-store.js`
+- **Updated Tests**:
+  - `vnext/tests/integration/issue29-watchdog-lifecycle.test.ts` (added deterministic `B01`–`B04` boundary suites; total 12 test groups)
+
+### WORK1 Boundary Closures
+
+1. **B01 — Immutable Peer Classification (`gateway-durable-object.ts`)**:
+   - Replaced shallow `peersSnapshot = [...sockets]` with frozen immutable `PeerSnapshotEntry` snapshots (`snapshotPeer` + `freezeAttachmentSnapshot`) capturing `socket`, `isOpen`, `attachment`, and `inFlight` state before any close/disconnect mutation.
+   - `runWatchdogStaleEviction` now completes all fencing and pending-timeout classifications against the immutable snapshot in Phase 1 before executing any closes/disconnects, and re-verifies live safety conditions in Phase 2 prior to closing sockets without recomputing `sessionFenceReason` from mutated peer states.
+   - Verified deterministically in both `A/B` and `B/A` socket orders for genuine competing healthy peers (`'Session fenced'` on both) while preserving `'Session fenced: authority missing'` recovery for same-process higher-sequence and stale residual peer cases.
+
+2. **B02 — Durable Rollback Failure (`gateway-durable-object.ts`, `sqlite-storage-adapter.ts`, `task-store.ts`)**:
+   - Removed `.catch(() => {})` on authority and atomic recovery-reservation rollback paths; added unified `rollbackAuthorityAfterPersist` handling post-persist socket closure, deadline expiration, and `serializeAttachment` failure.
+   - On rollback persistence failure, keeps in-memory `sessionAuthority` / `recoveryReservations` aligned with the last durably persisted state, records `DURABLE_AUTHORITY_ROLLBACK_FAILED` in SQLite `audit_logs`, persists `agent-durable-uncertainty-v1` in DO KV storage when available, blocks device local dispatch via `TaskStore.blockDeviceLocalDispatch`, and fails closed across `getActiveSession`, `connectionManagerFacade`, `/api/agent/recovery/preflight` (`409 DURABLE_STATE_UNCERTAIN`), `AGENT_REGISTER`, and `webSocketMessage`.
+   - Reconstructs uncertainty across DO re-initialization (`initializeFromDurableStorage`) from both KV `agent-durable-uncertainty-v1` and SQLite `audit_logs` (`listDurableUncertaintyEventsSync`), and supports explicit admin-authenticated reconciliation via `POST /admin/devices/:deviceId/reconcile-durable-state`.
+
+3. **B03 — In-flight Registration Deadline (`gateway-durable-object.ts`)**:
+   - `InFlightRegistrationEntry` now tracks `registrationDeadlineAt` across async pre-registration steps (`listTasks`) and `withAuthorityPersistLock` / `persistSessionAuthority` / `persistRecoveryAndSessionAuthorityAtomic`.
+   - `runWatchdogStaleEviction`, `hasDuePendingRegistrationSocket`, and `rearmUnifiedAlarmLocked` enforce `registrationDeadlineAt` on in-flight sockets, evicting expired in-flight pending sockets (`1008, 'Registration timeout'`) without leaving permanent pending sockets or causing immediate alarm spin.
+   - Post-persist expiration triggers B02 safe rollback without publishing a session. Kept `MAX_PENDING_AGENT_SOCKETS = 64` and zero execution authority for unregistered sockets.
+
+4. **B04 — Alarm Fault & Concurrent Schedule (`gateway-durable-object.ts`)**:
+   - Moved `cleanupExpiredArtifacts(now)` inside `alarm()`'s `try` control flow, logging `ALARM_CLEANUP_FAILED`, preserving R2 retention cooldown and watchdog/Kaggle execution, and rethrowing cleanup errors after alarm rearm.
+   - Removed silent `.catch(() => {})` on alarm rearm (`alarm.finally`, `persistArtifactPayload`, `ARTIFACT_FINISH`, `LARGE_ARTIFACT_BEGIN`/`LARGE_ARTIFACT_FINISH`), logging `ALARM_REARM_FAILED` and propagating combined `ALARM_EXECUTION_AND_REARM_FAILED` / `rearmErr` on fault.
+   - Added monotonic `scheduleSeq` and `scheduleToken` to `PendingKagglePoll` so concurrent `scheduleKagglePoll` updates to an earlier or equal `dueAt` (or updated `kernelSlug`) for the same task are never overwritten or deleted by an in-flight `alarm()` snapshot.
+
+### WORK1 Limited Acceptance Results (on `47f891dfb9a99aaaa8ba01fb39a94403761f993c`)
+
+- **`vnext` `npm run build` (`tsc`) & Tracked Dist Parity**: PASS (`exit=0`, `git diff --exit-code -- vnext/dist` = `0`, 0 untracked files in `vnext/dist`, `evidence/raw-logs/issue29-work1-vnext-build-and-dist-parity-2026-12-16.log`)
+- **B01–B04 Deterministic Lifecycle Tests (`runIssue29WatchdogLifecycleTests`)**: PASS (`12 passed, 0 failed`, `exit=0`, `evidence/raw-logs/issue29-work1-b01-b04-tests-2026-12-16.log`)
+- **All Issue #29 Tests (`npx ts-node tests/run-issue29-windows-tests.ts`)**: PASS (`69 passed, 0 failed`, `exit=0`, `evidence/raw-logs/issue29-work1-issue29-tests-2026-12-16.log`)
+- **Issue #31 Gateway Recovery / Authority Persistence Tests (`runIssue31BootRecoveryUnitTests` + `runIssue31GatewayRecoveryTests`)**: PASS (`8 passed, 0 failed` + `7 passed, 0 failed`, `exit=0`, `evidence/raw-logs/issue29-work1-issue31-gateway-recovery-tests-2026-12-16.log`)
+- **Full 821-test regression**: Deferred until WORK1 + WORK2 merge per scope.

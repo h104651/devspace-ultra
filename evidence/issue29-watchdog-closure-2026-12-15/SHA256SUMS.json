@@ -1,7 +1,9 @@
 {
-  "generatedAtUtc": "2026-12-15T11:27:29.249Z",
-  "baseSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
-  "codeCommitSha": "d863d6627a767a7c7af293813b35f0d0e75709df",
+  "generatedAtUtc": "2026-12-16T07:47:43.996Z",
+  "baseSha": "4b4339f290f658f5b33dc00de02261b6b3d186e1",
+  "codeCommitSha": "47f891dfb9a99aaaa8ba01fb39a94403761f993c",
+  "priorBaseSha": "b7f676ce26374dfba64e978650f26926fa7b2d70",
+  "priorCodeCommitSha": "d863d6627a767a7c7af293813b35f0d0e75709df",
   "branch": "fix/issue29-watchdog-session-lifecycle",
   "evidenceFiles": [
     {
@@ -50,9 +52,34 @@
       "sha256": "558af68c614cf9dd7260ddc38550557826252fc8a71582e732d2e26d315a24fb"
     },
     {
+      "path": "evidence/raw-logs/issue29-work1-code-diff-2026-12-16.patch",
+      "bytes": 155891,
+      "sha256": "1d153679a997843e79b34d21f1f217ab3e6879e1aca6dbf2b5f1bb3b9f733ce9"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-work1-vnext-build-and-dist-parity-2026-12-16.log",
+      "bytes": 9728,
+      "sha256": "9340ddf5664254dc44ab194669fd5493e192f7daeeaac5ba4b309879999fd0ab"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-work1-b01-b04-tests-2026-12-16.log",
+      "bytes": 1493,
+      "sha256": "9d5ff322dda36776c4af4bb39ddc69dc7233100bba80c771ebf03ef76dc89207"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-work1-issue29-tests-2026-12-16.log",
+      "bytes": 4289,
+      "sha256": "6d4e61e8efb110cecc32862cee5524beec7f4ea66429d0fc424fa30c5e38b94d"
+    },
+    {
+      "path": "evidence/raw-logs/issue29-work1-issue31-gateway-recovery-tests-2026-12-16.log",
+      "bytes": 519,
+      "sha256": "ab1cbc4d728ddbeaf66e78ae256f6e51ba4c8961bc045ad5387d9bfa2af52583"
+    },
+    {
       "path": "evidence/issue29-watchdog-closure-2026-12-15/ISSUE29_WATCHDOG_CLOSURE_REPORT.md",
-      "bytes": 10830,
-      "sha256": "dd381ed4dfb170534055a38269f7b59eb6b2cf278e0f7d749401b80390c9e1ec"
+      "bytes": 16614,
+      "sha256": "86571b691044810f10ec6bae4959ae3b71c60748b27beb7e9a01f05f8c662763"
     }
   ]
 }
