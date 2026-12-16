@@ -1,4 +1,5 @@
 import * as assert from 'assert';
+import * as crypto from 'crypto';
 import { WebSocketServer } from 'ws';
 import { GatewayDurableObject } from '../../src/cloudflare/gateway-durable-object';
 import { SqlStorage } from '../../src/cloudflare/sqlite-storage-adapter';
@@ -133,6 +134,13 @@ class LifecycleMockSqlStorage implements SqlStorage {
       if (tableName === 'revoked_tokens' && /WHERE\s+TOKENID\s*=\s*\?/i.test(query)) {
         const filtered = rows.filter(r => r[0] === String(params[0])).map(r => ({ tokenId: r[0], revokedAt: r[1] }));
         return { toArray: () => filtered, one: () => filtered[0] || null, raw: () => filtered[0] || null };
+      }
+      if (tableName === 'audit_logs') {
+        const mapped = rows.map(r => ({
+          id: r[0], timestamp: r[1], actor: r[2], actorType: r[3], action: r[4],
+          resource: r[5], taskId: r[6], scopeUsed: r[7], result: r[8], detailsJson: r[9]
+        }));
+        return { toArray: () => mapped, one: () => mapped[0] || null, raw: () => mapped[0] || null };
       }
       return { toArray: () => rows, one: () => rows[0] || null, raw: () => rows[0] || null };
     }
@@ -794,6 +802,623 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
     await killSwitch.revokeDevice(deviceId, 'Revoked test');
     (gateway as any).sessionAuthority.delete(deviceId);
     assert.strictEqual((gateway as any).sessionFenceReason(deviceId, ws), 'Session fenced');
+  });
+
+  // B01: Immutable peer classification in runWatchdogStaleEviction (both A/B and B/A orders)
+  await test('B01: Immutable peer snapshot prevents A/B vs B/A order-dependent authority-missing leak across competing healthy peers', async () => {
+    const proofA = 'a'.repeat(64);
+    const proofB = 'b'.repeat(64);
+
+    for (const order of ['A_B', 'B_A'] as const) {
+      const { gateway, webSockets } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice(`B01Dev-${order}`, 'windows', ['local:read_file']);
+
+      // Two genuine competing healthy sessions from different processes
+      const wsA = new LifecycleMockWebSocket();
+      webSockets.push(wsA);
+      await gateway.webSocketMessage(wsA as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 1
+      }));
+
+      const wsB = new LifecycleMockWebSocket();
+      wsB.serializeAttachment({
+        ...wsA.deserializeAttachment(),
+        sessionId: `competing-b-${order}`,
+        reconnectProofHash: crypto.createHash('sha256').update(proofB, 'ascii').digest('hex'),
+        reconnectSequence: 1,
+        connectedAt: Date.now(),
+        lastHeartbeatAt: Date.now()
+      });
+      webSockets.push(wsB);
+
+      // Authority missing while both healthy competing sockets remain open
+      (gateway as any).sessionAuthority.delete(deviceId);
+      if (order === 'A_B') {
+        webSockets.splice(0, webSockets.length, wsA, wsB);
+      } else {
+        webSockets.splice(0, webSockets.length, wsB, wsA);
+      }
+
+      await (gateway as any).runWatchdogStaleEviction(Date.now());
+      assert.strictEqual(wsA.closed, true, `${order}: wsA must be closed`);
+      assert.strictEqual(wsB.closed, true, `${order}: wsB must be closed`);
+      assert.strictEqual(wsA.closeCode, 1008, `${order}: wsA code`);
+      assert.strictEqual(wsB.closeCode, 1008, `${order}: wsB code`);
+      assert.strictEqual(wsA.closeReason, 'Session fenced', `${order}: wsA must NOT receive authority missing`);
+      assert.strictEqual(wsB.closeReason, 'Session fenced', `${order}: wsB must NOT receive authority missing`);
+    }
+
+    // Preserve legitimate recovery for same-process newer sequence AND stale residual peer in BOTH [ws1, ws2] and [ws2, ws1] orders
+    for (const order of ['1_2', '2_1'] as const) {
+      const { gateway, webSockets } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice(`B01Resume-${order}`, 'windows', ['local:read_file']);
+
+      const ws1 = new LifecycleMockWebSocket();
+      webSockets.push(ws1);
+      await gateway.webSocketMessage(ws1 as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 1
+      }));
+      const ws2 = new LifecycleMockWebSocket();
+      webSockets.push(ws2);
+      await gateway.webSocketMessage(ws2 as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 2
+      }));
+      ws1.closed = false;
+      ws1.readyState = 1;
+      (gateway as any).sessionAuthority.delete(deviceId);
+      webSockets.splice(0, webSockets.length, ...(order === '1_2' ? [ws1, ws2] : [ws2, ws1]));
+
+      await (gateway as any).runWatchdogStaleEviction(Date.now());
+      assert.strictEqual(ws2.closeReason, 'Session fenced: authority missing', `${order}: higher seq must retain authority missing recovery`);
+      assert.strictEqual(ws1.closeReason, 'Session fenced', `${order}: superseded seq must be fenced`);
+    }
+
+    for (const order of ['stale_healthy', 'healthy_stale'] as const) {
+      const { gateway, webSockets } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice(`B01Stale-${order}`, 'windows', ['local:read_file']);
+
+      const staleWs = new LifecycleMockWebSocket();
+      webSockets.push(staleWs);
+      await gateway.webSocketMessage(staleWs as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofA, reconnectSequence: 1
+      }));
+      const staleAtt = staleWs.deserializeAttachment();
+      staleAtt.lastHeartbeatAt = Date.now() - HEARTBEAT_TTL_MS - 10_000;
+      staleWs.serializeAttachment(staleAtt);
+
+      const healthyWs = new LifecycleMockWebSocket();
+      webSockets.push(healthyWs);
+      await gateway.webSocketMessage(healthyWs as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true, reconnectProof: proofB, reconnectSequence: 1
+      }));
+      staleWs.closed = false;
+      staleWs.readyState = 1;
+      (gateway as any).sessionAuthority.delete(deviceId);
+      webSockets.splice(0, webSockets.length, ...(order === 'stale_healthy' ? [staleWs, healthyWs] : [healthyWs, staleWs]));
+
+      await (gateway as any).runWatchdogStaleEviction(Date.now());
+      assert.strictEqual(healthyWs.closeReason, 'Session fenced: authority missing', `${order}: healthy socket must ignore stale residual peer`);
+      assert.strictEqual(staleWs.closeReason, 'Session fenced', `${order}: stale socket must be fenced`);
+    }
+  });
+
+  // B02: Durable rollback failures fail closed, preserve evidence across DO re-init, and cover atomic recovery + serializeAttachment failure
+  await test('B02: Durable authority/reservation rollback failure & serializeAttachment failure fail closed across DO re-initialization', async () => {
+    // B02-1: Authority persist succeeds -> socket closes mid-persist -> rollback persist fails -> fail-closed across DO re-init (even when KV uncertainty write also fails)
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B02-AuthRollback', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const initialPersisted = createBarrier();
+      const releaseInitial = createBarrier();
+      let persistCount = 0;
+      setPutHook(async (k, v, origPut) => {
+        if (k === 'agent-session-authority-v1') {
+          persistCount++;
+          if (persistCount === 1) {
+            await origPut(k, v);
+            initialPersisted.resolve();
+            await releaseInitial.promise;
+            return;
+          }
+          throw new Error('Injected rollback authority put failure');
+        }
+        if (k === 'agent-durable-uncertainty-v1') {
+          throw new Error('Injected KV uncertainty write failure (tests SQLite audit fallback)');
+        }
+        return origPut(k, v);
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      await initialPersisted.promise;
+      ws.close(1006, 'Drop mid-persist');
+      const closePromise = gateway.webSocketClose(ws as any, 1006, 'Drop mid-persist');
+      releaseInitial.resolve();
+      await Promise.all([regPromise, closePromise]);
+      setPutHook(undefined);
+
+      assert.strictEqual(ws.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), false);
+      assert.strictEqual((gateway as any).getActiveSession(deviceId), undefined, 'Must not expose active session when durable state uncertain');
+      assert.throws(() => ((gateway as any).taskStore as TaskStore).claimTask(deviceId, ['local:read_file'], undefined, 'any'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+
+      // Recovery admission must deny fail-closed
+      const pfRes = await gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          previousInstanceId: 'a'.repeat(32),
+          newInstanceId: 'b'.repeat(32),
+          previousBootFingerprint: '1'.repeat(64),
+          currentBootFingerprint: '2'.repeat(64),
+          nonce: 'nonce-b02-auth-rollback'
+        })
+      }));
+      assert.strictEqual(pfRes.status, 409);
+      const pfBody = await pfRes.json() as any;
+      assert.strictEqual(pfBody.admitted, false);
+      assert.strictEqual(pfBody.reason, 'DURABLE_STATE_UNCERTAIN');
+
+      // New registration attempt must be denied fail-closed
+      const wsNext = (await acceptWsViaFetch(gateway)).ws!;
+      await gateway.webSocketMessage(wsNext as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(wsNext.closed, true);
+      assert.ok(wsNext.sentMessages.some(m => m.error?.includes('DURABLE_STATE_UNCERTAIN')));
+
+      // DO re-initialization must STILL fail closed via persisted SQLite/KV evidence
+      const restartedDO = new GatewayDurableObject(ctx, env);
+      await (restartedDO as any).ready;
+      assert.strictEqual((restartedDO as any).getActiveSession(deviceId), undefined);
+      assert.throws(() => ((restartedDO as any).taskStore as TaskStore).claimTask(deviceId, ['local:read_file'], undefined, 'any'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+      const pfAfterRestart = await restartedDO.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          previousInstanceId: 'a'.repeat(32),
+          newInstanceId: 'c'.repeat(32),
+          previousBootFingerprint: '1'.repeat(64),
+          currentBootFingerprint: '2'.repeat(64),
+          nonce: 'nonce-b02-after-restart'
+        })
+      }));
+      assert.strictEqual(pfAfterRestart.status, 409);
+      assert.strictEqual(((await pfAfterRestart.json()) as any).reason, 'DURABLE_STATE_UNCERTAIN');
+
+      // Explicit admin reconciliation restores clean state and survives DO re-initialization
+      const recRes = await restartedDO.fetch(new Request(`https://gw.test/admin/devices/${deviceId}/reconcile-durable-state`, {
+        method: 'POST',
+        headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operator: 'test-admin', evidence: 'Verified offline' })
+      }));
+      assert.strictEqual(recRes.status, 200);
+      const recoveredDO = new GatewayDurableObject(ctx, env);
+      await (recoveredDO as any).ready;
+      const wsClean = (await acceptWsViaFetch(recoveredDO)).ws!;
+      await recoveredDO.webSocketMessage(wsClean as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(wsClean.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), true);
+      assert.strictEqual(kv.get('agent-durable-uncertainty-v1')?.[deviceId], undefined);
+    }
+
+    // B02-2: Atomic recovery reservation + authority rollback failure
+    {
+      const { gateway, ctx, env, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B02-AtomicRollback', 'windows', ['local:read_file']);
+      const prevInst = '1'.repeat(32);
+      const newInst = '2'.repeat(32);
+      const prevBoot = '3'.repeat(64);
+      const curBoot = '4'.repeat(64);
+
+      const pfRes = await gateway.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          previousInstanceId: prevInst,
+          newInstanceId: newInst,
+          previousBootFingerprint: prevBoot,
+          currentBootFingerprint: curBoot,
+          nonce: 'nonce-b02-atomic-pf'
+        })
+      }));
+      assert.strictEqual(pfRes.status, 200);
+      const pf = await pfRes.json() as any;
+
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+      const initialAtomicPersisted = createBarrier();
+      const releaseAtomic = createBarrier();
+      let atomicCount = 0;
+      setPutHook(async (k, v, origPut) => {
+        if (k && typeof k === 'object' && 'agent-recovery-reservations-v1' in k && 'agent-session-authority-v1' in k) {
+          atomicCount++;
+          if (atomicCount === 1) {
+            await origPut(k, v);
+            initialAtomicPersisted.resolve();
+            await releaseAtomic.promise;
+            return;
+          }
+          throw new Error('Injected atomic recovery rollback failure');
+        }
+        return origPut(k, v);
+      });
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'],
+        supportsAttemptFencing: true,
+        recoveryTicket: pf.recoveryTicket, recoveryEpoch: pf.recoveryEpoch, recoveryNonce: pf.recoveryNonce,
+        previousInstanceId: prevInst, newInstanceId: newInst, previousBootFingerprint: prevBoot, currentBootFingerprint: curBoot
+      }));
+      await initialAtomicPersisted.promise;
+      ws.close(1006, 'Drop mid-atomic-persist');
+      const closePromise = gateway.webSocketClose(ws as any, 1006, 'Drop mid-atomic-persist');
+      releaseAtomic.resolve();
+      await Promise.all([regPromise, closePromise]);
+      setPutHook(undefined);
+
+      assert.ok(kv.get('agent-durable-uncertainty-v1')?.[deviceId], 'KV uncertainty marker must be persisted');
+      const restartedDO = new GatewayDurableObject(ctx, env);
+      await (restartedDO as any).ready;
+      const pfBlocked = await restartedDO.fetch(new Request('https://gw.test/api/agent/recovery/preflight', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          deviceId,
+          previousInstanceId: prevInst,
+          newInstanceId: '5'.repeat(32),
+          previousBootFingerprint: prevBoot,
+          currentBootFingerprint: curBoot,
+          nonce: 'nonce-b02-atomic-blocked'
+        })
+      }));
+      assert.strictEqual(pfBlocked.status, 409);
+      assert.strictEqual(((await pfBlocked.json()) as any).reason, 'DURABLE_STATE_UNCERTAIN');
+    }
+
+    // B02-3: serializeAttachment failure after persistence succeeds (A: clean rollback + DO re-init, B: rollback also fails -> fail-closed)
+    {
+      // Subcase A: serializeAttachment throws, rollback persist succeeds
+      const { gateway, ctx, env, kv } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B02-AttachClean', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+      ws.serializeAttachment = () => { throw new Error('Injected serializeAttachment failure'); };
+
+      await gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(ws.closed, true);
+      assert.strictEqual(ws.closeCode, 1011);
+      assert.ok(ws.sentMessages.some(m => m.error === 'RECOVERY_PERSISTENCE_FAILED'));
+      assert.strictEqual((gateway as any).sessionAuthority.has(deviceId), false);
+      assert.deepStrictEqual(kv.get('agent-session-authority-v1'), {});
+      assert.strictEqual((gateway as any).isDurableStateUncertain(deviceId), false);
+
+      // Re-init recovers clean state and allows registration
+      const woken = new GatewayDurableObject(ctx, env);
+      await (woken as any).ready;
+      const ws2 = (await acceptWsViaFetch(woken)).ws!;
+      await woken.webSocketMessage(ws2 as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(ws2.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), true);
+
+      // Subcase B: serializeAttachment throws AND rollback persist fails -> fail-closed
+      const d2 = auth.registerDevice('B02-AttachRollbackFail', 'windows', ['local:read_file']);
+      const wsFail = (await acceptWsViaFetch(woken)).ws!;
+      wsFail.serializeAttachment = () => { throw new Error('Injected serializeAttachment failure 2'); };
+      let authorityPuts = 0;
+      const origPut = ctx.storage.put;
+      ctx.storage.put = async (k: any, v?: any) => {
+        if (k === 'agent-session-authority-v1') {
+          authorityPuts++;
+          if (authorityPuts === 2) throw new Error('Injected rollback put failure after attach error');
+        }
+        return origPut(k, v);
+      };
+      await woken.webSocketMessage(wsFail as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId: d2.deviceId, token: d2.token, capabilities: ['local:read_file']
+      }));
+      ctx.storage.put = origPut;
+      assert.strictEqual(wsFail.closed, true);
+      assert.strictEqual(wsFail.closeCode, 1011);
+      assert.ok(wsFail.sentMessages.some(m => m.error?.includes('DURABLE_STATE_UNCERTAIN')));
+      assert.strictEqual((woken as any).isDurableStateUncertain(d2.deviceId), true);
+      assert.throws(() => ((woken as any).taskStore as TaskStore).claimTask(d2.deviceId, ['local:read_file'], undefined, 's'), /LOCAL_TASK_PERSISTENCE_UNAVAILABLE/);
+    }
+  });
+
+  // B03: In-flight registration 20s deadline covers async pre-checks (listTasks) and Authority Persist, avoids permanent pending sockets & alarm spin
+  await test('B03: Pending registration 20s deadline covers async listTasks and Authority Persist without permanent pending socket or alarm spin', async () => {
+    assert.strictEqual(MAX_PENDING_AGENT_SOCKETS, 64);
+
+    // B03-1: listTasks delayed past 20s deadline; watchdog fires mid-listTasks, closes pending socket, and does not spin alarm
+    {
+      const { gateway, kv } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B03-ListTasksDelay', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const listEntered = createBarrier();
+      const releaseList = createBarrier();
+      const storage = (gateway as any).storage;
+      const origListTasks = storage.listTasks.bind(storage);
+      storage.listTasks = async (filter?: any) => {
+        listEntered.resolve();
+        await releaseList.promise;
+        return origListTasks(filter);
+      };
+
+      const regPromise = gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      await listEntered.promise;
+
+      // Unregistered in-flight socket must have zero execution authority
+      const task = ((gateway as any).taskStore as TaskStore).createTask({
+        backend: 'local', capability: 'local:read_file', targetDeviceId: deviceId, payload: { path: 'x' }
+      });
+      const probeWs = ws;
+      const regEntry = (gateway as any).inFlightRegistrations.get(probeWs);
+      assert.ok(regEntry, 'inFlightRegistrations entry must exist during listTasks');
+
+      // Expire the 20s deadline while listTasks is still pending, then run alarm()
+      const expiredDeadline = Date.now() - 1;
+      regEntry.registrationDeadlineAt = expiredDeadline;
+      const att = ws.deserializeAttachment();
+      att.registrationDeadlineAt = expiredDeadline;
+      ws.serializeAttachment(att);
+
+      await gateway.alarm();
+      assert.strictEqual(ws.closed, true, 'Watchdog must evict expired in-flight pending socket');
+      assert.strictEqual(ws.closeCode, 1008);
+      assert.strictEqual(ws.closeReason, 'Registration timeout');
+      assert.strictEqual(kv.get('alarm'), undefined, 'Expired in-flight socket must not cause unlimited immediate alarm rearm');
+
+      releaseList.resolve();
+      await regPromise;
+      assert.strictEqual((gateway as any).sessionAuthority.has(deviceId), false);
+      assert.strictEqual(ws.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), false);
+      assert.strictEqual(((gateway as any).taskStore as TaskStore).getTask(task.taskId)?.status, 'queued');
+    }
+
+    // B03-2: listTasks itself finishes after deadline (without intermediate alarm) -> rejects registration without publishing session
+    {
+      const { gateway } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B03-PostListTasksExpired', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      const storage = (gateway as any).storage;
+      const origListTasks = storage.listTasks.bind(storage);
+      storage.listTasks = async (filter?: any) => {
+        const regEntry = (gateway as any).inFlightRegistrations.get(ws);
+        regEntry.registrationDeadlineAt = Date.now() - 5;
+        return origListTasks(filter);
+      };
+
+      await gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      assert.strictEqual(ws.closed, true);
+      assert.strictEqual(ws.closeCode, 1008);
+      assert.strictEqual(ws.closeReason, 'Registration timeout');
+      assert.strictEqual((gateway as any).sessionAuthority.has(deviceId), false);
+      assert.strictEqual(ws.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), false);
+    }
+
+    // B03-3: Authority Persist exceeds 20s deadline -> rolls back persisted authority cleanly via B02 & publishes no session
+    {
+      const { gateway, kv, setPutHook } = createLifecycleDO();
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B03-PersistTimeout', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+
+      let authorityPuts = 0;
+      setPutHook(async (k, v, origPut) => {
+        await origPut(k, v);
+        if (k === 'agent-session-authority-v1') {
+          authorityPuts++;
+          if (authorityPuts === 1) {
+            // Simulate persist taking past the 20s registration deadline
+            const regEntry = (gateway as any).inFlightRegistrations.get(ws);
+            regEntry.registrationDeadlineAt = Date.now() - 1;
+          }
+        }
+      });
+
+      await gateway.webSocketMessage(ws as any, JSON.stringify({
+        type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file']
+      }));
+      setPutHook(undefined);
+
+      assert.strictEqual(authorityPuts, 2, 'Initial persist + safe rollback persist must both execute');
+      assert.strictEqual(ws.closed, true);
+      assert.strictEqual(ws.closeCode, 1008);
+      assert.strictEqual(ws.closeReason, 'Registration timeout');
+      assert.strictEqual((gateway as any).sessionAuthority.has(deviceId), false);
+      assert.deepStrictEqual(kv.get('agent-session-authority-v1'), {});
+      assert.strictEqual(ws.sentMessages.some(m => m.type === 'AGENT_REGISTERED'), false);
+      assert.strictEqual((gateway as any).isDurableStateUncertain(deviceId), false);
+    }
+  });
+
+  // B04: Alarm cleanup fault tolerance, non-silent rearm fault propagation, and concurrent same-task earlier/equal dueAt updates
+  await test('B04: Alarm handles R2 cleanup exceptions, propagates rearm storage faults, and preserves same-task earlier/equal dueAt polls', async () => {
+    // B04-1: R2 cleanup throws -> watchdog & Kaggle poll still execute, alarm rearms with retention cooldown + watchdog, and alarm() rejects
+    {
+      const { gateway, kv, webSockets } = createLifecycleDO({ withR2: true });
+      await (gateway as any).ready;
+      const auth = (gateway as any).authManager as AuthManager;
+      const { deviceId, token } = auth.registerDevice('B04-CleanupFault', 'windows', ['local:read_file']);
+      const ws = (await acceptWsViaFetch(gateway)).ws!;
+      await gateway.webSocketMessage(ws as any, JSON.stringify({ type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'] }));
+      const att = ws.deserializeAttachment();
+      att.lastHeartbeatAt = Date.now() - HEARTBEAT_TTL_MS - 10_000;
+      ws.serializeAttachment(att);
+      (gateway as any).watchdogDueAt = Date.now() - 1;
+
+      await (gateway as any).storage.saveArtifactMetadata({
+        id: 'art-expired-fault',
+        taskId: 'task-finished',
+        name: 'exp.bin',
+        type: 'binary',
+        sizeBytes: 512 * 1024,
+        sha256: 'e'.repeat(64),
+        createdAt: Date.now() - 8 * 24 * 60 * 60 * 1000
+      });
+      // Inject exception from listPendingRetentionArtifacts (simulating R2 retention cleanup exception)
+      (gateway as any).storage.listPendingRetentionArtifacts = () => {
+        throw new Error('Injected R2 cleanup failure');
+      };
+      kv.delete('alarm');
+
+      await assert.rejects(gateway.alarm(), /Injected R2 cleanup failure/);
+      assert.strictEqual(ws.closed, true, 'Watchdog stale eviction must still execute when cleanup throws');
+      const rearmedAt = kv.get('alarm');
+      assert.ok(typeof rearmedAt === 'number' && rearmedAt >= Date.now() + 55_000, `R2 retention cooldown must be preserved (got delta=${rearmedAt - Date.now()}ms)`);
+      assert.strictEqual(webSockets.filter(s => !s.closed).length, 0);
+
+      // Healthy active session keeps 30s watchdog deadline even when cleanup throws
+      const healthyWs = (await acceptWsViaFetch(gateway)).ws!;
+      await gateway.webSocketMessage(healthyWs as any, JSON.stringify({ type: 'AGENT_REGISTER', deviceId, token, capabilities: ['local:read_file'] }));
+      await assert.rejects(gateway.alarm(), /Injected R2 cleanup failure/);
+      const rearmedWithWatchdog = kv.get('alarm');
+      assert.ok(typeof rearmedWithWatchdog === 'number' && rearmedWithWatchdog >= Date.now() + 25_000 && rearmedWithWatchdog <= Date.now() + 35_000,
+        `Watchdog deadline (~30s) must be preserved on cleanup failure (got delta=${rearmedWithWatchdog - Date.now()}ms)`);
+      assert.strictEqual(healthyWs.closed, false);
+    }
+
+    // B04-2: Alarm rearm storage fault is NOT silently ignored
+    {
+      const { gateway, ctx } = createLifecycleDO();
+      await (gateway as any).ready;
+      await (gateway as any).scheduleKagglePoll('task-b04-rearm', 'kernel-b04', 5000);
+      const origSetAlarm = ctx.storage.setAlarm;
+      ctx.storage.setAlarm = async () => {
+        throw new Error('Injected setAlarm storage fault');
+      };
+
+      await assert.rejects(gateway.alarm(), /Injected setAlarm storage fault/);
+      ctx.storage.setAlarm = origSetAlarm;
+      const logs = await (gateway as any).storage.getRecentAuditLogs(10);
+      assert.ok(logs.some((l: any) => l.action === 'ALARM_REARM_FAILED'), 'ALARM_REARM_FAILED must be audited');
+
+      // Dual fault: cleanup throws AND finally rearm fails -> throws combined ALARM_EXECUTION_AND_REARM_FAILED preserving both errors
+      (gateway as any).cleanupExpiredArtifacts = async () => { throw new Error('Dual cleanup boom'); };
+      ctx.storage.setAlarm = async () => { throw new Error('Dual setAlarm boom'); };
+      await assert.rejects(gateway.alarm(), /ALARM_EXECUTION_AND_REARM_FAILED:.*Dual cleanup boom.*Dual setAlarm boom.*rearm failed: Dual setAlarm boom/);
+      ctx.storage.setAlarm = origSetAlarm;
+    }
+
+    // B04-3: Same Kaggle task concurrently updated to an EARLIER dueAt while pollKaggleTask is in flight -> latest poll preserved
+    {
+      const { gateway, kv } = createLifecycleDO();
+      await (gateway as any).ready;
+      const baseNow = Date.now();
+      await (gateway as any).scheduleKagglePoll('task-same-earlier', 'kernel-v1', 2000);
+      const initialPolls = kv.get('devspace:kaggle-polls:v1');
+      initialPolls['task-same-earlier'].dueAt = baseNow - 500;
+      kv.set('devspace:kaggle-polls:v1', initialPolls);
+
+      const entered = createBarrier();
+      const release = createBarrier();
+      const kb = (gateway as any).kaggleBackend;
+      kb.pollKaggleTask = async (tid: string) => {
+        if (tid === 'task-same-earlier') {
+          entered.resolve();
+          await release.promise;
+        }
+        return false; // old run finished; without seq/token guard this would delete the concurrent update!
+      };
+
+      const alarmPromise = gateway.alarm();
+      await entered.promise;
+
+      // Concurrent update writes an EARLIER dueAt (baseNow - 1000 < originalDueAt baseNow - 500)
+      const OrigDateNow = Date.now;
+      try {
+        Date.now = () => baseNow - 2000;
+        await (gateway as any).scheduleKagglePoll('task-same-earlier', 'kernel-v2-earlier', 1000);
+      } finally {
+        Date.now = OrigDateNow;
+      }
+
+      release.resolve();
+      await alarmPromise;
+
+      const finalPolls = kv.get('devspace:kaggle-polls:v1') || {};
+      assert.ok(finalPolls['task-same-earlier'], 'Concurrently updated earlier poll must NOT be deleted by stale alarm outcome');
+      assert.strictEqual(finalPolls['task-same-earlier'].kernelSlug, 'kernel-v2-earlier');
+      assert.strictEqual(finalPolls['task-same-earlier'].dueAt, baseNow - 1000);
+    }
+
+    // B04-4: Same Kaggle task concurrently updated to the EXACT SAME dueAt while pollKaggleTask is in flight -> latest poll preserved
+    {
+      const { gateway, kv } = createLifecycleDO();
+      await (gateway as any).ready;
+      const fixedTs = Date.now();
+      await (gateway as any).scheduleKagglePoll('task-same-equal', 'kernel-eq-v1', 2000);
+      const initialPolls = kv.get('devspace:kaggle-polls:v1');
+      initialPolls['task-same-equal'].dueAt = fixedTs - 100;
+      kv.set('devspace:kaggle-polls:v1', initialPolls);
+
+      const entered = createBarrier();
+      const release = createBarrier();
+      const kb = (gateway as any).kaggleBackend;
+      kb.pollKaggleTask = async (tid: string) => {
+        if (tid === 'task-same-equal') {
+          entered.resolve();
+          await release.promise;
+        }
+        return true; // old run returns true (would overwrite dueAt with +15000ms if not guarded!)
+      };
+
+      const alarmPromise = gateway.alarm();
+      await entered.promise;
+
+      const OrigDateNow = Date.now;
+      try {
+        // Produces exact same dueAt = (fixedTs - 1100) + 1000 = fixedTs - 100
+        Date.now = () => fixedTs - 1100;
+        await (gateway as any).scheduleKagglePoll('task-same-equal', 'kernel-eq-v2', 1000);
+      } finally {
+        Date.now = OrigDateNow;
+      }
+
+      release.resolve();
+      await alarmPromise;
+
+      const finalPolls = kv.get('devspace:kaggle-polls:v1') || {};
+      assert.ok(finalPolls['task-same-equal']);
+      assert.strictEqual(finalPolls['task-same-equal'].kernelSlug, 'kernel-eq-v2');
+      assert.strictEqual(finalPolls['task-same-equal'].dueAt, fixedTs - 100, 'Equal dueAt concurrent update must NOT be overwritten by +15s poll outcome');
+    }
   });
 
   console.log(`Issue29 Watchdog Lifecycle Tests: ${passed} passed, ${failed} failed`);

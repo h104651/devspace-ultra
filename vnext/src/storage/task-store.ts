@@ -73,6 +73,7 @@ export class TaskStore {
   private storageAdapter?: IStorageAdapter;
   // Never resume local dispatch in a process that has lost durable state.
   private localPersistenceFailed = false;
+  private blockedDevices = new Set<string>();
   private inventoryPersistenceUnconfirmed = false;
   private taskWaiters: Map<string, Set<TaskWaitListener>> = new Map();
 
@@ -95,6 +96,20 @@ export class TaskStore {
   /** Fail closed after an unreadable or unconfirmed durable task state. */
   public blockLocalDispatch(): void {
     this.localPersistenceFailed = true;
+  }
+
+  /** Fail closed for a specific device whose durable authority/recovery state is uncertain. */
+  public blockDeviceLocalDispatch(deviceId: string): void {
+    if (deviceId) this.blockedDevices.add(deviceId);
+  }
+
+  /** Clear per-device dispatch block after explicit durable state reconciliation. */
+  public unblockDeviceLocalDispatch(deviceId: string): void {
+    if (deviceId) this.blockedDevices.delete(deviceId);
+  }
+
+  public isDeviceLocalDispatchBlocked(deviceId?: string): boolean {
+    return this.localPersistenceFailed || (!!deviceId && this.blockedDevices.has(deviceId));
   }
 
   public hydrate(tasks: DurableTask[]): void {
@@ -422,6 +437,9 @@ export class TaskStore {
         }
       | { kind: 'git_write' | 'git_network'; actorId: string }
   ): DurableTask<TPayload> {
+    if (options.backend === 'local' && options.targetDeviceId && this.isDeviceLocalDispatchBlocked(options.targetDeviceId.trim())) {
+      throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until durable state reconciliation.');
+    }
     if (options.backend === 'local' && options.targetDeviceId && this.getDeviceAdmission(options.targetDeviceId.trim()).closed) {
       throw new Error('DEVICE_ADMISSION_CLOSED: Device is draining; no new local task accepted.');
     }
@@ -622,7 +640,7 @@ export class TaskStore {
     supportsArtifactTransfer = false,
     supportsLargeArtifactTransfer = false
   ): DurableTask | undefined {
-    if (this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
+    if (this.isDeviceLocalDispatchBlocked(deviceId)) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
     if (this.getDeviceAdmission(deviceId).closed) return undefined;
     this.recoverStaleTasks();
 
@@ -680,7 +698,7 @@ export class TaskStore {
     if (!this.executionAdmissionMatches(task, sessionId, executionPolicyRevision)) return undefined;
     if (task.backend === 'local' && this.getDeviceAdmission(deviceId).closed) return undefined;
     if (task.backend === 'local' && (!task.targetDeviceId || task.targetDeviceId !== deviceId)) return undefined;
-    if (task.backend === 'local' && this.localPersistenceFailed) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
+    if (task.backend === 'local' && this.isDeviceLocalDispatchBlocked(deviceId)) throw new Error('LOCAL_TASK_PERSISTENCE_UNAVAILABLE: Local dispatch is blocked until reconciliation.');
 
     const now = Date.now();
     const attempt = this.createAttempt(task, deviceId, now);

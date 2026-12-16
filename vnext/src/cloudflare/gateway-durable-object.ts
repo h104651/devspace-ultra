@@ -93,6 +93,7 @@ export interface Env {
 
 const DEFAULT_PUBLIC_BASE_URL = 'https://devspace-ultra-gateway.abdul-hsu.workers.dev';
 const KAGGLE_POLLS_STORAGE_KEY = 'devspace:kaggle-polls:v1';
+const DURABLE_UNCERTAINTY_STORAGE_KEY = 'agent-durable-uncertainty-v1';
 const DEFAULT_KAGGLE_POLL_MS = 15000;
 const SWARM_EVENT_POLL_MS = 1500;
 const SWARM_CHECKPOINT_WAIT_MS = 25000;
@@ -101,9 +102,46 @@ interface PendingKagglePoll {
   taskId: string;
   kernelSlug: string;
   dueAt: number;
+  scheduleSeq?: number;
+  scheduleToken?: string;
 }
 
 type PendingKagglePolls = Record<string, PendingKagglePoll>;
+
+interface InFlightRegistrationEntry {
+  deviceId: string;
+  sessionId?: string;
+  closedDuringRegister: boolean;
+  timedOutDuringRegister: boolean;
+  timeoutLogged: boolean;
+  registrationDeadlineAt: number;
+}
+
+interface PeerSnapshotEntry {
+  readonly socket: any;
+  readonly isOpen: boolean;
+  readonly attachment: AgentSessionAttachment | PendingRegistrationAttachment | null;
+  readonly inFlight?: {
+    readonly deviceId: string;
+    readonly sessionId?: string;
+    readonly closedDuringRegister: boolean;
+    readonly timedOutDuringRegister: boolean;
+    readonly registrationDeadlineAt: number;
+  };
+}
+
+interface DurableStateUncertaintyRecord {
+  deviceId: string;
+  reason: string;
+  failedOperation: 'authority_rollback' | 'recovery_authority_atomic_rollback';
+  trigger: 'socket_closed_during_persist' | 'registration_timeout_during_persist' | 'attachment_serialize_failed';
+  persistedSessionId: string;
+  priorAuthority?: string;
+  hadConsumedReservation: boolean;
+  recoveryEpoch?: number;
+  error: string;
+  recordedAt: number;
+}
 
 export class GatewayDurableObject {
   private storage: CloudflareSqliteStorageAdapter;
@@ -129,10 +167,11 @@ export class GatewayDurableObject {
   // Durable authority is independent of residual WebSocket attachments.
   private sessionAuthority = new Map<string, string>();
   private recoveryReservations = new Map<string, DeviceRecoveryReservation>();
+  private uncertainDurableDevices = new Map<string, DurableStateUncertaintyRecord>();
   private deviceGates = new Map<string, Promise<void>>();
   private authorityPersistQueue: Promise<void> = Promise.resolve();
   private alarmQueue: Promise<void> = Promise.resolve();
-  private inFlightRegistrations = new Map<any, { deviceId: string; sessionId?: string; closedDuringRegister: boolean }>();
+  private inFlightRegistrations = new Map<any, InFlightRegistrationEntry>();
   private lastRetentionCleanupAt?: number;
   private cleanupInFlight?: Promise<number>;
   private readonly retentionDeletingArtifactIds = new Set<string>();
@@ -185,7 +224,11 @@ export class GatewayDurableObject {
       const pending = this.r2Storage.saveArtifactPayload(meta, bytes);
       if (typeof this.ctx.waitUntil === 'function') this.ctx.waitUntil(pending);
       await pending;
-      await this.rearmUnifiedAlarm().catch(() => {});
+      try {
+        await this.rearmUnifiedAlarm();
+      } catch (err: any) {
+        this.reportAlarmRearmFailure('persistArtifactPayload', err);
+      }
     };
     this.artifactStore = new ArtifactStore(undefined, 50 * 1024 * 1024, this.storage, persistArtifactPayload,
       (meta, bytes) => this.r2Storage.saveVerifiedArtifactPayload(meta, bytes));
@@ -248,7 +291,7 @@ export class GatewayDurableObject {
             socket: ws
           };
         }).filter((a: any) => {
-          if (a.deviceId === 'unknown' || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
+          if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
           if (a.socket.readyState !== undefined && a.socket.readyState !== 1) return false;
           if (this.killSwitch.isDeviceRevoked(a.deviceId) || this.authManager.getDevice(a.deviceId)?.status === 'revoked') return false;
           if (options?.healthyOnly && !isSessionHealthy(a, now)) return false;
@@ -350,6 +393,49 @@ export class GatewayDurableObject {
       }
       const deadline = await this.ctx.storage.get('agent-watchdog-deadline-v1');
       if (typeof deadline === 'number') this.watchdogDueAt = deadline;
+      const uncertainty = await this.ctx.storage.get(DURABLE_UNCERTAINTY_STORAGE_KEY);
+      if (uncertainty && typeof uncertainty === 'object') {
+        for (const [devId, rec] of Object.entries(uncertainty as Record<string, DurableStateUncertaintyRecord>)) {
+          if (devId && rec && typeof rec === 'object') {
+            this.uncertainDurableDevices.set(devId, rec);
+            this.taskStore.blockDeviceLocalDispatch(devId);
+          }
+        }
+      }
+      // Reconstruct any un-reconciled rollback failure logged to SQLite if KV write also failed during the fault.
+      try {
+        const latestSqlEvents = new Map<string, { timestamp: number; action: string; details?: any }>();
+        for (const ev of this.storage.listDurableUncertaintyEventsSync()) {
+          if (!ev.deviceId) continue;
+          const prev = latestSqlEvents.get(ev.deviceId);
+          if (!prev || ev.timestamp >= prev.timestamp) {
+            latestSqlEvents.set(ev.deviceId, ev);
+          }
+        }
+        for (const [devId, ev] of latestSqlEvents.entries()) {
+          if (ev.action === 'DURABLE_AUTHORITY_ROLLBACK_FAILED') {
+            if (!this.uncertainDurableDevices.has(devId)) {
+              const details = ev.details || {};
+              this.uncertainDurableDevices.set(devId, {
+                deviceId: devId,
+                reason: details.reason || 'Durable authority rollback failed prior to restart',
+                failedOperation: details.failedOperation || 'authority_rollback',
+                trigger: details.trigger || 'socket_closed_during_persist',
+                persistedSessionId: details.persistedSessionId || this.sessionAuthority.get(devId) || 'unknown',
+                priorAuthority: details.priorAuthority,
+                hadConsumedReservation: Boolean(details.hadConsumedReservation),
+                recoveryEpoch: details.recoveryEpoch,
+                error: details.error || 'Recorded in durable audit log',
+                recordedAt: ev.timestamp || Date.now()
+              });
+            }
+            this.taskStore.blockDeviceLocalDispatch(devId);
+          }
+        }
+      } catch (sqlErr) {
+        console.error('Failed to inspect SQLite durable uncertainty events; blocking local dispatch:', sqlErr);
+        this.taskStore.blockLocalDispatch();
+      }
     } catch (err) {
       console.error('Failed to hydrate durable session authority:', err);
       throw err;
@@ -357,7 +443,7 @@ export class GatewayDurableObject {
     try {
       await this.rearmKaggleAlarm();
     } catch (err) {
-      console.error('Failed to rearm durable Kaggle poll alarm:', err);
+      this.reportAlarmRearmFailure('initializeFromDurableStorage', err);
     }
   }
 
@@ -380,7 +466,15 @@ export class GatewayDurableObject {
     if (typeof this.ctx.storage?.put !== 'function' || typeof this.ctx.storage?.setAlarm !== 'function') return;
     await this.withAlarmQueue(async () => {
       const polls = await this.readPendingKagglePolls();
-      polls[taskId] = { taskId, kernelSlug, dueAt: Date.now() + Math.max(1000, delayMs) };
+      const prev = polls[taskId];
+      const nextSeq = (typeof prev?.scheduleSeq === 'number' && Number.isFinite(prev.scheduleSeq) ? prev.scheduleSeq : 0) + 1;
+      polls[taskId] = {
+        taskId,
+        kernelSlug,
+        dueAt: Date.now() + Math.max(1000, delayMs),
+        scheduleSeq: nextSeq,
+        scheduleToken: crypto.randomUUID()
+      };
       await this.writePendingKagglePolls(polls);
       await this.rearmUnifiedAlarmLocked(polls, { minRetentionDelayMs: 60_000 });
     });
@@ -445,6 +539,90 @@ export class GatewayDurableObject {
     await put(entries);
   }
 
+  private isDurableStateUncertain(deviceId?: string): boolean {
+    return !!deviceId && this.uncertainDurableDevices.has(deviceId);
+  }
+
+  private async persistDurableStateUncertainty(): Promise<void> {
+    const put = this.assertDurableStoragePut();
+    await put(DURABLE_UNCERTAINTY_STORAGE_KEY, Object.fromEntries(this.uncertainDurableDevices));
+  }
+
+  private async recordDurableRollbackFailure(record: DurableStateUncertaintyRecord): Promise<void> {
+    this.uncertainDurableDevices.set(record.deviceId, record);
+    this.activeSessions.delete(record.deviceId);
+    this.taskStore.blockDeviceLocalDispatch(record.deviceId);
+    console.error(`[DO] Durable rollback failed for ${record.deviceId}; failing closed:`, record.error);
+    this.auditLogger.log({
+      actor: record.deviceId,
+      actorType: 'device',
+      action: 'DURABLE_AUTHORITY_ROLLBACK_FAILED',
+      result: 'ERROR',
+      details: record
+    });
+    try {
+      await this.persistDurableStateUncertainty();
+    } catch (err: any) {
+      console.error(`[DO] Failed persisting durable uncertainty marker for ${record.deviceId}:`, err?.message || String(err));
+    }
+  }
+
+  private async rollbackAuthorityAfterPersist(params: {
+    deviceId: string;
+    persistedSessionId: string;
+    priorAuthority: string | undefined;
+    consumedReservation: DeviceRecoveryReservation | undefined;
+    priorReservation: DeviceRecoveryReservation | undefined;
+    trigger: DurableStateUncertaintyRecord['trigger'];
+  }): Promise<{ rolledBack: boolean; error?: unknown }> {
+    const { deviceId, persistedSessionId, priorAuthority, consumedReservation, priorReservation, trigger } = params;
+    if (priorAuthority !== undefined) this.sessionAuthority.set(deviceId, priorAuthority);
+    else this.sessionAuthority.delete(deviceId);
+    if (consumedReservation) {
+      if (priorReservation) this.recoveryReservations.set(deviceId, priorReservation);
+      else this.recoveryReservations.delete(deviceId);
+    }
+    try {
+      if (consumedReservation) {
+        await this.persistRecoveryAndSessionAuthorityAtomic();
+      } else {
+        await this.persistSessionAuthority();
+      }
+      return { rolledBack: true };
+    } catch (rollbackErr: any) {
+      // Keep in-memory state aligned with the last durably persisted values rather than treating failed rollback as success.
+      this.sessionAuthority.set(deviceId, persistedSessionId);
+      if (consumedReservation) {
+        this.recoveryReservations.set(deviceId, consumedReservation);
+      }
+      await this.recordDurableRollbackFailure({
+        deviceId,
+        reason: 'Durable authority rollback failed after persistence',
+        failedOperation: consumedReservation ? 'recovery_authority_atomic_rollback' : 'authority_rollback',
+        trigger,
+        persistedSessionId,
+        priorAuthority,
+        hadConsumedReservation: !!consumedReservation,
+        recoveryEpoch: consumedReservation?.recoveryEpoch,
+        error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+        recordedAt: Date.now()
+      });
+      return { rolledBack: false, error: rollbackErr };
+    }
+  }
+
+  private reportAlarmRearmFailure(source: string, err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`[DO] Alarm rearm failed (${source}):`, message);
+    this.auditLogger.log({
+      actor: 'system',
+      actorType: 'system',
+      action: 'ALARM_REARM_FAILED',
+      result: 'ERROR',
+      details: { source, error: message }
+    });
+  }
+
   private async withDeviceGate<T>(deviceId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.deviceGates.get(deviceId) || Promise.resolve();
     let release!: () => void;
@@ -500,6 +678,7 @@ export class GatewayDurableObject {
           this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
   }
   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
+    if (this.isDurableStateUncertain(deviceId)) return undefined;
     const authoritativeId = this.sessionAuthority.get(deviceId);
     if (!authoritativeId) return undefined;
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
@@ -529,6 +708,9 @@ export class GatewayDurableObject {
     let hasWatchdogTarget = false;
     let earliestPendingDeadline: number | undefined;
     for (const ws of sockets) {
+      if ((ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) continue;
+      const inFlight = this.inFlightRegistrations.get(ws);
+      if (inFlight && (inFlight.closedDuringRegister || inFlight.timedOutDuringRegister)) continue;
       const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
       if (isPendingRegistrationAttachment(att)) {
         earliestPendingDeadline = earliestPendingDeadline === undefined
@@ -576,18 +758,61 @@ export class GatewayDurableObject {
     await this.ctx.storage.setAlarm(Math.max(Date.now(), earliest));
   }
 
-  private sessionFenceReason(deviceId: string | undefined, socket: any, now = Date.now(), peersOverride?: any[]): string {
+  private freezeAttachmentSnapshot(raw: any): AgentSessionAttachment | PendingRegistrationAttachment | null {
+    if (!raw || typeof raw !== 'object') return null;
+    const cloned = structuredClone(raw);
+    if (Array.isArray((cloned as any).capabilities)) {
+      Object.freeze((cloned as any).capabilities);
+    }
+    return Object.freeze(cloned);
+  }
+
+  private snapshotPeer(ws: any): PeerSnapshotEntry {
+    const isOpen = (ws?.readyState === undefined || ws.readyState === 1) && !(ws as any)?.closed;
+    const rawAtt = typeof ws?.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null;
+    const inFlight = this.inFlightRegistrations.get(ws);
+    return Object.freeze({
+      socket: ws,
+      isOpen,
+      attachment: this.freezeAttachmentSnapshot(rawAtt),
+      ...(inFlight ? {
+        inFlight: Object.freeze({
+          deviceId: inFlight.deviceId,
+          sessionId: inFlight.sessionId,
+          closedDuringRegister: inFlight.closedDuringRegister,
+          timedOutDuringRegister: inFlight.timedOutDuringRegister,
+          registrationDeadlineAt: inFlight.registrationDeadlineAt
+        })
+      } : {})
+    });
+  }
+
+  private sessionFenceReason(
+    deviceId: string | undefined,
+    socket: any,
+    now = Date.now(),
+    peersOverride?: readonly (PeerSnapshotEntry | any)[],
+    socketAttOverride?: AgentSessionAttachment | PendingRegistrationAttachment | null
+  ): string {
     // Missing authority is recoverable only with no competing active/unrelated registered socket.
-    if (!deviceId || this.sessionAuthority.has(deviceId) || this.killSwitch.isDeviceRevoked(deviceId) || this.authManager.getDevice(deviceId)?.status === 'revoked') return 'Session fenced';
-    const socketAtt = (typeof socket?.deserializeAttachment === 'function' ? socket.deserializeAttachment() : null) as AgentSessionAttachment | null;
+    if (!deviceId || this.isDurableStateUncertain(deviceId) || this.sessionAuthority.has(deviceId) || this.killSwitch.isDeviceRevoked(deviceId) || this.authManager.getDevice(deviceId)?.status === 'revoked') return 'Session fenced';
+    const peersRaw = peersOverride || (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []);
+    const peers: PeerSnapshotEntry[] = peersRaw.map((peer: any) =>
+      (peer && typeof peer === 'object' && 'isOpen' in peer && 'attachment' in peer && 'socket' in peer)
+        ? peer as PeerSnapshotEntry
+        : this.snapshotPeer(peer)
+    );
+    const selfSnapshot = peers.find(p => p.socket === socket);
+    const socketAtt = (socketAttOverride !== undefined
+      ? socketAttOverride
+      : (selfSnapshot ? selfSnapshot.attachment : (typeof socket?.deserializeAttachment === 'function' ? socket.deserializeAttachment() : null))) as AgentSessionAttachment | null;
     if (!socketAtt || socketAtt.deviceId !== deviceId || !socketAtt.sessionId || !isSessionHealthy(socketAtt, now, HEARTBEAT_TTL_MS)) {
       return 'Session fenced';
     }
-    const peers = peersOverride || (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []);
-    const competing = peers.some((peer: any) => {
-      if (peer === socket) return false;
-      if ((peer.readyState !== undefined && peer.readyState !== 1) || (peer as any).closed === true) return false;
-      const att = peer.deserializeAttachment?.() as AgentSessionAttachment | null;
+    const competing = peers.some((peerEntry) => {
+      if (peerEntry.socket === socket) return false;
+      if (!peerEntry.isOpen) return false;
+      const att = peerEntry.attachment as AgentSessionAttachment | null;
       if (!att || att.deviceId !== deviceId || !att.sessionId) return false;
       // Only a live peer (or a peer not provably superseded by the same process identity/sequence) is competing.
       if (!isSessionHealthy(att, now, HEARTBEAT_TTL_MS)) return false;
@@ -600,8 +825,13 @@ export class GatewayDurableObject {
   private hasDuePendingRegistrationSocket(now = Date.now()): boolean {
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
     for (const ws of sockets) {
+      if ((ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) continue;
+      const inFlight = this.inFlightRegistrations.get(ws);
+      if (inFlight && (inFlight.closedDuringRegister || inFlight.timedOutDuringRegister)) continue;
       const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null);
-      if (isPendingRegistrationAttachment(att) && now >= att.registrationDeadlineAt) {
+      if (isPendingRegistrationAttachment(att)) {
+        if (now >= att.registrationDeadlineAt) return true;
+      } else if (inFlight && now >= inFlight.registrationDeadlineAt) {
         return true;
       }
     }
@@ -610,40 +840,122 @@ export class GatewayDurableObject {
 
   private async runWatchdogStaleEviction(now = Date.now()): Promise<void> {
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
-    const peersSnapshot = [...sockets];
-    for (const ws of sockets) {
-      const inFlight = this.inFlightRegistrations.get(ws);
-      if (inFlight && !inFlight.closedDuringRegister && (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+    const peersSnapshot: readonly PeerSnapshotEntry[] = Object.freeze(sockets.map(ws => this.snapshotPeer(ws)));
+
+    type WatchdogAction =
+      | { kind: 'pending_timeout'; entry: PeerSnapshotEntry; acceptedAt?: number; registrationDeadlineAt: number }
+      | { kind: 'fence'; entry: PeerSnapshotEntry; sessionAtt: AgentSessionAttachment | null; reason: string }
+      | { kind: 'stale_or_revoked'; entry: PeerSnapshotEntry; sessionAtt: AgentSessionAttachment };
+
+    const actions: WatchdogAction[] = [];
+
+    // Phase 1: Complete all fencing and timeout classifications against the immutable snapshot before closing any socket.
+    for (const entry of peersSnapshot) {
+      if (
+        entry.inFlight &&
+        !entry.inFlight.closedDuringRegister &&
+        !entry.inFlight.timedOutDuringRegister &&
+        entry.isOpen &&
+        now < entry.inFlight.registrationDeadlineAt
+      ) {
         continue;
       }
-      const att = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
-      if (isPendingRegistrationAttachment(att)) {
-        if (now < att.registrationDeadlineAt) {
+      if (isPendingRegistrationAttachment(entry.attachment)) {
+        if (now < entry.attachment.registrationDeadlineAt) {
           continue;
         }
-        try { ws.close(1008, 'Registration timeout'); } catch {}
-        this.auditLogger.log({
-          actor: 'unknown',
-          actorType: 'device',
-          action: 'PENDING_REGISTRATION_TIMEOUT',
-          result: 'DENY',
-          details: { acceptedAt: att.acceptedAt, registrationDeadlineAt: att.registrationDeadlineAt, source: 'watchdog' }
+        actions.push({
+          kind: 'pending_timeout',
+          entry,
+          acceptedAt: entry.attachment.acceptedAt,
+          registrationDeadlineAt: entry.attachment.registrationDeadlineAt
         });
         continue;
       }
-      const sessionAtt = att as AgentSessionAttachment | null;
+      if (entry.inFlight && entry.isOpen && now >= entry.inFlight.registrationDeadlineAt &&
+          (!entry.attachment || !('sessionId' in entry.attachment) || !entry.attachment.sessionId)) {
+        actions.push({
+          kind: 'pending_timeout',
+          entry,
+          registrationDeadlineAt: entry.inFlight.registrationDeadlineAt
+        });
+        continue;
+      }
+      const sessionAtt = entry.attachment as AgentSessionAttachment | null;
       if (!sessionAtt || !sessionAtt.deviceId || !sessionAtt.sessionId || this.sessionAuthority.get(sessionAtt.deviceId) !== sessionAtt.sessionId) {
-        const reason = sessionAtt?.sessionId ? this.sessionFenceReason(sessionAtt.deviceId, ws, now, peersSnapshot) : 'Session fenced';
-        try { ws.close(1008, reason); } catch {}
-        this.auditLogger.log({ actor: sessionAtt?.deviceId || 'unknown', actorType: 'device', action: 'SESSION_FENCED_REJECT', result: 'DENY', details: { reason, source: 'watchdog' } });
+        const reason = sessionAtt?.sessionId
+          ? this.sessionFenceReason(sessionAtt.deviceId, entry.socket, now, peersSnapshot, sessionAtt)
+          : 'Session fenced';
+        actions.push({ kind: 'fence', entry, sessionAtt, reason });
         continue;
       }
       if (!isSessionHealthy(sessionAtt, now, HEARTBEAT_TTL_MS) || this.killSwitch.isDeviceRevoked(sessionAtt.deviceId) || this.authManager.getDevice(sessionAtt.deviceId)?.status === 'revoked') {
-        // Invalidate the authority before asking the transport to close.
-        const disconnected = await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Heartbeat timeout or revoked session', now);
-        if (disconnected) {
-          try { ws.close(1000, 'Heartbeat timeout'); } catch {}
+        actions.push({ kind: 'stale_or_revoked', entry, sessionAtt });
+      }
+    }
+
+    // Phase 2: Re-verify live safety conditions before executing each close/disconnect action.
+    for (const action of actions) {
+      const ws = action.entry.socket;
+      const isLiveOpen = (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed;
+      if (!isLiveOpen) continue;
+
+      if (action.kind === 'pending_timeout') {
+        const liveAtt = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null);
+        const liveInFlight = this.inFlightRegistrations.get(ws);
+        if (liveAtt && 'sessionId' in liveAtt && (liveAtt as any).sessionId &&
+            this.sessionAuthority.get((liveAtt as any).deviceId) === (liveAtt as any).sessionId) {
+          continue;
         }
+        if (liveInFlight && !liveInFlight.closedDuringRegister && !liveInFlight.timedOutDuringRegister &&
+            Date.now() < liveInFlight.registrationDeadlineAt) {
+          continue;
+        }
+        if (liveInFlight) {
+          liveInFlight.timedOutDuringRegister = true;
+          liveInFlight.closedDuringRegister = true;
+          liveInFlight.timeoutLogged = true;
+        }
+        try { ws.close(1008, 'Registration timeout'); } catch {}
+        this.auditLogger.log({
+          actor: liveInFlight?.deviceId || 'unknown',
+          actorType: 'device',
+          action: 'PENDING_REGISTRATION_TIMEOUT',
+          result: 'DENY',
+          details: {
+            ...(action.acceptedAt !== undefined ? { acceptedAt: action.acceptedAt } : {}),
+            registrationDeadlineAt: action.registrationDeadlineAt,
+            source: 'watchdog'
+          }
+        });
+        continue;
+      }
+
+      if (action.kind === 'fence') {
+        const liveAtt = (typeof (ws as any).deserializeAttachment === 'function' ? (ws as any).deserializeAttachment() : null) as AgentSessionAttachment | null;
+        if (liveAtt?.deviceId && liveAtt.sessionId &&
+            !this.isDurableStateUncertain(liveAtt.deviceId) &&
+            this.sessionAuthority.get(liveAtt.deviceId) === liveAtt.sessionId &&
+            isSessionHealthy(liveAtt, Date.now(), HEARTBEAT_TTL_MS) &&
+            !this.killSwitch.isDeviceRevoked(liveAtt.deviceId) &&
+            this.authManager.getDevice(liveAtt.deviceId)?.status !== 'revoked') {
+          continue;
+        }
+        try { ws.close(1008, action.reason); } catch {}
+        this.auditLogger.log({
+          actor: action.sessionAtt?.deviceId || 'unknown',
+          actorType: 'device',
+          action: 'SESSION_FENCED_REJECT',
+          result: 'DENY',
+          details: { reason: action.reason, source: 'watchdog' }
+        });
+        continue;
+      }
+
+      // stale_or_revoked: Invalidate authority under device gate before asking transport to close.
+      const disconnected = await this.handleSocketDisconnect(ws, 'ERROR', 1006, 'Heartbeat timeout or revoked session', now);
+      if (disconnected) {
+        try { ws.close(1000, 'Heartbeat timeout'); } catch {}
       }
     }
   }
@@ -727,9 +1039,28 @@ export class GatewayDurableObject {
   async alarm(): Promise<void> {
     await this.ready;
     const now = Date.now();
-    await this.cleanupExpiredArtifacts(now);
     let rearmed = false;
+    let primaryError: unknown;
+    let cleanupError: unknown;
     try {
+      try {
+        await this.cleanupExpiredArtifacts(now);
+      } catch (err) {
+        cleanupError = err;
+        if (this.env.ARTIFACTS_R2 && (this.lastRetentionCleanupAt === undefined || this.lastRetentionCleanupAt < now)) {
+          this.lastRetentionCleanupAt = now;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('[DO] cleanupExpiredArtifacts failed during alarm:', message);
+        this.auditLogger.log({
+          actor: 'system',
+          actorType: 'system',
+          action: 'ALARM_CLEANUP_FAILED',
+          result: 'ERROR',
+          details: { error: message }
+        });
+      }
+
       if ((this.watchdogDueAt !== undefined && this.watchdogDueAt <= now) || this.hasDuePendingRegistrationSocket(now)) {
         await this.runWatchdogStaleEviction(now);
         this.watchdogDueAt = undefined;
@@ -737,7 +1068,14 @@ export class GatewayDurableObject {
 
       const initialPolls = await this.readPendingKagglePolls();
       const due = Object.values(initialPolls).filter(item => item.dueAt <= now + 250);
-      const pollOutcomes = new Map<string, { originalDueAt: number; stillRunning: boolean; nextDueAt?: number }>();
+      const pollOutcomes = new Map<string, {
+        originalDueAt: number;
+        originalKernelSlug: string;
+        originalScheduleSeq?: number;
+        originalScheduleToken?: string;
+        stillRunning: boolean;
+        nextDueAt?: number;
+      }>();
 
       for (const item of due) {
         try {
@@ -745,16 +1083,28 @@ export class GatewayDurableObject {
           if (stillRunning) {
             pollOutcomes.set(item.taskId, {
               originalDueAt: item.dueAt,
+              originalKernelSlug: item.kernelSlug,
+              originalScheduleSeq: item.scheduleSeq,
+              originalScheduleToken: item.scheduleToken,
               stillRunning: true,
               nextDueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS
             });
           } else {
-            pollOutcomes.set(item.taskId, { originalDueAt: item.dueAt, stillRunning: false });
+            pollOutcomes.set(item.taskId, {
+              originalDueAt: item.dueAt,
+              originalKernelSlug: item.kernelSlug,
+              originalScheduleSeq: item.scheduleSeq,
+              originalScheduleToken: item.scheduleToken,
+              stillRunning: false
+            });
           }
         } catch (err: any) {
           console.error(`Durable Kaggle poll failed for ${item.taskId}:`, err?.message || String(err));
           pollOutcomes.set(item.taskId, {
             originalDueAt: item.dueAt,
+            originalKernelSlug: item.kernelSlug,
+            originalScheduleSeq: item.scheduleSeq,
+            originalScheduleToken: item.scheduleToken,
             stillRunning: true,
             nextDueAt: Date.now() + DEFAULT_KAGGLE_POLL_MS
           });
@@ -765,14 +1115,24 @@ export class GatewayDurableObject {
         const latestPolls = await this.readPendingKagglePolls();
         for (const [taskId, outcome] of pollOutcomes.entries()) {
           const currentEntry = latestPolls[taskId];
-          // Preserve any concurrent scheduleKagglePoll update that wrote a newer dueAt while polling ran.
-          if (currentEntry && currentEntry.dueAt > outcome.originalDueAt) {
+          if (!currentEntry) {
+            continue;
+          }
+          // Preserve any concurrent scheduleKagglePoll update (later, equal, or earlier dueAt).
+          const concurrentlyUpdated =
+            currentEntry.dueAt !== outcome.originalDueAt ||
+            currentEntry.kernelSlug !== outcome.originalKernelSlug ||
+            currentEntry.scheduleSeq !== outcome.originalScheduleSeq ||
+            currentEntry.scheduleToken !== outcome.originalScheduleToken;
+          if (concurrentlyUpdated) {
             continue;
           }
           if (outcome.stillRunning && outcome.nextDueAt !== undefined) {
             latestPolls[taskId] = {
-              ...(currentEntry || initialPolls[taskId]),
-              dueAt: outcome.nextDueAt
+              ...currentEntry,
+              dueAt: outcome.nextDueAt,
+              scheduleSeq: (typeof currentEntry.scheduleSeq === 'number' ? currentEntry.scheduleSeq : 0) + 1,
+              scheduleToken: crypto.randomUUID()
             };
           } else {
             delete latestPolls[taskId];
@@ -782,9 +1142,32 @@ export class GatewayDurableObject {
         await this.rearmUnifiedAlarmLocked(latestPolls, { minRetentionDelayMs: 60_000 });
         rearmed = true;
       });
+
+      if (cleanupError) {
+        throw cleanupError;
+      }
+    } catch (err) {
+      if (cleanupError && err !== cleanupError) {
+        const cMsg = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+        const eMsg = err instanceof Error ? err.message : String(err);
+        primaryError = new Error(`${cMsg}; ${eMsg}`);
+        throw primaryError;
+      }
+      primaryError = err;
+      throw err;
     } finally {
       if (!rearmed) {
-        await this.rearmUnifiedAlarm(undefined, { minRetentionDelayMs: 60_000 }).catch(() => {});
+        try {
+          await this.rearmUnifiedAlarm(undefined, { minRetentionDelayMs: 60_000 });
+        } catch (rearmErr: any) {
+          this.reportAlarmRearmFailure('alarm.finally', rearmErr);
+          if (!primaryError) {
+            throw rearmErr;
+          }
+          const primaryMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
+          const rearmMsg = rearmErr instanceof Error ? rearmErr.message : String(rearmErr);
+          throw new Error(`ALARM_EXECUTION_AND_REARM_FAILED: ${primaryMsg}; rearm failed: ${rearmMsg}`);
+        }
       }
     }
   }
@@ -1026,14 +1409,23 @@ export class GatewayDurableObject {
         let activePending = 0;
         for (const s of existingSockets) {
           const att = (typeof (s as any).deserializeAttachment === 'function' ? (s as any).deserializeAttachment() : null) as (AgentSessionAttachment | PendingRegistrationAttachment | null);
+          const inFlight = this.inFlightRegistrations.get(s);
           if (isPendingRegistrationAttachment(att)) {
             if (now >= att.registrationDeadlineAt) {
+              if (inFlight) {
+                inFlight.timedOutDuringRegister = true;
+                inFlight.closedDuringRegister = true;
+              }
               try { s.close(1008, 'Registration timeout'); } catch {}
             } else {
               activePending++;
             }
           } else if (!att || !('sessionId' in att) || !att.sessionId) {
-            if (!this.inFlightRegistrations.has(s)) {
+            if (inFlight && now >= inFlight.registrationDeadlineAt) {
+              inFlight.timedOutDuringRegister = true;
+              inFlight.closedDuringRegister = true;
+              try { s.close(1008, 'Registration timeout'); } catch {}
+            } else if (!inFlight) {
               activePending++;
             }
           }
@@ -1217,6 +1609,7 @@ export class GatewayDurableObject {
             const session = this.getActiveSession(id);
             return !!session && isSessionHealthy(session) && !this.killSwitch.isDeviceRevoked(id) && this.authManager.getDevice(id)?.status !== 'revoked';
           }).length,
+          uncertainDurableDevices: Array.from(this.uncertainDurableDevices.values()),
           killSwitch: this.killSwitch.getState().globalEmergencyStop ? 'EMERGENCY_STOP' : 'ACTIVE'
         });
       }
@@ -1372,6 +1765,64 @@ export class GatewayDurableObject {
           }
         }
         return Response.json({ ok: true, deviceId: targetId, status: 'revoked' });
+      }
+
+      if ((url.pathname.startsWith('/admin/devices/') || url.pathname.startsWith('/api/admin/devices/')) &&
+          url.pathname.endsWith('/reconcile-durable-state') && request.method === 'POST') {
+        const adminAuthError = this.authenticateAdmin(request);
+        if (adminAuthError) return adminAuthError;
+        const prefix = url.pathname.startsWith('/api/admin/devices/') ? '/api/admin/devices/' : '/admin/devices/';
+        const targetId = decodeURIComponent(url.pathname.slice(prefix.length, -'/reconcile-durable-state'.length));
+        if (!targetId) {
+          return Response.json({ ok: false, error: 'DEVICE_ID_REQUIRED' }, { status: 400 });
+        }
+        let body: any = {};
+        try { body = await request.json(); } catch {}
+        const operator = typeof body?.operator === 'string' && body.operator.trim() ? body.operator.trim() : 'admin';
+        const evidence = typeof body?.evidence === 'string' && body.evidence.trim() ? body.evidence.trim() : 'Manual reconciliation';
+        return await this.withDeviceGate(targetId, async () => {
+          const liveSockets = (this.ctx.getWebSockets ? this.ctx.getWebSockets() : []).filter((s: any) => {
+            const att = typeof s.deserializeAttachment === 'function' ? s.deserializeAttachment() : null;
+            return att?.deviceId === targetId && (s.readyState === undefined || s.readyState === 1) && !(s as any).closed;
+          });
+          for (const ws of liveSockets) {
+            try { ws.close(1008, 'Durable state reconciled'); } catch {}
+          }
+          await this.withAuthorityPersistLock(async () => {
+            const prevAuth = this.sessionAuthority.get(targetId);
+            const prevRes = this.recoveryReservations.get(targetId);
+            const prevUncertainty = this.uncertainDurableDevices.get(targetId);
+            this.sessionAuthority.delete(targetId);
+            this.activeSessions.delete(targetId);
+            if (prevRes?.status === 'consumed_pending_commit') {
+              this.recoveryReservations.delete(targetId);
+            }
+            try {
+              await this.persistRecoveryAndSessionAuthorityAtomic();
+            } catch (err) {
+              if (prevAuth !== undefined) this.sessionAuthority.set(targetId, prevAuth);
+              if (prevRes) this.recoveryReservations.set(targetId, prevRes);
+              throw err;
+            }
+            this.uncertainDurableDevices.delete(targetId);
+            try {
+              await this.persistDurableStateUncertainty();
+            } catch (err) {
+              if (prevUncertainty) this.uncertainDurableDevices.set(targetId, prevUncertainty);
+              throw err;
+            }
+          });
+          this.taskStore.unblockDeviceLocalDispatch(targetId);
+          this.auditLogger.log({
+            actor: targetId,
+            actorType: 'admin',
+            action: 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY',
+            resource: targetId,
+            result: 'SUCCESS',
+            details: { operator, evidence }
+          });
+          return Response.json({ ok: true, deviceId: targetId, reconciled: true });
+        });
       }
 
       if ((url.pathname === '/admin/tasks' || url.pathname === '/api/admin/tasks' || url.pathname === '/admin/tasks/inventory' || url.pathname === '/api/admin/tasks/inventory') && request.method === 'GET') {
@@ -1586,6 +2037,16 @@ export class GatewayDurableObject {
         }
 
         return await this.withDeviceGate(authoritativeDeviceId, async () => {
+          if (this.isDurableStateUncertain(authoritativeDeviceId)) {
+            return Response.json(
+              {
+                admitted: false,
+                reason: 'DURABLE_STATE_UNCERTAIN',
+                error: 'DURABLE_STATE_UNCERTAIN: Durable authority or recovery reservation state is uncertain; manual reconciliation required'
+              },
+              { status: 409, headers: { ...this.corsHeaders(), 'Cache-Control': 'no-store' } }
+            );
+          }
           const ks = this.killSwitch.getState();
           if (ks.globalEmergencyStop || ks.disableLocalAgentExecution || this.killSwitch.isDeviceRevoked(authoritativeDeviceId) ||
               this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
@@ -1914,6 +2375,14 @@ export class GatewayDurableObject {
 
         const authoritativeDeviceId = val.payload.subjectId;
         await this.withDeviceGate(authoritativeDeviceId, async () => {
+          if (this.isDurableStateUncertain(authoritativeDeviceId)) {
+            ws.send(JSON.stringify({
+              type: 'ERROR',
+              error: 'DURABLE_STATE_UNCERTAIN: Durable authority or recovery reservation state is uncertain; manual reconciliation required'
+            }));
+            ws.close(1008, 'Durable state uncertain');
+            return;
+          }
           if (this.killSwitch.isDeviceRevoked(authoritativeDeviceId) || this.authManager.getDevice(authoritativeDeviceId)?.status === 'revoked') {
             ws.send(JSON.stringify({
               type: 'ERROR',
@@ -1953,6 +2422,13 @@ export class GatewayDurableObject {
           if (priorAttachment && 'sessionId' in priorAttachment && priorAttachment.sessionId) { ws.close(1008, 'Already registered'); return; }
           if (isPendingRegistrationAttachment(priorAttachment) && Date.now() >= priorAttachment.registrationDeadlineAt) {
             ws.close(1008, 'Registration timeout');
+            this.auditLogger.log({
+              actor: authoritativeDeviceId,
+              actorType: 'device',
+              action: 'PENDING_REGISTRATION_TIMEOUT',
+              result: 'DENY',
+              details: { acceptedAt: priorAttachment.acceptedAt, registrationDeadlineAt: priorAttachment.registrationDeadlineAt, source: 'agent_register' }
+            });
             return;
           }
           if ((ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
@@ -1962,9 +2438,15 @@ export class GatewayDurableObject {
           try { reconnectIdentity = parseReconnectIdentity(msg); }
           catch { ws.close(1008, 'Invalid reconnect identity'); return; }
 
-          const regEntry: { deviceId: string; sessionId?: string; closedDuringRegister: boolean } = {
+          const registrationDeadlineAt = isPendingRegistrationAttachment(priorAttachment)
+            ? priorAttachment.registrationDeadlineAt
+            : Date.now() + PENDING_REGISTRATION_TTL_MS;
+          const regEntry: InFlightRegistrationEntry = {
             deviceId: authoritativeDeviceId,
-            closedDuringRegister: false
+            closedDuringRegister: false,
+            timedOutDuringRegister: false,
+            timeoutLogged: false,
+            registrationDeadlineAt
           };
           this.inFlightRegistrations.set(ws, regEntry);
           try {
@@ -1974,6 +2456,24 @@ export class GatewayDurableObject {
             persistedLocalTasks = await this.storage.listTasks({ backend: 'local' });
           }
 
+          if (regEntry.timedOutDuringRegister || Date.now() >= regEntry.registrationDeadlineAt) {
+            regEntry.timedOutDuringRegister = true;
+            regEntry.closedDuringRegister = true;
+            if ((ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+              try { ws.close(1008, 'Registration timeout'); } catch {}
+            }
+            if (!regEntry.timeoutLogged) {
+              regEntry.timeoutLogged = true;
+              this.auditLogger.log({
+                actor: authoritativeDeviceId,
+                actorType: 'device',
+                action: 'PENDING_REGISTRATION_TIMEOUT',
+                result: 'DENY',
+                details: { registrationDeadlineAt: regEntry.registrationDeadlineAt, source: 'agent_register_precheck' }
+              });
+            }
+            return;
+          }
           if (regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
             return;
           }
@@ -2124,6 +2624,33 @@ export class GatewayDurableObject {
           regEntry.sessionId = newSessionId;
           try {
             await this.withAuthorityPersistLock(async () => {
+              if (this.isDurableStateUncertain(authoritativeDeviceId)) {
+                regEntry.closedDuringRegister = true;
+                throw new Error('DURABLE_STATE_UNCERTAIN: Durable state is uncertain');
+              }
+              if (regEntry.timedOutDuringRegister || Date.now() >= regEntry.registrationDeadlineAt) {
+                regEntry.timedOutDuringRegister = true;
+                regEntry.closedDuringRegister = true;
+                if ((ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+                  try { ws.close(1008, 'Registration timeout'); } catch {}
+                }
+                if (!regEntry.timeoutLogged) {
+                  regEntry.timeoutLogged = true;
+                  this.auditLogger.log({
+                    actor: authoritativeDeviceId,
+                    actorType: 'device',
+                    action: 'PENDING_REGISTRATION_TIMEOUT',
+                    result: 'DENY',
+                    details: { registrationDeadlineAt: regEntry.registrationDeadlineAt, source: 'agent_register_pre_persist' }
+                  });
+                }
+                return;
+              }
+              if (regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
+                regEntry.closedDuringRegister = true;
+                return;
+              }
+
               const priorReservation = this.recoveryReservations.get(authoritativeDeviceId);
               const priorAuthority = this.sessionAuthority.get(authoritativeDeviceId);
               previousSessionId = priorAuthority;
@@ -2146,32 +2673,81 @@ export class GatewayDurableObject {
                 }
                 throw err;
               }
-              if (regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true) {
-                if (priorAuthority !== undefined) this.sessionAuthority.set(authoritativeDeviceId, priorAuthority);
-                else this.sessionAuthority.delete(authoritativeDeviceId);
-                if (consumedReservation) {
-                  if (priorReservation) this.recoveryReservations.set(authoritativeDeviceId, priorReservation);
-                  else this.recoveryReservations.delete(authoritativeDeviceId);
-                }
-                if (consumedReservation) {
-                  await this.persistRecoveryAndSessionAuthorityAtomic().catch(() => {});
-                } else {
-                  await this.persistSessionAuthority().catch(() => {});
-                }
+
+              const deadlineExceeded = regEntry.timedOutDuringRegister || Date.now() >= regEntry.registrationDeadlineAt;
+              const socketClosed = regEntry.closedDuringRegister || (ws.readyState !== undefined && ws.readyState !== 1) || (ws as any).closed === true;
+              if (deadlineExceeded || socketClosed) {
+                const rollback = await this.rollbackAuthorityAfterPersist({
+                  deviceId: authoritativeDeviceId,
+                  persistedSessionId: newSessionId,
+                  priorAuthority,
+                  consumedReservation,
+                  priorReservation,
+                  trigger: deadlineExceeded ? 'registration_timeout_during_persist' : 'socket_closed_during_persist'
+                });
                 regEntry.closedDuringRegister = true;
+                if (deadlineExceeded) {
+                  regEntry.timedOutDuringRegister = true;
+                  if ((ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+                    try { ws.close(1008, 'Registration timeout'); } catch {}
+                  }
+                  if (!regEntry.timeoutLogged) {
+                    regEntry.timeoutLogged = true;
+                    this.auditLogger.log({
+                      actor: authoritativeDeviceId,
+                      actorType: 'device',
+                      action: 'PENDING_REGISTRATION_TIMEOUT',
+                      result: 'DENY',
+                      details: { registrationDeadlineAt: regEntry.registrationDeadlineAt, source: 'agent_register_post_persist', rolledBack: rollback.rolledBack }
+                    });
+                  }
+                }
+                if (!rollback.rolledBack) {
+                  throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed');
+                }
                 return;
               }
+
               // Attach session metadata synchronously before leaving the lock so watchdog cannot observe authority without attachment.
-              (ws as any).serializeAttachment(attachmentData);
+              try {
+                (ws as any).serializeAttachment(attachmentData);
+              } catch (attachErr) {
+                const rollback = await this.rollbackAuthorityAfterPersist({
+                  deviceId: authoritativeDeviceId,
+                  persistedSessionId: newSessionId,
+                  priorAuthority,
+                  consumedReservation,
+                  priorReservation,
+                  trigger: 'attachment_serialize_failed'
+                });
+                if (!rollback.rolledBack) {
+                  regEntry.closedDuringRegister = true;
+                  throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after attachment serialization failure');
+                }
+                throw attachErr;
+              }
             });
-          } catch {
-            if (!regEntry.closedDuringRegister && (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed) {
+          } catch (persistErr: any) {
+            const isOpen = (ws.readyState === undefined || ws.readyState === 1) && !(ws as any).closed;
+            if (this.isDurableStateUncertain(authoritativeDeviceId) || persistErr?.message?.startsWith('DURABLE_STATE_UNCERTAIN:')) {
+              if (isOpen) {
+                try {
+                  ws.send(JSON.stringify({
+                    type: 'ERROR',
+                    error: 'DURABLE_STATE_UNCERTAIN: Durable authority or recovery reservation rollback failed; manual reconciliation required'
+                  }));
+                } catch {}
+                try { ws.close(1011, 'Durable state uncertain'); } catch {}
+              }
+              return;
+            }
+            if (!regEntry.closedDuringRegister && !regEntry.timedOutDuringRegister && isOpen) {
               ws.send(JSON.stringify({ type: 'ERROR', error: 'RECOVERY_PERSISTENCE_FAILED' }));
               ws.close(1011, 'Persistence failed');
             }
             return;
           }
-          if (regEntry.closedDuringRegister) {
+          if (regEntry.closedDuringRegister || regEntry.timedOutDuringRegister) {
             return;
           }
 
@@ -2248,6 +2824,11 @@ export class GatewayDurableObject {
 
       const authenticatedDeviceId = attachment.deviceId;
       const currentSessionId = attachment.sessionId;
+      if (this.isDurableStateUncertain(authenticatedDeviceId)) {
+        ws.send(JSON.stringify({ type: 'ERROR', error: 'DURABLE_STATE_UNCERTAIN: Durable authority or recovery reservation state is uncertain; manual reconciliation required' }));
+        try { ws.close(1008, 'Durable state uncertain'); } catch {}
+        return;
+      }
       const authorizedCapabilities = attachment.capabilities || [];
       const supportsAttemptFencing = attachment.supportsAttemptFencing === true;
       const ownsAttempt = (taskId: string, attemptId?: string) => !attachment.recoveryCommitPending && this.taskStore.ownsLocalAttempt(taskId, authenticatedDeviceId, currentSessionId, attemptId, supportsAttemptFencing);
@@ -2512,7 +3093,11 @@ export class GatewayDurableObject {
               this.artifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
           const ack = await handleArtifactTransferMessage(this.artifactTransfer, msg, session, allowed);
           if (msg.type === 'ARTIFACT_FINISH' && ack.ok) {
-              await this.rearmUnifiedAlarm().catch(() => {});
+              try {
+                  await this.rearmUnifiedAlarm();
+              } catch (err) {
+                  this.reportAlarmRearmFailure('artifactFinish', err);
+              }
           }
           if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
               try {
@@ -2528,7 +3113,11 @@ export class GatewayDurableObject {
               this.largeArtifactSessionAllowed({ ...session, taskId: msg.taskId, attemptId: msg.attemptId });
           const ack = await handleLargeArtifactTransferMessage(this.largeArtifactTransfer, msg, session, allowed);
           if ((msg.type === 'LARGE_ARTIFACT_BEGIN' || msg.type === 'LARGE_ARTIFACT_FINISH') && ack.ok) {
-              await this.rearmUnifiedAlarm().catch(() => {});
+              try {
+                  await this.rearmUnifiedAlarm();
+              } catch (err) {
+                  this.reportAlarmRearmFailure('largeArtifactTransfer', err);
+              }
           }
           if (this.getActiveSession(authenticatedDeviceId)?.socket === ws) {
               try {
@@ -2640,6 +3229,10 @@ export class GatewayDurableObject {
       if (att && isSessionHealthy(att, staleCheckNow, HEARTBEAT_TTL_MS) && !revoked) {
         return false;
       }
+    }
+
+    if (this.isDurableStateUncertain(deviceId)) {
+      return false;
     }
 
     // A closed or stale session must never be restored from its attachment.

@@ -352,6 +352,40 @@ class CloudflareSqliteStorageAdapter {
     async getRecentAuditLogs(limit = 100) {
         return this.sql.exec('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT ?', limit).toArray().map(r => ({ id: r.id, timestamp: r.timestamp, actor: r.actor, actorType: r.actorType, action: r.action, resource: r.resource || undefined, taskId: r.taskId || undefined, scopeUsed: r.scopeUsed || undefined, result: r.result, details: r.detailsJson ? JSON.parse(r.detailsJson) : undefined }));
     }
+    listDurableUncertaintyEventsSync() {
+        const rows = this.sql.exec("SELECT id, timestamp, actor, action, detailsJson FROM audit_logs WHERE action IN ('DURABLE_AUTHORITY_ROLLBACK_FAILED', 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY') ORDER BY timestamp ASC").toArray();
+        const events = [];
+        for (const r of rows) {
+            if (Array.isArray(r)) {
+                const action = String(r[4] || '');
+                if (action !== 'DURABLE_AUTHORITY_ROLLBACK_FAILED' && action !== 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY')
+                    continue;
+                let details;
+                if (typeof r[9] === 'string') {
+                    try {
+                        details = JSON.parse(r[9]);
+                    }
+                    catch { }
+                }
+                events.push({ timestamp: Number(r[1] || 0), deviceId: String(r[2] || ''), action, details });
+            }
+            else if (r && typeof r === 'object') {
+                const action = String(r.action || '');
+                if (action !== 'DURABLE_AUTHORITY_ROLLBACK_FAILED' && action !== 'ADMIN_RECONCILE_DURABLE_UNCERTAINTY')
+                    continue;
+                let details;
+                if (typeof r.detailsJson === 'string') {
+                    try {
+                        details = JSON.parse(r.detailsJson);
+                    }
+                    catch { }
+                }
+                events.push({ timestamp: Number(r.timestamp || 0), deviceId: String(r.actor || ''), action, details });
+            }
+        }
+        events.sort((a, b) => a.timestamp - b.timestamp);
+        return events;
+    }
     async saveOAuthClient(client) {
         this.sql.exec('INSERT OR REPLACE INTO oauth_clients (clientId, clientSecret, clientName, redirectUrisJson, grantTypesJson, responseTypesJson, tokenAuthMethod, applicationType, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', client.clientId, client.clientSecret || null, client.clientName, JSON.stringify(client.redirectUris || []), JSON.stringify(client.grantTypes || []), JSON.stringify(client.responseTypes || []), client.tokenAuthMethod || 'none', client.applicationType || 'web', client.createdAt || Date.now());
     }
