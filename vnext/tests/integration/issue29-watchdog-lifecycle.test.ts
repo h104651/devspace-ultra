@@ -1854,6 +1854,118 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
     assert.strictEqual((restarted as any).isDurableStateUncertain(uncertain.deviceId), false);
   });
 
+  // N02-A: Admin reconciliation must retain durable block if appendAuditLog fails after KV update and DO re-initializes
+  await test('N02-A: Admin reconciliation preserves persistent block across DO re-init when original block relied only on pending marker and appendAuditLog fails', async () => {
+    const { gateway, ctx, env, kv } = createLifecycleDO();
+    await (gateway as any).ready;
+    const auth = (gateway as any).authManager as AuthManager;
+    const dev = auth.registerDevice('N02-A-Device', 'windows', ['local:read_file']);
+
+    // Simulate original block relying ONLY on pending registration marker (both KV uncertainty backfill and SQLite audit failed)
+    kv.set('agent-pending-registration-v1', {
+      [dev.deviceId]: {
+        deviceId: dev.deviceId,
+        sessionId: 'sess-n02a',
+        stateVersion: 'sess-n02a:1000',
+        hadConsumedReservation: false,
+        persistedAt: 1000
+      }
+    });
+
+    const reinitFromPendingOnly = new GatewayDurableObject(ctx, env);
+    await (reinitFromPendingOnly as any).ready;
+    assert.strictEqual((reinitFromPendingOnly as any).isDurableStateUncertain(dev.deviceId), true);
+    assert.strictEqual((reinitFromPendingOnly as any).taskStore.isDeviceLocalDispatchBlocked(dev.deviceId), true);
+
+    const healthJson = await (await reinitFromPendingOnly.fetch(new Request('https://gw.test/admin/health', {
+      method: 'GET', headers: { 'X-Admin-Secret': env.ADMIN_SECRET }
+    }))).json() as any;
+    const rec = healthJson.uncertainDurableDevices.find((d: any) => d.deviceId === dev.deviceId);
+    assert.ok(rec && rec.stateVersion);
+
+    // Inject appendAuditLog failure during admin reconciliation
+    const origAppend = (reinitFromPendingOnly as any).storage.appendAuditLog.bind((reinitFromPendingOnly as any).storage);
+    (reinitFromPendingOnly as any).storage.appendAuditLog = async () => {
+      throw new Error('Injected appendAuditLog failure during admin reconciliation');
+    };
+    const recRes = await reinitFromPendingOnly.fetch(new Request(`https://gw.test/admin/devices/${dev.deviceId}/reconcile-durable-state`, {
+      method: 'POST',
+      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operator: 'op', evidence: 'ev', stateVersion: rec.stateVersion })
+    }));
+    (reinitFromPendingOnly as any).storage.appendAuditLog = origAppend;
+    assert.strictEqual(recRes.status, 500);
+    assert.strictEqual((reinitFromPendingOnly as any).isDurableStateUncertain(dev.deviceId), true);
+
+    // Simulate DO reinitialization: persistent block MUST NOT be lost!
+    const afterReinit = new GatewayDurableObject(ctx, env);
+    await (afterReinit as any).ready;
+    assert.strictEqual((afterReinit as any).isDurableStateUncertain(dev.deviceId), true, 'Persistent block must survive DO reinit after appendAuditLog failure');
+    assert.strictEqual((afterReinit as any).taskStore.isDeviceLocalDispatchBlocked(dev.deviceId), true);
+  });
+
+  // N02-B: Pending registration barrier after serializeAttachment must not expose session, capabilities, or task claim before commit clear
+  await test('N02-B: Provisional registration after serializeAttachment is fail-closed during pending commit-clear barrier and on clear failure', async () => {
+    const { gateway, webSockets, setPutHook } = createLifecycleDO();
+    await (gateway as any).ready;
+    const auth = (gateway as any).authManager as AuthManager;
+    const dev = auth.registerDevice('N02-B-Device', 'windows', ['local:read_file']);
+
+    const ws = new LifecycleMockWebSocket();
+    webSockets.push(ws);
+
+    let resolveBarrierEntered!: () => void;
+    const barrierEntered = new Promise<void>(r => { resolveBarrierEntered = r; });
+    let resolveReleaseBarrier!: () => void;
+    const releaseBarrier = new Promise<void>(r => { resolveReleaseBarrier = r; });
+    setPutHook(async (k, _v, origPut) => {
+      if (k === 'agent-pending-registration-v1' && ws.deserializeAttachment()?.sessionId) {
+        resolveBarrierEntered();
+        await releaseBarrier;
+        throw new Error('Injected pending commit clear failure');
+      }
+      return origPut(k, _v);
+    });
+
+    const regP = gateway.webSocketMessage(ws as any, JSON.stringify({
+      type: 'AGENT_REGISTER',
+      deviceId: dev.deviceId,
+      token: dev.token,
+      capabilities: ['local:read_file']
+    }));
+
+    await barrierEntered;
+
+    // During Promise Barrier (after serializeAttachment, before persistPendingRegistrationCommits completes):
+    assert.strictEqual((gateway as any).getActiveSession(dev.deviceId), undefined, 'getActiveSession must not expose provisional session');
+    const connected = (gateway as any).taskRouter.connectionManager.getConnectedAgents({ healthyOnly: false });
+    assert.strictEqual(connected.some((a: any) => a.deviceId === dev.deviceId), false, 'getConnectedAgents must not expose provisional capabilities');
+
+    const routed = await (gateway as any).taskRouter.routeTaskSubmit(
+      {
+        backend: 'local',
+        capability: 'local:read_file',
+        payload: { path: 'test.txt' },
+        targetDeviceId: dev.deviceId
+      },
+      ['tasks:submit', 'local:read'],
+      'n02b-client'
+    );
+    assert.strictEqual(routed.task.status, 'queued', 'Provisional session must not claim or execute tasks');
+    assert.strictEqual(ws.sentMessages.some((m: any) => m.type === 'TASK_ASSIGN'), false, 'No TASK_ASSIGN may be sent during barrier');
+
+    resolveReleaseBarrier();
+    await regP;
+    setPutHook(undefined);
+
+    // After commit clear failure & rollback: remain fail-closed
+    assert.strictEqual(ws.closed, true);
+    assert.strictEqual((gateway as any).getActiveSession(dev.deviceId), undefined);
+    const connectedAfter = (gateway as any).taskRouter.connectionManager.getConnectedAgents({ healthyOnly: false });
+    assert.strictEqual(connectedAfter.some((a: any) => a.deviceId === dev.deviceId), false);
+    assert.strictEqual((gateway as any).sessionAuthority.get(dev.deviceId), undefined);
+  });
+
   // I02-3: Watchdog final safety re-check (downgrade recoverable -> terminal on competing peer/authority/revocation/uncertainty; never upgrade terminal -> recoverable)
   await test('I02-3: Watchdog final safety re-check downgrades recoverable fencing on live changes and never upgrades terminal fencing', async () => {
     const proofA = 'a'.repeat(64);

@@ -313,7 +313,7 @@ export class GatewayDurableObject {
             socket: ws
           };
         }).filter((a: any) => {
-          if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
+          if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.isProvisionalRegistration(a.deviceId, a.socket) || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
           if (a.socket.readyState !== undefined && a.socket.readyState !== 1) return false;
           if (this.killSwitch.isDeviceRevoked(a.deviceId) || this.authManager.getDevice(a.deviceId)?.status === 'revoked') return false;
           if (options?.healthyOnly && !isSessionHealthy(a, now)) return false;
@@ -769,13 +769,17 @@ export class GatewayDurableObject {
           this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
           this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
   }
+  private isProvisionalRegistration(deviceId: string, ws?: any): boolean {
+    return this.pendingRegistrationCommits.has(deviceId) || (!!ws && this.inFlightRegistrations.has(ws));
+  }
   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
-    if (this.isDurableStateUncertain(deviceId)) return undefined;
+    if (this.isDurableStateUncertain(deviceId) || this.pendingRegistrationCommits.has(deviceId)) return undefined;
     const authoritativeId = this.sessionAuthority.get(deviceId);
     if (!authoritativeId) return undefined;
     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
     for (const ws of sockets) {
       if (ws.readyState !== undefined && ws.readyState !== 1) continue;
+      if (this.inFlightRegistrations.has(ws)) continue;
       const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null) as AgentSessionAttachment | null;
       if (!att || att.deviceId !== deviceId || att.sessionId !== authoritativeId) continue;
       const session = { ...att, socket: ws };
@@ -1953,12 +1957,12 @@ export class GatewayDurableObject {
             nextUncertain.delete(targetId);
 
             const put = this.assertDurableStoragePut();
-            // Never clear in-memory block or dispatch gate before durable persistence and audit commit succeed.
+            // Persist durable guard before audit commit so DO re-initialization cannot lose the block
+            // even if the original block relied solely on the pending registration marker and audit fails.
+            const guardUncertain = new Map(this.uncertainDurableDevices);
+            guardUncertain.set(targetId, latestUncertainty);
             await put({
-              'agent-session-authority-v1': Object.fromEntries(nextAuthority),
-              'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
-              [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
-              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
+              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(guardUncertain)
             });
 
             await this.storage.appendAuditLog({
@@ -1970,6 +1974,14 @@ export class GatewayDurableObject {
               resource: targetId,
               result: 'SUCCESS',
               details: { operator, evidence, stateVersion: requestedStateVersion }
+            });
+
+            // Never clear durable markers or in-memory block before required audit persistence succeeds.
+            await put({
+              'agent-session-authority-v1': Object.fromEntries(nextAuthority),
+              'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
+              [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
+              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
             });
 
             this.sessionAuthority = nextAuthority;
@@ -2946,12 +2958,14 @@ export class GatewayDurableObject {
                 return;
               }
 
-              // Clear uncommitted registration marker only after attachment succeeds.
-              this.pendingRegistrationCommits.delete(authoritativeDeviceId);
+              // Clear uncommitted registration marker only after attachment and durable clear both succeed.
+              const nextPending = new Map(this.pendingRegistrationCommits);
+              nextPending.delete(authoritativeDeviceId);
               try {
-                await this.persistPendingRegistrationCommits();
+                const put = this.assertDurableStoragePut();
+                await put(DURABLE_PENDING_REGISTRATION_STORAGE_KEY, Object.fromEntries(nextPending));
+                this.pendingRegistrationCommits = nextPending;
               } catch (commitErr) {
-                this.pendingRegistrationCommits.set(authoritativeDeviceId, pendingRecord);
                 const rollback = await this.rollbackAuthorityAfterPersist({
                   deviceId: authoritativeDeviceId,
                   persistedSessionId: newSessionId,
@@ -2963,8 +2977,8 @@ export class GatewayDurableObject {
                   priorPending,
                   trigger: 'registration_commit_clear_failed'
                 });
-                regEntry.closedDuringRegister = true;
                 if (!rollback.rolledBack) {
+                  regEntry.closedDuringRegister = true;
                   throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after registration commit clear failure');
                 }
                 throw commitErr;
