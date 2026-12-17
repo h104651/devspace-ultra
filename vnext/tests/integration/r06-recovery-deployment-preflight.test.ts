@@ -84,7 +84,10 @@ function createIsolatedDirs(prefix: string, options: { createBackupDir?: boolean
   const localAppDataDir = path.join(homeDir, 'AppData', 'Local');
   const lockDir = path.join(homeDir, '.devspace-ultra', 'agent-locks');
   const controlDir = path.join(homeDir, '.devspace-ultra', 'agent-control');
-  const backupDir = path.join(localAppDataDir, 'devspace-ultra-backups');
+  // Match the platform's default backup-root layout without relying on the resolver under test.
+  const backupDir = IS_WINDOWS
+    ? path.join(localAppDataDir, 'devspace-ultra-backups')
+    : path.join(path.dirname(controlDir), 'devspace-ultra-backups');
   const workspaceDir = path.join(root, 'workspace');
   fs.mkdirSync(configDir, { recursive: true });
   fs.mkdirSync(logDir, { recursive: true });
@@ -96,6 +99,8 @@ function createIsolatedDirs(prefix: string, options: { createBackupDir?: boolean
     assertPrivateDirectory(backupDir, true);
   } else if (options.createBackupDir) {
     fs.mkdirSync(backupDir, { recursive: true, mode: 0o755 });
+    // On POSIX the negative fixture must remain non-private even under umask 077.
+    if (!IS_WINDOWS) fs.chmodSync(backupDir, 0o755);
   }
   return { root, configDir, logDir, homeDir, localAppDataDir, lockDir, controlDir, backupDir, workspaceDir };
 }
@@ -313,6 +318,7 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         createMissing: false
       });
       assert.strictEqual(ro.ok, true);
+      assert.strictEqual(path.resolve(ro.backupRoot), path.resolve(dirs.backupDir));
       assert.strictEqual(ro.checks.backupRoot.status, 'MISSING_SAFE_TO_CREATE');
       assert.strictEqual(fs.existsSync(dirs.backupDir), false);
 
@@ -323,6 +329,7 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         createMissing: true
       });
       assert.strictEqual(cm.ok, true);
+      assert.strictEqual(path.resolve(cm.backupRoot), path.resolve(dirs.backupDir));
       assert.strictEqual(cm.checks.backupRoot.status, 'CREATED_PROTECTED');
       assertPrivateDirectory(dirs.backupDir, false);
 
@@ -370,12 +377,13 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         processEnv: buildSubprocessEnv(dirs),
         createMissing: true
       });
+      assert.strictEqual(path.resolve(pf.backupRoot), path.resolve(dirs.backupDir));
       assert.strictEqual(pf.ok, false);
       assert.strictEqual(pf.errorCode, 'IPC_ACL_INVALID_BACKUP_DIR');
 
       // Case 1 normal startup MUST fail closed with IPC_ACL_INVALID_BACKUP_DIR
-      const boot1 = IS_WINDOWS ? probeWindowsBootIdentity() : makeBoot(1, '2026-12-01T00:00:00.0000000Z');
-      const boot2 = makeBoot(2, '2026-12-14T00:00:00.0000000Z');
+      // makePriorBoot defaults to December 1; a synthetic current boot must differ.
+      const boot1 = IS_WINDOWS ? probeWindowsBootIdentity() : makeBoot(1, '2026-12-14T00:00:00.0000000Z');
       const selfProc = IS_WINDOWS
         ? probeSelfProcessIdentity()
         : { pid: process.pid, creationFileTime: '134408499990000001', parentPid: process.ppid, executablePath: process.execPath, commandLineHash: hashCommandLine('test') };
@@ -525,6 +533,12 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
       fs.mkdirSync(badJBackup, { recursive: true, mode: 0o755 });
       fs.mkdirSync(path.join(badJBackup, 'agent-control'), { recursive: true, mode: 0o755 });
       fs.mkdirSync(path.join(badJBackup, 'agent-locks'), { recursive: true, mode: 0o755 });
+      if (!IS_WINDOWS) {
+        // Ensure the archived-journal negative fixture is insecure independently of umask.
+        for (const dir of [badJBackup, path.join(badJBackup, 'agent-control'), path.join(badJBackup, 'agent-locks')]) {
+          fs.chmodSync(dir, 0o755);
+        }
+      }
       fs.writeFileSync(jPath, JSON.stringify({
         schemaVersion: 2,
         journalId: crypto.randomBytes(16).toString('hex'),
