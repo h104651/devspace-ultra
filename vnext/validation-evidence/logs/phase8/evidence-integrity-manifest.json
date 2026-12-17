@@ -1,0 +1,440 @@
+{
+  "schemaVersion": 1,
+  "baseCommitSha": "8373943abc2430a10c8c3c0b3d3c4276fd540e70",
+  "manifestFile": "evidence-sha256.txt",
+  "totalFiles": 17,
+  "gitAttributesProtection": "vnext/validation-evidence/logs/phase8/.gitattributes (*log/*txt/*json/*ndjson -text)",
+  "note": "Original 17 evidence SHA-256 values in evidence-sha256.txt are preserved unchanged. Base 8373943 had 3 files whose Git blobs differed solely due to core.autocrlf=true CRLF->LF normalization on git add.",
+  "flaggedDiscrepancyFiles": [
+    "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/p0-appcontainer-dos-canonicalization-rca.txt",
+    "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/p0-p1-p2-probes-report.json",
+    "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/phase4-local-arm64-acceptance-summary.json"
+  ],
+  "files": [
+    {
+      "path": "01-root-build-and-tests.log",
+      "evidenceManifestSha256": "0e04db0e3ed0e171fee9463adcaccd07a026bca12c5ec64a730d5a764f8118f2",
+      "originalFile": {
+        "sha256": "0e04db0e3ed0e171fee9463adcaccd07a026bca12c5ec64a730d5a764f8118f2",
+        "bytes": 24598,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 447,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "0e04db0e3ed0e171fee9463adcaccd07a026bca12c5ec64a730d5a764f8118f2",
+        "bytes": 24598,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "2c56ffadb07b0d6bc94a5e59a7ce92523970dbdd77e9a5644d049ca12bab9eff",
+        "allCrlfCheckoutBytes": 25045,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "02-vnext-build-dist-and-wrangler.log",
+      "evidenceManifestSha256": "12a45253d3e1c6d132523ecd60109830c58c9d2ef02047e31d857b19184251f1",
+      "originalFile": {
+        "sha256": "12a45253d3e1c6d132523ecd60109830c58c9d2ef02047e31d857b19184251f1",
+        "bytes": 10745,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 97,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "12a45253d3e1c6d132523ecd60109830c58c9d2ef02047e31d857b19184251f1",
+        "bytes": 10745,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "1e85a50edb64db301bc7c44b7eb43f1c3f2520eba429aaa9ccc94eba2fbbee9d",
+        "allCrlfCheckoutBytes": 10842,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "03-vnext-full-regression.log",
+      "evidenceManifestSha256": "cdbbee4247a171b0dc84dfad29ecb39fadab0d23badba9ceabc36049fb78e500",
+      "originalFile": {
+        "sha256": "cdbbee4247a171b0dc84dfad29ecb39fadab0d23badba9ceabc36049fb78e500",
+        "bytes": 23364,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 322,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "cdbbee4247a171b0dc84dfad29ecb39fadab0d23badba9ceabc36049fb78e500",
+        "bytes": 23364,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "df888c73f78341bba578d048df093a1d4972b097e181ad905c27e158df6fc7ca",
+        "allCrlfCheckoutBytes": 23686,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "04-issue29-and-issue31-windows.log",
+      "evidenceManifestSha256": "2ced7080248e76476a3915febc812d17fdf895f4a399faed864c67a47278b25d",
+      "originalFile": {
+        "sha256": "2ced7080248e76476a3915febc812d17fdf895f4a399faed864c67a47278b25d",
+        "bytes": 4331,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 48,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "2ced7080248e76476a3915febc812d17fdf895f4a399faed864c67a47278b25d",
+        "bytes": 4331,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "ba2c64df40c5378d8031562c3750da818fb76a95e2aa6943a50e25c8fe0b1599",
+        "allCrlfCheckoutBytes": 4379,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "05-windows-git-network-and-large-artifact-e2e.log",
+      "evidenceManifestSha256": "643dae544f023abbcd2adcad5c9095ca8aa8331bff2c2e7f9bf256286ce4cb63",
+      "originalFile": {
+        "sha256": "643dae544f023abbcd2adcad5c9095ca8aa8331bff2c2e7f9bf256286ce4cb63",
+        "bytes": 7739,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 185,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "643dae544f023abbcd2adcad5c9095ca8aa8331bff2c2e7f9bf256286ce4cb63",
+        "bytes": 7739,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "5f36c57c64610e6cce3da8b405fc47db2c6583b2249abb0be90fb128962cd65c",
+        "allCrlfCheckoutBytes": 7924,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "06-android-sdk-p03-and-contracts.log",
+      "evidenceManifestSha256": "38e7ed7685dd87314faae76559aca262c81032aa40b60f56dd15e618fc43b160",
+      "originalFile": {
+        "sha256": "38e7ed7685dd87314faae76559aca262c81032aa40b60f56dd15e618fc43b160",
+        "bytes": 1015,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 18,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "38e7ed7685dd87314faae76559aca262c81032aa40b60f56dd15e618fc43b160",
+        "bytes": 1015,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "8e11e6dc84aa5726b218c445631e69a1f36333f5ada89d191ef68f8e34c58322",
+        "allCrlfCheckoutBytes": 1033,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "07-phase4-local-arm64-acceptance.log",
+      "evidenceManifestSha256": "05f55a054e306f2f0862d965c095963e23428b6d0f0f0b4b73cfb69b1e9d2c7b",
+      "originalFile": {
+        "sha256": "05f55a054e306f2f0862d965c095963e23428b6d0f0f0b4b73cfb69b1e9d2c7b",
+        "bytes": 17597,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 216,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "05f55a054e306f2f0862d965c095963e23428b6d0f0f0b4b73cfb69b1e9d2c7b",
+        "bytes": 17597,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "9e88308f691d3b1e44fc6dcd2419738af60ef8b3721aef4f7734bb545c86e215",
+        "allCrlfCheckoutBytes": 17813,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "08-p04-win32-boundary-evidence.log",
+      "evidenceManifestSha256": "207e0c11025b77b91525249bb14c0db73e7a3e3a25e0382b8de0957a716a8cf3",
+      "originalFile": {
+        "sha256": "207e0c11025b77b91525249bb14c0db73e7a3e3a25e0382b8de0957a716a8cf3",
+        "bytes": 370,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 10,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "207e0c11025b77b91525249bb14c0db73e7a3e3a25e0382b8de0957a716a8cf3",
+        "bytes": 370,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "4e54ac1fd67d76bd2724efd6c7c795b16702f73b7e826867f8660116502a4d82",
+        "allCrlfCheckoutBytes": 380,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "09-official-agent-untouched.log",
+      "evidenceManifestSha256": "6120e3283e2d02140378950946bd257b89f2a5a7f24924f606f81e929b3e0ac4",
+      "originalFile": {
+        "sha256": "6120e3283e2d02140378950946bd257b89f2a5a7f24924f606f81e929b3e0ac4",
+        "bytes": 1089,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 32,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "6120e3283e2d02140378950946bd257b89f2a5a7f24924f606f81e929b3e0ac4",
+        "bytes": 1089,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "19176fba9cffdccef6d1f98dae6570931c646b1ff45ea2dba94cdb60b2a5a919",
+        "allCrlfCheckoutBytes": 1121,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/appcontainer-acceptance-report.json",
+      "evidenceManifestSha256": "76fa7308077216895c4b7932c44ed560e2d8ef9b8e32b3cad7df17f40059bf54",
+      "originalFile": {
+        "sha256": "76fa7308077216895c4b7932c44ed560e2d8ef9b8e32b3cad7df17f40059bf54",
+        "bytes": 2938,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 125,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "76fa7308077216895c4b7932c44ed560e2d8ef9b8e32b3cad7df17f40059bf54",
+        "bytes": 2938,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "5dbb6a39fc12e7709e97983074aea6ea6be17a53f00d9edca2e942830a3a70f3",
+        "allCrlfCheckoutBytes": 3063,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/flutter-test-raw.log",
+      "evidenceManifestSha256": "27a3c404b5afd4bf76c717b6b3d7cf4fa8f4aa85934579e149f6d143d14708c6",
+      "originalFile": {
+        "sha256": "27a3c404b5afd4bf76c717b6b3d7cf4fa8f4aa85934579e149f6d143d14708c6",
+        "bytes": 296,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 5,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "27a3c404b5afd4bf76c717b6b3d7cf4fa8f4aa85934579e149f6d143d14708c6",
+        "bytes": 296,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "4ecc107fcd4afd2585cbc56e6f0d581900599c2edc67a30f31f65b94686b779a",
+        "allCrlfCheckoutBytes": 301,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/flutter-test-report.ndjson",
+      "evidenceManifestSha256": "e03059d567be27ab0cbbfcf8ad6cf80f507bf56f0c68617d468fb00df1c0bb95",
+      "originalFile": {
+        "sha256": "e03059d567be27ab0cbbfcf8ad6cf80f507bf56f0c68617d468fb00df1c0bb95",
+        "bytes": 1804,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 11,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "e03059d567be27ab0cbbfcf8ad6cf80f507bf56f0c68617d468fb00df1c0bb95",
+        "bytes": 1804,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "89c472cb082b51c2343f5d8cba4241c013faf6a9cf8cb796d583389b529aaa95",
+        "allCrlfCheckoutBytes": 1815,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/flutter-test-summary.json",
+      "evidenceManifestSha256": "bd792e312863f5e24796e8e0298f57352e6b432bb872c9c16eab86f615c13eb9",
+      "originalFile": {
+        "sha256": "bd792e312863f5e24796e8e0298f57352e6b432bb872c9c16eab86f615c13eb9",
+        "bytes": 387,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 16,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "bd792e312863f5e24796e8e0298f57352e6b432bb872c9c16eab86f615c13eb9",
+        "bytes": 387,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "931fe00cb95994b6f94de8fd062bd27b7189c39f0242ca295373acfd762ffdf7",
+        "allCrlfCheckoutBytes": 403,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/job-object-acceptance-report.json",
+      "evidenceManifestSha256": "8c4fb27ebdcb8de7ba5bea29e1bb36a6b462efb8b477489430bfcd3afd65dcc3",
+      "originalFile": {
+        "sha256": "8c4fb27ebdcb8de7ba5bea29e1bb36a6b462efb8b477489430bfcd3afd65dcc3",
+        "bytes": 2485,
+        "eolKind": "LF",
+        "eolCounts": {
+          "crlf": 0,
+          "lfOnly": 91,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "8c4fb27ebdcb8de7ba5bea29e1bb36a6b462efb8b477489430bfcd3afd65dcc3",
+        "bytes": 2485,
+        "matchesOriginalRawBytes": true,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "e8947fe58e02c51421952ce256f86c219256891c8f69cc3c61637ecb137f9e50",
+        "allCrlfCheckoutBytes": 2576,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Already LF in 8373943 blob; protected via .gitattributes (-text) so Windows/Linux checkouts preserve exact bytes."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/p0-appcontainer-dos-canonicalization-rca.txt",
+      "evidenceManifestSha256": "b29f80ef29f429dc0d5475c996e3361f7ff9be52c99b83518fe02fa545e4ab95",
+      "originalFile": {
+        "sha256": "b29f80ef29f429dc0d5475c996e3361f7ff9be52c99b83518fe02fa545e4ab95",
+        "bytes": 8093,
+        "eolKind": "mixed",
+        "eolCounts": {
+          "crlf": 185,
+          "lfOnly": 26,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "359cf5317d3e78a652bcd3e0e6a6855dd6aa6fa66aabd5e223b87b6edb389221",
+        "bytes": 7908,
+        "matchesOriginalRawBytes": false,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "229b491ce9c8159237b0319625d3fd748192649293acf29fa18f414df46a3f5e",
+        "allCrlfCheckoutBytes": 8119,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Original file contained CRLF/mixed EOLs stripped by core.autocrlf=true in 8373943; restored exact original raw bytes under .gitattributes (-text) without altering any non-EOL content."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/p0-p1-p2-probes-report.json",
+      "evidenceManifestSha256": "ea831969c0d1d598dfea2ba3f7ff9aaac504d0270ac266be9835564f1bc92cd6",
+      "originalFile": {
+        "sha256": "ea831969c0d1d598dfea2ba3f7ff9aaac504d0270ac266be9835564f1bc92cd6",
+        "bytes": 1693,
+        "eolKind": "mixed",
+        "eolCounts": {
+          "crlf": 49,
+          "lfOnly": 1,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "49ee7e2da99bd7b35adc500d295b8ded72767df4a22a027530e943bfa1d66efc",
+        "bytes": 1644,
+        "matchesOriginalRawBytes": false,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "17c4cda9806d1fbf9d8220c2d58dc3eb6313013be4354583e314c3e04b8c5ba5",
+        "allCrlfCheckoutBytes": 1694,
+        "allCrlfCheckoutMatchesOriginal": false
+      },
+      "remediation": "Original file contained CRLF/mixed EOLs stripped by core.autocrlf=true in 8373943; restored exact original raw bytes under .gitattributes (-text) without altering any non-EOL content."
+    },
+    {
+      "path": "phase4-arm64-reports/bf145902868849b79e9152cd27524fdd/phase4-local-arm64-acceptance-summary.json",
+      "evidenceManifestSha256": "79b12f58faab116c719ab8ec5695dd9fb1dbb4a3bb009a63046ce42a4389a65b",
+      "originalFile": {
+        "sha256": "79b12f58faab116c719ab8ec5695dd9fb1dbb4a3bb009a63046ce42a4389a65b",
+        "bytes": 7810,
+        "eolKind": "CRLF",
+        "eolCounts": {
+          "crlf": 281,
+          "lfOnly": 0,
+          "crOnly": 0
+        },
+        "matchesManifest": true
+      },
+      "base8373943GitBlob": {
+        "sha256": "4985ed8b61071c35c5b39ac5c613a4aaae5f79691de0fec92c3b0e0acf923f87",
+        "bytes": 7529,
+        "matchesOriginalRawBytes": false,
+        "matchesAfterOriginalCrlfToLf": true,
+        "allCrlfCheckoutSha256": "79b12f58faab116c719ab8ec5695dd9fb1dbb4a3bb009a63046ce42a4389a65b",
+        "allCrlfCheckoutBytes": 7810,
+        "allCrlfCheckoutMatchesOriginal": true
+      },
+      "remediation": "Original file contained CRLF/mixed EOLs stripped by core.autocrlf=true in 8373943; restored exact original raw bytes under .gitattributes (-text) without altering any non-EOL content."
+    }
+  ]
+}

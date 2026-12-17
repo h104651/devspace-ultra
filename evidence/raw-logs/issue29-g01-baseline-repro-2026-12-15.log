@@ -1,0 +1,23 @@
+Base SHA: b7f676ce26374dfba64e978650f26926fa7b2d70 (unmodified)
+Command: npx ts-node --project tsconfig.json --transpile-only <scratch>/g01-repro.ts
+
+[AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Session fenced: authority missing); restart manually after resolving duplicate or revoked identity.
+
+=== G01 DETERMINISTIC REPRODUCTION REPORT (BASE b7f676c) ===
+[REPRODUCED] F1-1 (acceptWebSocket -> Watchdog before AGENT_REGISTER) -> closed=true code=1008 reason=Session fenced
+[REPRODUCED] F1-2 (Idle pending socket without alarm deadline) -> alarm=undefined
+[REPRODUCED] F1-3 (Authority Persist -> Watchdog before serializeAttachment) -> authDuringGap=true attDuringGap=null closedByWatchdog=true code=1008 reason=Session fenced
+[REPRODUCED] F1-4 (Real LocalAgentClient pre-register 1008 "Session fenced") -> rejections=["Session fenced"] scheduled=[] health=["CONNECTING","DISCONNECTED","POLICY_REJECTED","STOPPED"]
+[REPRODUCED] F1-4 (Real LocalAgentClient pre-register 1008 "Session fenced: authority missing") -> rejections=["Session fenced: authority missing"] scheduled=[] health=["CONNECTING","DISCONNECTED","POLICY_REJECTED","STOPPED"]
+[REPRODUCED] F2-1 (Authority Missing + Stale Residual Peer reverses fence reason) -> ws2.closeReason="Session fenced" ws1(stale).closeReason="Session fenced: authority missing"
+[REPRODUCED] F2-2 (Authority Missing + Same-Process Superseded Peer) -> ws2.closeReason="Session fenced"
+[REPRODUCED] F2-3 (Authority Missing + Genuine Competing Healthy Peer rejects) -> reason="Session fenced"
+[REPRODUCED] F3-1 (Disconnect SQLite offline overwrites new Registration online) -> dbStatus=offline memoryStatus=online hasAuth=true
+[REPRODUCED] F3-2 (In-flight Heartbeat emits ACK after session disconnect) -> sentAckAfterClose=true hasAuth=false
+[REPRODUCED] F3-3 (Close between Authority Persist & serializeAttachment leaves orphaned authority) -> hasAuthority=true wsClosed=true deviceStatus=online
+[NOT_REPRODUCED (NO_DEADLOCK)] F3-4 (Recovery Preflight with stale socket lock ordering) -> status=200 admitted=true ws1Closed=true
+[REPRODUCED] F4-1 (Alarm Kaggle poll overwrites concurrent scheduleKagglePoll) -> finalPollsKeys=[]
+[REPRODUCED] F4-2 (Concurrent rearmUnifiedAlarm overwrites earlier Kaggle alarm) -> fastAlarmDeltaMs=2000 finalAlarmDeltaMs=30000
+[REPRODUCED] F4-3 (AGENT_REGISTER rearm pulls R2 retention back to immediate spin) -> afterAlarmDeltaMs=59999 afterRegisterDeltaMs=0
+[REPRODUCED] F4-4 (alarm() failure in watchdog clears watchdogDueAt without rearming alarm) -> alarmThrew=true alarmAfterFail=undefined watchdogDueAt=undefined

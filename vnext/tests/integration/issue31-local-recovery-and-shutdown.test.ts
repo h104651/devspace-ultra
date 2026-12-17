@@ -181,14 +181,28 @@ function spawnDaemonWithProbeScript(dirs: ReturnType<typeof createIsolatedDirs>,
   hardKillAtStage?: 'AFTER_PREFLIGHT_VERIFIED' | 'DURING_ARCHIVING_RESIDUALS' | 'AFTER_ARCHIVED' | 'AFTER_SPAWNING_WORKER' | 'BEFORE_COMMIT' | 'AFTER_COMMIT';
   hardKillMarkerFile?: string;
   triggerOsShutdownSignalFile?: string;
+  fixtureSlowWritePreload?: string;
 }, extraEnv: Record<string, string> = {}): ChildProcess {
   const runnerPath = path.join(dirs.root, `run-daemon-${crypto.randomBytes(4).toString('hex')}.js`);
   const script = `
     const fs = require('fs');
     const path = require('path');
     const { hashCommandLine, probeProcessIdentity: realProbeProcessIdentity, probeSelfProcessIdentity: realProbeSelfProcessIdentity } = require(${JSON.stringify(BOOT_ID_MOD_PATH)});
-    const { runDaemon } = require(${JSON.stringify(DAEMON_MOD_PATH)});
     const spec = ${JSON.stringify(probeSpec)};
+    // Only this disposable test subprocess injects a delay into its exact worker.
+    // Keep the real production CLI and hostExecutionBlocked policy unchanged.
+    if (spec.fixtureSlowWritePreload) {
+      const cp = require('child_process');
+      const originalSpawn = cp.spawn;
+      const entry = path.join(${JSON.stringify(VNEXT_ROOT)}, 'dist', 'cli', 'agent-cli.js');
+      cp.spawn = function(exe, args, options) {
+        if (exe === process.execPath && Array.isArray(args) && args[0] === entry) {
+          return originalSpawn.call(this, exe, ['--require', spec.fixtureSlowWritePreload, ...args], options);
+        }
+        return originalSpawn.apply(this, arguments);
+      };
+    }
+    const { runDaemon } = require(${JSON.stringify(DAEMON_MOD_PATH)});
     const selfProc = process.platform === 'win32'
       ? realProbeSelfProcessIdentity()
       : {
@@ -280,7 +294,10 @@ function dumpDirsDiagnostics(label: string, dirs: ReturnType<typeof createIsolat
     if (fs.existsSync(dirs.controlDir)) {
       for (const f of fs.readdirSync(dirs.controlDir)) {
         if (f.endsWith('.json')) {
-          console.error(`[DIAG ${label}] control/${f}:`, fs.readFileSync(path.join(dirs.controlDir, f), 'utf8'));
+          // Never print IPC secrets or recovery tickets, even from a disposable fixture.
+          const record = JSON.parse(fs.readFileSync(path.join(dirs.controlDir, f), 'utf8'));
+          const safe = JSON.stringify(record, (key, value) => /secret|token|ticket|nonce|proof/i.test(key) ? '[REDACTED]' : value);
+          console.error(`[DIAG ${label}] control/${f}:`, safe);
         }
       }
     }
@@ -757,20 +774,42 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       const spawnedB: ChildProcess[] = [];
       try {
         await serverB.start();
-        const dev = serverB.authManager.registerDevice('WatcherMut', 'windows', ['local:read', 'local:exec', 'local:build_project'], 'i31-sw-mut');
+        const dev = serverB.authManager.registerDevice('WatcherMut', 'windows', ['local:read', 'local:write', 'local:write_file'], 'i31-sw-mut');
         fs.writeFileSync(path.join(dirsB.configDir, 'projects.json'), JSON.stringify({
           projects: [{
             projectId: 'slow', displayName: 'Slow', root: dirsB.workspaceDir,
-            permissions: { read: true, write: false, test: false, build: true, hostExecution: true },
-            commands: { build: { hold: { executable: process.execPath, args: ['-e', 'require("fs").writeFileSync("running.txt","1"); setTimeout(()=>{}, 20000);'] } } }
+            permissions: { read: true, write: true, test: false, build: false, hostExecution: false }
           }]
         }));
+        // Exercise an admitted real file mutation and then delay only its result.
+        // This models the side-effect-before-terminal-ACK window without enabling
+        // arbitrary host execution or replacing the worker/IPC/shutdown logic.
+        const preload = path.join(dirsB.root, 'slow-write-preload.cjs');
+        const marker = path.join(dirsB.root, 'slow-write-pending');
+        fs.writeFileSync(preload, `
+          const fs = require('fs');
+          const { TaskExecutor } = require(${JSON.stringify(path.join(VNEXT_ROOT, 'dist', 'local-agent', 'task-executor.js'))});
+          const original = TaskExecutor.prototype.executeTask;
+          TaskExecutor.prototype.executeTask = async function(task, ...args) {
+            const result = await original.call(this, task, ...args);
+            if (task.capability === 'local:write_file' &&
+                task.targetDeviceId === 'i31-sw-mut' &&
+                task.payload?.projectId === 'slow' &&
+                task.payload?.relativePath === 'running.txt' &&
+                task.payload?.content === '1') {
+              fs.writeFileSync(${JSON.stringify(marker)}, 'pending', { flag: 'wx' });
+              await new Promise(resolve => setTimeout(resolve, 20000));
+            }
+            return result;
+          };
+        `);
         fs.writeFileSync(path.join(dirsB.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${portB}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\nLOCAL_PROJECTS_CONFIG=projects.json\n`);
         const readyFile = path.join(dirsB.root, 'watcher-ready-mut.json');
         const daemon = spawnDaemonWithProbeScript(dirsB, {
           bootIdentity: makeBoot(1, '2026-12-03T09:39:59.3555894Z', 0),
           captureReadyHwndFile: readyFile,
-          watcherExePath: watcherExe
+          watcherExePath: watcherExe,
+          fixtureSlowWritePreload: preload
         }, { DEVSPACE_SHUTDOWN_TIMEOUT_MS: '600' });
         spawnedB.push(daemon);
 
@@ -778,9 +817,11 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
         const watcherInfo = JSON.parse(fs.readFileSync(readyFile, 'utf8'));
 
         const sub = await serverB.taskRouter.routeTaskSubmit({
-          backend: 'local', capability: 'local:build_project', targetDeviceId: dev.deviceId, payload: { projectId: 'slow', commandId: 'hold' }
-        }, ['admin', 'tasks:submit', 'local:read', 'local:exec', 'local:build_project'], 'tester');
-        await waitFor(() => fs.existsSync(path.join(dirsB.workspaceDir, 'running.txt')), 15000);
+          backend: 'local', capability: 'local:write_file', targetDeviceId: dev.deviceId, payload: { projectId: 'slow', relativePath: 'running.txt', content: '1' }
+        }, ['admin', 'tasks:submit', 'local:read', 'local:write', 'local:write_file'], 'tester');
+        await waitFor(() => fs.existsSync(marker) && serverB.taskStore.getTask(sub.taskId)?.status === 'running', 15000);
+        assert.strictEqual(fs.readFileSync(path.join(dirsB.workspaceDir, 'running.txt'), 'utf8'), '1');
+        assert.strictEqual(serverB.connectionManager.getAgent(dev.deviceId)?.capabilities.includes('local:build_project'), false);
 
         execFileSync('powershell.exe', [
           '-NoProfile', '-NonInteractive', '-Command',
@@ -1299,6 +1340,181 @@ export async function runIssue31LocalRecoveryAndShutdownTests(): Promise<{ passe
       }
     });
   }
+
+  // 10. F01 Deterministic concurrency & fail-closed owner/ACL/persistent-write guards
+  await test('F01: Concurrent control/owner read succeeds while owner mismatch and persistent write errors fail closed', async () => {
+    const boot1 = makeBoot(1, '2026-12-03T09:39:59.3555894Z', 0);
+
+    // 10A. Legitimate concurrent read-only access (control.json + daemon.lock) during daemon startup & OS_SHUTDOWN
+    {
+      const dirs = createIsolatedDirs('dsu-f01conc-');
+      const port = 38200 + Math.floor(Math.random() * 500);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f01conc-master-secret-32c!' });
+      const spawned: ChildProcess[] = [];
+      let readerProc: ChildProcess | null = null;
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice('F01Conc', 'windows', ['local:read'], 'i31-f01-conc');
+        const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+        const controlPath = path.join(dirs.controlDir, `${hash}.control.json`);
+        const ownerPath = path.join(dirs.controlDir, `${hash}.daemon.lock`);
+        const healthPath = path.join(dirs.controlDir, `${hash}.health.json`);
+        const stopReaderFlag = path.join(dirs.root, 'stop-reader.flag');
+        const readerStatsFile = path.join(dirs.root, 'reader-stats.json');
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const readerScript = `
+          const fs = require('fs');
+          const [ctrlPath, ownPath, stopFlag, statsPath] = process.argv.slice(1);
+          let ctrlReads = 0, ownReads = 0, syntaxErrors = 0;
+          const fsErrors = {};
+          while (!fs.existsSync(stopFlag)) {
+            if (fs.existsSync(ctrlPath)) {
+              try { JSON.parse(fs.readFileSync(ctrlPath, 'utf8')); ctrlReads++; } catch (e) {
+                if (e instanceof SyntaxError) syntaxErrors++;
+                else if (e && e.code !== 'ENOENT') {
+                  const k = (e.code || 'ERR') + ':' + (e.syscall || '');
+                  fsErrors[k] = (fsErrors[k] || 0) + 1;
+                }
+              }
+            }
+            if (fs.existsSync(ownPath)) {
+              try { JSON.parse(fs.readFileSync(ownPath, 'utf8')); ownReads++; } catch (e) {
+                if (e instanceof SyntaxError) syntaxErrors++;
+                else if (e && e.code !== 'ENOENT') {
+                  const k = (e.code || 'ERR') + ':' + (e.syscall || '');
+                  fsErrors[k] = (fsErrors[k] || 0) + 1;
+                }
+              }
+            }
+          }
+          fs.writeFileSync(statsPath, JSON.stringify({ ctrlReads, ownReads, syntaxErrors, fsErrors }));
+        `;
+        readerProc = spawn(process.execPath, ['-e', readerScript, controlPath, ownerPath, stopReaderFlag, readerStatsFile], { stdio: 'ignore', windowsHide: true });
+
+        const osSignalFile = path.join(dirs.root, 'trigger-os-shutdown.flag');
+        const daemon = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, triggerOsShutdownSignalFile: osSignalFile });
+        spawned.push(daemon);
+        await waitFor(() => server.connectionManager.getConnectedAgents().some(a => a.deviceId === dev.deviceId) && fs.existsSync(controlPath), IS_WINDOWS ? 60000 : 15000);
+        const swControl = JSON.parse(fs.readFileSync(controlPath, 'utf8'));
+        await waitFor(() => {
+          if (!fs.existsSync(healthPath)) return false;
+          const h = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+          return h.phase === 'WORKER_RUNNING';
+        }, 15000);
+        fs.writeFileSync(osSignalFile, '1');
+        await waitFor(() => daemon.exitCode !== null, 20000);
+        fs.writeFileSync(stopReaderFlag, '1');
+        await waitFor(() => fs.existsSync(readerStatsFile), 5000);
+
+        const stats = JSON.parse(fs.readFileSync(readerStatsFile, 'utf8'));
+        assert.ok(stats.ctrlReads > 10, `Expected concurrent control.json reads, got ${stats.ctrlReads}`);
+        assert.ok(stats.ownReads > 10, `Expected concurrent daemon.lock reads, got ${stats.ownReads}`);
+        assert.strictEqual(stats.syntaxErrors, 0, 'Atomic publish must never expose partial JSON to concurrent readers');
+
+        const health = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+        assert.strictEqual(health.phase, 'STOPPED');
+        assert.strictEqual(health.reason, 'OS_GRACEFUL_SHUTDOWN');
+        if (IS_WINDOWS) {
+          assert.strictEqual(fs.existsSync(swControl.ipcEndpoint), false, 'Empty mailbox removed on clean OS shutdown');
+        }
+      } finally {
+        if (readerProc && readerProc.exitCode === null) { try { readerProc.kill('SIGKILL'); } catch {} }
+        for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawned, dirs.root);
+      }
+    }
+
+    // 10B. Real Owner Mismatch before worker control publish MUST fail closed & NOT overwrite other owner's lock
+    {
+      const dirs = createIsolatedDirs('dsu-f01own-');
+      const port = 38700 + Math.floor(Math.random() * 500);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f01own-master-secret-32c!' });
+      const spawned: ChildProcess[] = [];
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice('F01OwnerMismatch', 'windows', ['local:read'], 'i31-f01-own');
+        const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+        const ownerPath = path.join(dirs.controlDir, `${hash}.daemon.lock`);
+        const controlPath = path.join(dirs.controlDir, `${hash}.control.json`);
+        const healthPath = path.join(dirs.controlDir, `${hash}.health.json`);
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const slowPreload = path.join(dirs.root, 'slow-worker-preload.js');
+        fs.writeFileSync(slowPreload, 'const deadline = Date.now() + 800; while (Date.now() < deadline) {}');
+
+        const daemon = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, fixtureSlowWritePreload: slowPreload, triggerOsShutdownSignalFile: path.join(dirs.root, 'unused-os-shutdown.flag') });
+        spawned.push(daemon);
+        await waitFor(() => {
+          if (!fs.existsSync(ownerPath) || !fs.existsSync(controlPath)) return false;
+          const logFile = path.join(dirs.logDir, 'agent-daemon.log');
+          return fs.existsSync(logFile) && fs.readFileSync(logFile, 'utf8').includes('Agent worker started with PID:');
+        }, 20000);
+        const otherOwner = JSON.stringify({
+          schemaVersion: 2,
+          deviceId: dev.deviceId,
+          instanceId: 'ffffffffffffffffffffffffffffffff',
+          daemonPid: 888888,
+          startedAt: Date.now()
+        });
+        fs.writeFileSync(ownerPath, otherOwner, { mode: 0o600 });
+
+        await waitFor(() => daemon.exitCode !== null, 30000);
+        assert.strictEqual(daemon.exitCode, 0);
+        assert.strictEqual(fs.readFileSync(ownerPath, 'utf8'), otherOwner, 'Must NOT overwrite another instance owner record');
+        const logText = fs.readFileSync(path.join(dirs.logDir, 'agent-daemon.log'), 'utf8');
+        assert.match(logText, /\[DAEMON\]\[FAIL_CLOSED\].*(IPC_CONTROL_PUBLISH_FAILURE|DAEMON_OWNERSHIP_LOST|Recovery state could not be verified)/);
+        assert.ok(fs.existsSync(healthPath));
+      } finally {
+        for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawned, dirs.root);
+      }
+    }
+
+    // 10C. Persistent Windows read-only/ACL write failure on controlPath MUST exhaust bounded retry and fail closed
+    if (IS_WINDOWS) {
+      const dirs = createIsolatedDirs('dsu-f01acl-');
+      const port = 39200 + Math.floor(Math.random() * 500);
+      const server = new GatewayServer({ port, host: '127.0.0.1', storageDir: path.join(dirs.root, 'gw'), masterSecret: 'i31-f01acl-master-secret-32c!' });
+      const spawned: ChildProcess[] = [];
+      let controlPathForCleanup = '';
+      try {
+        await server.start();
+        const dev = server.authManager.registerDevice('F01PersistFail', 'windows', ['local:read'], 'i31-f01-acl');
+        const hash = crypto.createHash('sha256').update(dev.deviceId.toLowerCase()).digest('hex');
+        const controlPath = path.join(dirs.controlDir, `${hash}.control.json`);
+        controlPathForCleanup = controlPath;
+        const healthPath = path.join(dirs.controlDir, `${hash}.health.json`);
+        fs.writeFileSync(path.join(dirs.configDir, '.env'), `GATEWAY_URL=ws://127.0.0.1:${port}/ws/agent\nAGENT_ID=${dev.deviceId}\nAGENT_TOKEN=${dev.token}\n`);
+
+        const slowPreload = path.join(dirs.root, 'slow-worker-preload.js');
+        fs.writeFileSync(slowPreload, 'const deadline = Date.now() + 800; while (Date.now() < deadline) {}');
+
+        const daemon = spawnDaemonWithProbeScript(dirs, { bootIdentity: boot1, fixtureSlowWritePreload: slowPreload, triggerOsShutdownSignalFile: path.join(dirs.root, 'unused-os-shutdown.flag') });
+        spawned.push(daemon);
+        await waitFor(() => fs.existsSync(controlPath), 20000);
+        execFileSync('attrib', ['+R', controlPath], { windowsHide: true });
+
+        await waitFor(() => daemon.exitCode !== null, 30000);
+        assert.strictEqual(daemon.exitCode, 0);
+        const health = JSON.parse(fs.readFileSync(healthPath, 'utf8'));
+        assert.strictEqual(health.phase, 'FAIL_CLOSED');
+        assert.strictEqual(health.reason, 'IPC_CONTROL_PUBLISH_FAILURE');
+        const logText = fs.readFileSync(path.join(dirs.logDir, 'agent-daemon.log'), 'utf8');
+        assert.match(logText, /\[DAEMON\]\[CONTROL_PUBLISH_ERROR\] code=EPERM errno=-4048 syscall=rename/);
+        assert.strictEqual(fs.readdirSync(dirs.controlDir).filter(f => f.endsWith('.tmp')).length, 0, 'No leftover .tmp files');
+      } finally {
+        if (controlPathForCleanup && fs.existsSync(controlPathForCleanup)) {
+          try { execFileSync('attrib', ['-R', controlPathForCleanup], { windowsHide: true }); } catch {}
+        }
+        for (const a of server.connectionManager.getConnectedAgents()) try { a.socket.terminate(); } catch {}
+        await server.stop().catch(() => {});
+        cleanupSpawnedAndDir(spawned, dirs.root);
+      }
+    }
+  });
 
   return { passed, failed };
 }

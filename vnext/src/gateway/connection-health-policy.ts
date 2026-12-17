@@ -6,13 +6,36 @@
  */
 
 import { createHash, timingSafeEqual } from 'crypto';
+import type { RunnerInventorySummary } from '../local-agent/runner-inventory';
 
 export const HEARTBEAT_INTERVAL_MS = 15_000; // 15 seconds agent heartbeat frequency
 export const HEARTBEAT_TTL_MS = 45_000;      // 45 seconds timeout (3x interval, accommodates network jitter and 2 missed heartbeats)
+export const PENDING_REGISTRATION_TTL_MS = 20_000; // Bounded window between acceptWebSocket and AGENT_REGISTER
+export const MAX_PENDING_AGENT_SOCKETS = 64;
+
+export interface PendingRegistrationAttachment {
+  pendingRegistration: true;
+  acceptedAt: number;
+  registrationDeadlineAt: number;
+}
+
+export function isPendingRegistrationAttachment(att: unknown): att is PendingRegistrationAttachment {
+  return !!att && typeof att === 'object' &&
+    (att as PendingRegistrationAttachment).pendingRegistration === true &&
+    typeof (att as PendingRegistrationAttachment).registrationDeadlineAt === 'number' &&
+    !('sessionId' in att && (att as any).sessionId);
+}
 
 export interface AgentSessionAttachment {
   sessionId: string;
   supportsAttemptFencing?: boolean;
+  supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
+  supportsGitNetwork?: boolean;
+  runnerInventory?: RunnerInventorySummary;
+  executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
   recoveryCommitPending?: boolean;
@@ -29,6 +52,13 @@ export interface AgentSessionAttachment {
 export interface AgentSessionInfo {
   sessionId: string;
   supportsAttemptFencing?: boolean;
+  supportsExecutionCancellation?: boolean;
+  supportsArtifactTransfer?: boolean;
+  supportsLargeArtifactTransfer?: boolean;
+  largeArtifactProtocolVersion?: 'large-v1';
+  supportsGitNetwork?: boolean;
+  runnerInventory?: RunnerInventorySummary;
+  executionPolicyRevision?: string;
   reconnectProofHash?: string;
   reconnectSequence?: number;
   recoveryCommitPending?: boolean;

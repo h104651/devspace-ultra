@@ -751,12 +751,14 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
     const webSockets: TestMockWebSocket[] = [];
     let batchCalls = 0;
     let singleKeyCalls = 0;
+    const singleKeyNames: string[] = [];
     let injectFailMode: 'none' | 'preflight' | 'batch' | 'commit' = 'none';
 
     // Deliberately declare 2 parameters (put.length === 2) to prove DO NEVER uses storage.put.length!
     const put = async (keyOrEntries: string | Record<string, any>, value?: any) => {
       if (typeof keyOrEntries === 'string') {
         singleKeyCalls++;
+        singleKeyNames.push(keyOrEntries);
         if (injectFailMode === 'preflight' && keyOrEntries === 'agent-recovery-reservations-v1') {
           throw new Error('INJECTED_PREFLIGHT_PUT_FAIL');
         }
@@ -875,6 +877,7 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
     webSockets.push(wsOk);
     const singleBefore = singleKeyCalls;
     const batchBefore = batchCalls;
+    const singleNamesBefore = singleKeyNames.length;
     await gateway.webSocketMessage(wsOk as any, JSON.stringify({
       type: 'AGENT_REGISTER', deviceId: dev.deviceId, token: dev.token, capabilities: ['local:read_file'],
       supportsAttemptFencing: true,
@@ -884,10 +887,14 @@ export async function runIssue31GatewayRecoveryTests(): Promise<{ passed: number
     const regMsg = wsOk.sentMessages.find(m => m.type === 'AGENT_REGISTERED');
     assert.ok(regMsg && regMsg.recoveryCommitRequired === true);
     assert.strictEqual(batchCalls, batchBefore + 1, 'Atomic batch put must be called once');
-    // Only watchdog deadline update uses single-key put during rearmUnifiedAlarm; neither authority nor reservation used split put.
-    assert.ok(singleKeyCalls <= singleBefore + 1);
+    // Neither authority nor reservation used split single-key put; only pending-registration commit clear + watchdog deadline use single-key put.
+    const addedSingleKeys = singleKeyNames.slice(singleNamesBefore);
+    assert.ok(!addedSingleKeys.includes('agent-recovery-reservations-v1'), 'Reservation must not use single-key put during recovery registration');
+    assert.ok(!addedSingleKeys.includes('agent-session-authority-v1'), 'Session authority must not use single-key put during recovery registration');
+    assert.ok(singleKeyCalls <= singleBefore + 2);
     assert.strictEqual(kv.get('agent-session-authority-v1')?.[dev.deviceId], regMsg.sessionId);
     assert.strictEqual(kv.get('agent-recovery-reservations-v1')?.[dev.deviceId]?.status, 'consumed_pending_commit');
+    assert.strictEqual(kv.get('agent-pending-registration-v1')?.[dev.deviceId], undefined);
 
     // G. Injected commit ACK persistence failure -> pending MUST remain true, reservation stays consumed_pending_commit, TASK_CLAIM_POLL still blocked!
     const queuedTask = (gateway as any).taskStore.createTask({

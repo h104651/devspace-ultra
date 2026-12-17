@@ -1,0 +1,5 @@
+R06 Recovery & Deployment Preflight verification: win32/arm64 v22.24.0
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
+runR06RecoveryDeploymentPreflightTests: {"passed":10,"failed":0}
+R06 total: {"passed":24,"failed":0}

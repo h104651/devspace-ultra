@@ -82,10 +82,22 @@ export async function runRemoteMcpHttpTests(): Promise<{ passed: number; failed:
     assert.ok(toolNames.includes('kaggle_run'));
     assert.ok(toolNames.includes('remote_task_submit'));
     assert.ok(toolNames.includes('remote_task_status'));
+    assert.ok(toolNames.includes('task_inventory'));
     assert.ok(toolNames.includes('remote_task_wait'), 'Remote MCP must expose event-driven remote_task_wait');
     assert.ok(toolNames.includes('kaggle_workspace_get'));
     assert.ok(toolNames.includes('kaggle_workspace_file'));
     assert.ok(toolNames.includes('kaggle_workspace_continue'));
+    passed++;
+
+    const inventoryRead = await makeMcpRequest('/mcp', { method: 'tools/call', params: { name: 'task_inventory', arguments: {} } }, clientToken);
+    assert.strictEqual(inventoryRead.statusCode, 200);
+    const inventory = JSON.parse(inventoryRead.body.result.content[0].text);
+    assert.strictEqual(inventory.snapshotComplete, true);
+    assert.strictEqual(inventory.maintenanceAuthorized, false);
+    const { token: limitedToken } = server.authManager.registerClient('Inventory denied fixture', ['mcp:access', 'tasks:read']);
+    const deniedInventory = await makeMcpRequest('/mcp', { method: 'tools/call', params: { name: 'task_inventory', arguments: {} } }, limitedToken);
+    assert.ok(deniedInventory.statusCode === 403 || deniedInventory.body.result?.isError === true);
+    assert.ok(JSON.stringify(deniedInventory.body).includes('tasks:inventory'));
     passed++;
 
     // Test 3: Authenticated tools/call for remote_task_submit
@@ -253,6 +265,41 @@ export async function runRemoteMcpHttpTests(): Promise<{ passed: number; failed:
     assert.strictEqual(wsFileCall.statusCode, 200);
     const wsFileParsed = JSON.parse(wsFileCall.body.result.content[0].text);
     assert.strictEqual(wsFileParsed.path, 'PROJECT_CONTEXT.md');
+    passed++;
+
+    // Synthetic persisted tasks exercise the actual HTTP/MCP data and cancel
+    // paths without opening the reserved Git mutation submission route.
+    const genericScopes=['tasks:read','artifacts:read','tasks:submit','tasks:cancel','mcp:access'];
+    const generic=server.authManager.registerClient('Git data generic fixture',genericScopes).token;
+    const address=server.httpServer.address() as any;
+    const request=async(route:string,token:string,method='GET')=>fetch('http://127.0.0.1:'+address.port+route,{
+      method,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+      ...(method==='POST'?{body:JSON.stringify({reason:'synthetic fixture'})}:{}),
+      signal:AbortSignal.timeout(5000)
+    });
+    for(const cap of ['local:git_read','local:git_write','local:git_network']) {
+      const scope=cap.replace('local:git_','local:git:');
+      const allowed=server.authManager.registerClient('Git explicit scope fixture',[...genericScopes,scope]).token;
+      const task=server.taskStore.createTask({backend:'local',capability:cap,targetDeviceId:'http-test-dev',payload:{projectId:'synthetic'}});
+      const artifact=server.artifactStore.saveArtifact(task.taskId,'fixture.bin',Buffer.from('synthetic'),'binary','application/octet-stream');
+      for(const route of ['/api/tasks/'+task.taskId,'/api/tasks/'+task.taskId+'/logs','/api/tasks/'+task.taskId+'/artifacts','/api/artifacts/'+artifact.id]) {
+        const denied=await request(route,generic);assert.strictEqual(denied.status,403,cap+' generic '+route);await denied.text();
+        const permitted=await request(route,allowed);assert.strictEqual(permitted.status,200,cap+' explicit '+route);await permitted.text();
+      }
+      const waitCall=(token:string)=>makeMcpRequest('/mcp',{method:'tools/call',params:{name:'remote_task_wait',arguments:{taskId:task.taskId,timeoutMs:0}}},token);
+      const deniedWait=await waitCall(generic);
+      assert.ok(deniedWait.statusCode===403||deniedWait.body?.result?.isError===true||deniedWait.body?.error,'generic wait must be denied');
+      const allowedWait=await waitCall(allowed);
+      assert.strictEqual(allowedWait.statusCode,200);
+      assert.notStrictEqual(allowedWait.body?.result?.isError,true);
+      assert.strictEqual(JSON.parse(allowedWait.body.result.content[0].text).taskId,task.taskId);
+      const deniedCancel=await request('/api/tasks/'+task.taskId+'/cancel',generic,'POST');
+      assert.strictEqual(deniedCancel.status,403);await deniedCancel.text();
+      assert.strictEqual(server.taskStore.getTask(task.taskId)?.status,'queued');
+      const allowedCancel=await request('/api/tasks/'+task.taskId+'/cancel',allowed,'POST');
+      assert.strictEqual(allowedCancel.status,200);await allowedCancel.text();
+      assert.strictEqual(server.taskStore.getTask(task.taskId)?.status,'cancelled');
+    }
     passed++;
   } catch (err: any) {
     console.error('Remote MCP HTTP test failed:', err);

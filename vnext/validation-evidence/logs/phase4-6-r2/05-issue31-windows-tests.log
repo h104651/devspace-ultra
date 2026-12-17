@@ -1,0 +1,24 @@
+# Command: node "C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\node_modules\ts-node\dist\bin.js" tests/run-issue31-windows-tests.ts
+# Cwd: vnext
+# Started: 2026-12-09T03:51:20.631Z
+# Finished: 2026-12-09T03:56:33.857Z
+# ExitCode: 0
+--- STDOUT ---
+Issue #31 isolated verification: win32/arm64 v22.23.2
+runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
+runIssue31GatewayRecoveryTests: {"passed":7,"failed":0}
+runIssue31LocalRecoveryAndShutdownTests: {"passed":9,"failed":0}
+Issue #31 total: {"passed":24,"failed":0}
+--- STDERR ---
+Failed to hydrate durable session authority: Error: DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\gateway-durable-object.ts:326:15)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+Native helper binary SHA-256 mismatch for arm64: expected 'e61429ff3246c4f53ade57f8bcff14a25999efc0974a981d8bbe1fc26de8
+c579', actual 'ab360bf0f32359362b5cda0c45504ce1aec609a775e9d94495a6aa07e493be26'
+��� C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\scripts\windo
+ws\build-shutdown-watcher.ps1:92 �r��:13
++             throw "Native helper binary SHA-256 mismatch for ${target ...
++             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Native helper b...a6aa07e493be26':String) [], RuntimeException
+    + FullyQualifiedErrorId : Native helper binary SHA-256 mismatch for arm64: expected 'e61429ff3246c4f53ade57f8bcff1 
+   4a25999efc0974a981d8bbe1fc26de8c579', actual 'ab360bf0f32359362b5cda0c45504ce1aec609a775e9d94495a6aa07e493be26'

@@ -1,0 +1,23 @@
+# Command: node vnext/tests/large-artifact-coordinator-adapter.test.cjs && node vnext/tests/large-artifact-publication.test.cjs && node vnext/tests/large-artifact-sqlite.test.cjs && node vnext/tests/r2-durable-accounting.test.cjs
+# Cwd: .
+# Started: 2026-12-09T03:56:33.859Z
+# Finished: 2026-12-09T03:56:40.684Z
+# ExitCode: 0
+--- STDOUT ---
+GATEWAY_LARGE_COORDINATOR_ADAPTER PASS 15 bytes 17825796 (TaskStore mocked, receiver real)
+LARGE_R2_PUBLICATION PASS 17 (mock R2 and quota, real stream and SHA-256, max 20 MiB)
+LARGE_SQLITE_R2_CHAIN PASS 19 bytes 17825796 (real on-disk SQLite, mock TaskStore/R2/quota)
+R2_DURABLE_ACCOUNTING PASS 10
+--- STDERR ---
+(node:14176) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[R2_GUARD] Failed to hydrate R2 accounting: Error: READ_FAILED
+    at Object.getR2UsageAccounting (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\r2-durable-accounting.test.cjs:3:138)
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\dist\cloudflare\r2-usage-guard.js:106:54
+    at R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\dist\cloudflare\r2-usage-guard.js:71:26)
+[R2_GUARD] Failed to hydrate R2 accounting: Error: R2_ACCOUNTING_INVALID
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\dist\cloudflare\r2-usage-guard.js:111:31
+    at async R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\dist\cloudflare\r2-usage-guard.js:71:20)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\r2-durable-accounting.test.cjs:9:96
+    at async test (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\r2-durable-accounting.test.cjs:4:41)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\r2-durable-accounting.test.cjs:9:1

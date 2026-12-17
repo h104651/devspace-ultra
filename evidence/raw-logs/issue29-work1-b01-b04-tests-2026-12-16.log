@@ -1,0 +1,16 @@
+[AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Session fenced: authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Registration timeout); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[DO] Durable rollback failed for dev-005f3864218b; failing closed: Injected rollback authority put failure
+[DO] Failed persisting durable uncertainty marker for dev-005f3864218b: Injected KV uncertainty write failure (tests SQLite audit fallback)
+[DO] Durable rollback failed for dev-6663b35f5355; failing closed: Injected atomic recovery rollback failure
+[DO] Durable rollback failed for dev-539d7316ad4f; failing closed: Injected rollback put failure after attach error
+[DO] cleanupExpiredArtifacts failed during alarm: Injected R2 cleanup failure
+[DO] cleanupExpiredArtifacts failed during alarm: Injected R2 cleanup failure
+[DO] Alarm rearm failed (alarm.finally): Injected setAlarm storage fault
+[DO] cleanupExpiredArtifacts failed during alarm: Dual cleanup boom
+[DO] Alarm rearm failed (alarm.finally): Dual setAlarm boom
+Issue29 Watchdog Lifecycle Tests: 12 passed, 0 failed
+B01-B04/Lifecycle: {"passed":12,"failed":0}

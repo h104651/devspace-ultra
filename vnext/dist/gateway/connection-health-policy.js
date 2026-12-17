@@ -6,7 +6,8 @@
  * shared across Gateway Durable Object, ConnectionManager, TaskRouter, and MCP handlers.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.HEARTBEAT_TTL_MS = exports.HEARTBEAT_INTERVAL_MS = void 0;
+exports.MAX_PENDING_AGENT_SOCKETS = exports.PENDING_REGISTRATION_TTL_MS = exports.HEARTBEAT_TTL_MS = exports.HEARTBEAT_INTERVAL_MS = void 0;
+exports.isPendingRegistrationAttachment = isPendingRegistrationAttachment;
 exports.isSessionHealthy = isSessionHealthy;
 exports.getSessionLifecycleState = getSessionLifecycleState;
 exports.parseReconnectIdentity = parseReconnectIdentity;
@@ -15,6 +16,14 @@ exports.canResumeSession = canResumeSession;
 const crypto_1 = require("crypto");
 exports.HEARTBEAT_INTERVAL_MS = 15_000; // 15 seconds agent heartbeat frequency
 exports.HEARTBEAT_TTL_MS = 45_000; // 45 seconds timeout (3x interval, accommodates network jitter and 2 missed heartbeats)
+exports.PENDING_REGISTRATION_TTL_MS = 20_000; // Bounded window between acceptWebSocket and AGENT_REGISTER
+exports.MAX_PENDING_AGENT_SOCKETS = 64;
+function isPendingRegistrationAttachment(att) {
+    return !!att && typeof att === 'object' &&
+        att.pendingRegistration === true &&
+        typeof att.registrationDeadlineAt === 'number' &&
+        !('sessionId' in att && att.sessionId);
+}
 /**
  * Determines whether an agent session is healthy based on physical connection and heartbeat freshness.
  * Accurately handles the initial registration phase where connectedAt serves as initial heartbeat.

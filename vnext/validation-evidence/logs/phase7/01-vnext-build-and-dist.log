@@ -1,0 +1,20 @@
+tsc --noEmit: EXIT=0
+
+=== git diff --cached --stat -- vnext/dist/ ===
+ vnext/dist/cloudflare/gateway-durable-object.js  |   7 +-
+ vnext/dist/gateway/large-artifact-coordinator.js |  82 ++++++++++------
+ vnext/dist/local-agent/client.js                 |   6 +-
+ vnext/dist/local-agent/runner-inventory.js       | 113 ++++++++++++++++-------
+ 4 files changed, 143 insertions(+), 65 deletions(-)
+
+=== git status -s -- vnext/src/ vnext/dist/ vnext/tests/ ===
+M  vnext/dist/cloudflare/gateway-durable-object.js
+M  vnext/dist/gateway/large-artifact-coordinator.js
+M  vnext/dist/local-agent/client.js
+M  vnext/dist/local-agent/runner-inventory.js
+ M vnext/src/cloudflare/gateway-durable-object.ts
+ M vnext/src/gateway/large-artifact-coordinator.ts
+ M vnext/src/local-agent/client.ts
+ M vnext/src/local-agent/runner-inventory.ts
+ M vnext/tests/cloudflare/r2-cost-guard.test.ts
+ M vnext/tests/unit/runner-management.test.ts

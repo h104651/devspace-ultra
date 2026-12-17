@@ -1,0 +1,7 @@
+# Command: node vnext/tests/large-artifact-workerd-e2e.test.cjs
+# Cwd: .
+# Started: 2026-12-09T03:56:40.685Z
+# Finished: 2026-12-09T03:56:53.936Z
+# ExitCode: 0
+--- STDOUT ---
+LARGE_WORKERD_E2E PASS 12 (workerd DO SQLite + FixedLengthStream + R2 + WS resume + replay + SHA-256)

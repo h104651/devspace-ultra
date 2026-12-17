@@ -122,6 +122,8 @@ export async function runWindowsServiceStandardizationUnitTests(): Promise<{ pas
       'ipc-control.js',
       'ipc-security.js',
       'ipc-private-acl.ps1',
+      'migrate-private-dir-acl.ps1',
+      'preflight-service-dirs.js',
       'launch-daemon.vbs',
       'service-config.json.example',
       'service-config.js',
@@ -131,6 +133,8 @@ export async function runWindowsServiceStandardizationUnitTests(): Promise<{ pas
       'restart-agent.ps1',
       'check-status.ps1',
       'register-agent-task.ps1',
+      'register-health-monitor-task.ps1',
+      'verify-health-monitor.ps1',
       'unregister-agent-task.ps1',
       'Start-Agent.bat',
       'Stop-Agent.bat',
@@ -228,6 +232,156 @@ export async function runWindowsServiceStandardizationUnitTests(): Promise<{ pas
     const install = fs.readFileSync(path.resolve(__dirname, '../../scripts/windows/register-health-monitor-task.ps1'), 'utf8');
     assert.ok(install.includes('-ConfirmInstall') && install.includes('-RunLevel Limited'));
     assert.ok(!/Start-ScheduledTask|Stop-ScheduledTask|Restart-Service|Stop-Process|Remove-Item|\s-Force\b/i.test(install));
+
+    const verifyMon = fs.readFileSync(path.resolve(__dirname, '../../scripts/windows/verify-health-monitor.ps1'), 'utf8');
+    assert.ok(!/Register-ScheduledTask|Unregister-ScheduledTask|Start-ScheduledTask|Stop-ScheduledTask|Stop-Process|Remove-Item|Set-Acl/i.test(verifyMon));
+
+    const migratePs1 = fs.readFileSync(path.resolve(__dirname, '../../scripts/windows/migrate-private-dir-acl.ps1'), 'utf8');
+    assert.ok(migratePs1.includes('-ConfirmMigrate') && migratePs1.includes('ipc-private-acl.ps1'));
+    assert.ok(!/\btakeown\b|-Recurse\b|SetOwner\s*\(/i.test(migratePs1), 'Migration script must never takeown or recurse');
+
+    // F02: IPC_OWNER_NOT_LIVE + FAIL_CLOSED diagnostic correlation & stale/mismatched rejection
+    const bootA = 'a'.repeat(64);
+    const bootB = 'b'.repeat(64);
+    const instOld = '1'.repeat(32);
+    const instOwner = '2'.repeat(32);
+    const instNew = '3'.repeat(32);
+    const validFailDiag = {
+      deviceId: 'fixture',
+      state: 'FAIL_CLOSED',
+      reason: 'IPC_ACL_INVALID_BACKUP_DIR',
+      recordedAt: new Date(now - 1000).toISOString(),
+      bootEpochFingerprint: bootB,
+      attemptInstanceId: instNew,
+      previousInstanceId: instOwner
+    };
+    const ownerNotLiveAlert = monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now);
+    assert.strictEqual(ownerNotLiveAlert.phase, 'ALERT');
+    assert.strictEqual(ownerNotLiveAlert.reason, 'IPC_ACL_INVALID_BACKUP_DIR');
+
+    // Healthy live session with coexisting FAIL_CLOSED diagnostic must NEVER be overridden
+    const healthyWithOldDiag = monitor.classifyHealth({
+      ...healthy,
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now);
+    assert.strictEqual(healthyWithOldDiag.phase, 'HEALTHY');
+    assert.strictEqual(healthyWithOldDiag.reason, 'RECENT_GATEWAY_ACK');
+
+    // Stale diagnostic older than ownerContext.startedAt -> rejected (PENDING, not immediate ALERT)
+    const staleOwnerDiag = monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 5_000 },
+      recoveryDiagnostic: { ...validFailDiag, attemptInstanceId: instOld, previousInstanceId: undefined, recordedAt: new Date(now - 20_000).toISOString() }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now);
+    assert.strictEqual(staleOwnerDiag.phase, 'PENDING');
+    assert.strictEqual(staleOwnerDiag.reason, 'IPC_OWNER_NOT_LIVE');
+
+    // Stale diagnostic older than previous HEALTHY sample -> rejected
+    const stalePrevHealthy = monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 30_000 },
+      recoveryDiagnostic: { ...validFailDiag, recordedAt: new Date(now - 20_000).toISOString() }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, { phase: 'HEALTHY', recordedAt: new Date(now - 5_000).toISOString() }, now);
+    assert.strictEqual(stalePrevHealthy.phase, 'PENDING');
+
+    // Mismatched boot identity, mismatched deviceId, mismatched previousInstanceId, or missing boot fingerprint -> rejected
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      recoveryDiagnostic: { ...validFailDiag, bootEpochFingerprint: bootA }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      recoveryDiagnostic: { ...validFailDiag, deviceId: 'other-device' }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000 },
+      recoveryDiagnostic: { ...validFailDiag, previousInstanceId: instOld }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      recoveryDiagnostic: { state: 'FAIL_CLOSED', reason: 'IPC_ACL_INVALID_BACKUP_DIR', recordedAt: new Date(now - 1000).toISOString() }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true }, true, undefined, now).phase, 'PENDING');
+
+    // B02/B03/B04 contracts: verify-health-monitor, monitor correlation & migrate state machine
+    assert.ok(verifyMon.includes('Assert-ServiceStatus') && verifyMon.includes('HEARTBEAT_ACK') && verifyMon.includes('MONITOR_TASK_FUTURE_TIMESTAMP'));
+    assert.ok(migratePs1.includes('PRECHECK_VERIFIED') && migratePs1.includes('PRE_MUTATION_AUDIT_PERSISTED') &&
+      migratePs1.includes('ACL_MUTATION_ATTEMPTED') && migratePs1.includes('ACL_MUTATED') &&
+      migratePs1.includes('VALIDATOR_VERIFIED') && migratePs1.includes('AUDIT_COMMITTED') &&
+      migratePs1.includes('MUTATION_UNCERTAIN'));
+
+    // B03: requireAttemptCorrelation rejects missing attemptId, missing previousInstanceId, unrelated expectedAttemptInstanceId, and ambiguous CONTROL_NOT_FOUND
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: { ...validFailDiag, attemptInstanceId: undefined }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: { ...validFailDiag, previousInstanceId: undefined }
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'CONTROL_NOT_FOUND: fixture',
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true }, false, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, expectedAttemptInstanceId: instOld }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, expectedAttemptInstanceId: instNew }, true, undefined, now).phase, 'ALERT');
+
+    // R3-01 / B03: missing expectedAttemptInstanceId must NOT match solely via previousInstanceId;
+    // recoveryContext.bootEpochFingerprint and startedAt must also match.
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, expectedPreviousInstanceId: instOwner }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryContext: { expectedAttemptInstanceId: instNew, expectedPreviousInstanceId: instOwner, bootEpochFingerprint: bootA, startedAt: now - 5_000 },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, requireRecoveryContextMeta: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryContext: { expectedAttemptInstanceId: instNew, expectedPreviousInstanceId: instOwner, bootEpochFingerprint: bootB, startedAt: now - 500 },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, requireRecoveryContextMeta: true }, true, undefined, now).phase, 'PENDING');
+    assert.strictEqual(monitor.classifyHealth({
+      ok: false,
+      error: 'IPC_OWNER_NOT_LIVE: operator reconciliation required.',
+      ownerContext: { instanceId: instOwner, startedAt: now - 10_000, bootEpochFingerprint: bootA },
+      recoveryContext: { expectedAttemptInstanceId: instNew, expectedPreviousInstanceId: instOwner, bootEpochFingerprint: bootB, startedAt: now - 5_000 },
+      recoveryDiagnostic: validFailDiag
+    }, { ...ctx, currentBootEpochFingerprint: bootB, requireCurrentBootMatch: true, requireAttemptCorrelation: true, requireRecoveryContextMeta: true }, true, undefined, now).phase, 'ALERT');
+    assert.ok(migratePs1.includes('Write-ImmutableAuditFile') && migratePs1.includes('.pre-mutation') && migratePs1.includes('.error'));
     passed++;
   } catch (err) {
     console.error('Independent health monitor contract failed:', err);

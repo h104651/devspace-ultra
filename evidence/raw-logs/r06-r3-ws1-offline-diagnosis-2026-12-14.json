@@ -1,0 +1,310 @@
+{
+  "diagnosedAtUtc": "2026-12-14T09:35:37.471Z",
+  "readOnly": true,
+  "host": "TESTPC",
+  "deviceId": "win11-arm64-workstation",
+  "productionRelease": "139c5b9",
+  "lastBootUpTimeUtc": "2026-12-14T00:43:16.3298880Z",
+  "activeDevSpaceProcesses": [],
+  "backupRootAcl": {
+    "path": "C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups",
+    "areAccessRulesProtected": true,
+    "sddl": "O:S-1-5-21-3495889587-2993447374-3618865335-1000G:S-1-5-21-3495889587-2993447374-3618865335-513D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;S-1-5-21-3495889587-2993447374-3618865335-1000)"
+  },
+  "scheduledTasks": [
+    {
+      "taskName": "DevSpaceUltra_LocalAgent",
+      "state": "Ready",
+      "execute": "C:\\Windows\\System32\\wscript.exe",
+      "arguments": "\"C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-139c5b9\\vnext\\scripts\\windows\\launch-daemon.vbs\"",
+      "lastRunTime": "2026-12-14T02:48:14.0000000Z",
+      "lastTaskResult": 0
+    }
+  ],
+  "applicationEventsAroundOffline": [
+    {
+      "timeUtc": "2026-12-14T05:10:21.1995899Z",
+      "id": 10001,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Ending session 1 started ‎2026‎-‎12‎-‎14T05:09:58.741722800Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:21.0026851Z",
+      "id": 10001,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Ending session 0 started ‎2026‎-‎12‎-‎14T05:10:01.404767600Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:21.0020556Z",
+      "id": 10001,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Ending session 0 started ‎2026‎-‎12‎-‎14T05:09:56.530347100Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:21.0127047Z",
+      "id": 1042,
+      "provider": "MsiInstaller",
+      "summary": "Ending a Windows Installer transaction: C:\\Users\\testuser\\AppData\\Local\\Temp\\WinGet\\OpenJS.NodeJS.22.22.24.0\\node-v22.24.0-arm64.msi. Client Process Id: 23116."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:20.7995942Z",
+      "id": 1033,
+      "provider": "MsiInstaller",
+      "summary": "Windows Installer installed the product. Product Name: Node.js. Product Version: 22.24.0. Product Language: 1033. Manufacturer: Node.js Foundation. Installation success or error status: 0."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:20.7986561Z",
+      "id": 11707,
+      "provider": "MsiInstaller",
+      "summary": "Product: Node.js -- Installation completed successfully."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.4066044Z",
+      "id": 10000,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Starting session 0 - ‎2026‎-‎12‎-‎14T05:10:01.404767600Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0924019Z",
+      "id": 10002,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Shutting down application or service 'Node.js JavaScript Runtime'."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0923993Z",
+      "id": 10002,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Shutting down application or service 'Node.js JavaScript Runtime'."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0923963Z",
+      "id": 10002,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Shutting down application or service 'Node.js JavaScript Runtime'."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0923926Z",
+      "id": 10002,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Shutting down application or service 'Node.js JavaScript Runtime'."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0923794Z",
+      "id": 10002,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Shutting down application or service 'Node.js JavaScript Runtime'."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0853063Z",
+      "id": 10006,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application or service 'Node.js JavaScript Runtime' could not be shut down."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0852986Z",
+      "id": 10006,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application or service 'Node.js JavaScript Runtime' could not be shut down."
+    },
+    {
+      "timeUtc": "2026-12-14T05:10:01.0852870Z",
+      "id": 10006,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application or service 'Node.js JavaScript Runtime' could not be shut down."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7463499Z",
+      "id": 10000,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Starting session 1 - ‎2026‎-‎12‎-‎14T05:09:58.741722800Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7449935Z",
+      "id": 10005,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Machine restart is required."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7449821Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 17064) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7431730Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 15212) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7401269Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 5600) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7378949Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 18472) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7361645Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 20836) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7343777Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 18968) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7324995Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 13572) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:58.7303665Z",
+      "id": 10010,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Application 'C:\\Program Files\\nodejs\\node.exe' (pid 20760) cannot be restarted - Application SID does not match Conductor SID.."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:56.5358997Z",
+      "id": 10000,
+      "provider": "Microsoft-Windows-RestartManager",
+      "summary": "Starting session 0 - ‎2026‎-‎12‎-‎14T05:09:56.530347100Z."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:56.2528785Z",
+      "id": 8216,
+      "provider": "System Restore",
+      "summary": "Skipping creation of restore point (Process = C:\\Windows\\system32\\msiexec.exe /V; Description = Installed Node.js) as there is a restore point avaliable which is recent enough for System Restore."
+    },
+    {
+      "timeUtc": "2026-12-14T05:09:56.1881955Z",
+      "id": 1040,
+      "provider": "MsiInstaller",
+      "summary": "Beginning a Windows Installer transaction: C:\\Users\\testuser\\AppData\\Local\\Temp\\WinGet\\OpenJS.NodeJS.22.22.24.0\\node-v22.24.0-arm64.msi. Client Process Id: 23116."
+    }
+  ],
+  "systemPowerBootEventsSinceBoot": [
+    {
+      "timeUtc": "2026-12-14T00:43:32.0142888Z",
+      "id": 6005,
+      "provider": "EventLog",
+      "summary": "The Event log service was started."
+    }
+  ],
+  "controlDirEntries": [
+    {
+      "name": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.health.json",
+      "bytes": 681,
+      "lastWriteUtc": "2026-12-14T05:10:00.791Z"
+    },
+    {
+      "name": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lifecycle.guard",
+      "bytes": 0,
+      "lastWriteUtc": "2026-12-07T07:56:54.306Z"
+    },
+    {
+      "name": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.monitor-health.json",
+      "bytes": 162,
+      "lastWriteUtc": "2026-12-14T02:59:40.830Z"
+    },
+    {
+      "name": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.recovery-diagnostic.json",
+      "bytes": 280,
+      "lastWriteUtc": "2026-12-14T02:48:24.723Z"
+    }
+  ],
+  "lockDirEntries": [],
+  "ipcStatus": {
+    "ok": false,
+    "error": "CONTROL_NOT_FOUND: No active control record for device 'win11-arm64-workstation' at 'C:\\Users\\testuser\\.devspace-ultra\\agent-control\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.control.json'.",
+    "lastKnownHealth": {
+      "phase": "STOPPED",
+      "reason": "OPERATOR_STOP",
+      "recordedAt": "2026-12-14T05:10:00.797Z",
+      "exitCode": 0
+    },
+    "recoveryDiagnostic": {
+      "state": "COMMITTED",
+      "reason": "REBOOT_RECOVERY_COMMITTED",
+      "recordedAt": "2026-12-14T02:48:24.729Z",
+      "backupDirName": "reboot-recovery-2026-12-14T02-48-17-477Z-21142b64"
+    }
+  },
+  "healthRecord": {
+    "version": 1,
+    "deviceId": "win11-arm64-workstation",
+    "instanceId": "d56bc31f1b4081585ba9dc0bdb45ac2b",
+    "daemonPid": 18472,
+    "workerPid": null,
+    "phase": "STOPPED",
+    "reason": "OPERATOR_STOP",
+    "exitCode": 0,
+    "recordedAt": "2026-12-14T05:10:00.797Z",
+    "cleanShutdown": {
+      "schemaVersion": 2,
+      "verified": true,
+      "trigger": "SIGNAL_STOP",
+      "bootEpochFingerprint": "d33117bf7866775d4421dfce04cccc498e9fb793a7314680fed097a93e06001c",
+      "daemonPid": 18472,
+      "daemonCreationFileTime": "134416900941554907",
+      "workerExitCode": 0,
+      "lockReleased": true,
+      "mailboxCleaned": true,
+      "ipcEndpointName": "9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.d56bc31f1b4081585ba9dc0bdb45ac2b.ipc",
+      "stoppedAt": "2026-12-14T05:10:00.797Z"
+    }
+  },
+  "monitorHealthRecord": {
+    "version": 1,
+    "deviceId": "win11-arm64-workstation",
+    "phase": "HEALTHY",
+    "reason": "RECENT_GATEWAY_ACK",
+    "firstUnhealthyAt": null,
+    "recordedAt": "2026-12-14T02:59:40.827Z"
+  },
+  "recoveryDiagnosticRecord": {
+    "version": 1,
+    "deviceId": "win11-arm64-workstation",
+    "state": "COMMITTED",
+    "reason": "REBOOT_RECOVERY_COMMITTED",
+    "recordedAt": "2026-12-14T02:48:24.729Z",
+    "journalId": "782f0fc0f839e8de9db03410bea6e66a",
+    "backupDirName": "reboot-recovery-2026-12-14T02-48-17-477Z-21142b64",
+    "recoveryEpoch": 2
+  },
+  "daemonLogTail": [
+    "[2026-12-14T02:48:14.517Z] Device Name        : Workstation-1",
+    "[2026-12-14T02:48:19.052Z] [DAEMON][RECOVERY] Cross-boot recovery authorized (epoch=2, backupDir=C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-backups\\reboot-recovery-2026-12-14T02-48-17-477Z-21142b64).",
+    "[2026-12-14T02:48:19.208Z] [DAEMON] Private Windows IPC mailbox ready.",
+    "[2026-12-14T02:48:19.366Z] [DAEMON] Starting agent-cli process (lockPath=C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock, recoveryMode=true, initialDelayMs=0)...",
+    "[2026-12-14T02:48:19.372Z] [DAEMON] Agent worker started with PID: 5600",
+    "[2026-12-14T02:48:19.557Z] [DAEMON][SHUTDOWN_WATCHER] Native watcher ready (pid=15948, hwnd=2950842).",
+    "====================================================",
+    "       DevSpace Ultra - Local Outbound Agent        ",
+    "====================================================",
+    "Gateway URL        : wss://devspace-ultra-gateway.abdul-hsu.workers.dev/ws/agent",
+    "Device ID          : win11-arm64-workstation",
+    "Device Name        : Workstation-1",
+    "Config Directory   : C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config",
+    "Projects Config    : C:\\Users\\testuser\\AppData\\Local\\devspace-ultra-config\\projects.json",
+    "Allow Raw Shell    : false",
+    "----------------------------------------------------",
+    "[AGENT] Lock acquired: C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock (pid=5600)",
+    "[2026-12-14T02:48:22.887Z] [DAEMON] Lock ownership confirmed for PID 5600 (C:\\Users\\testuser\\.devspace-ultra\\agent-locks\\9d966232d4b91425a04f6f8a95a247e2be2a099cae459fa3ca1311f23ede36d5.lock).",
+    "[AGENT] Local Agent started; awaiting gateway registration.",
+    "[2026-12-14T02:48:24.731Z] [DAEMON][RECOVERY] Recovery journal committed for session bac10017-ecf2-48df-a3ef-c41a026367ea.",
+    "[2026-12-14T05:09:58.940Z] [DAEMON][STOP] Initiating graceful shutdown (SIGHUP, timeout=10000ms). Auto-restart disabled.",
+    "[AGENT] Received IPC SHUTDOWN, stopping agent gracefully (timeout=10000ms)...",
+    "[AGENT] Agent stopped cleanly.",
+    "[2026-12-14T05:10:00.627Z] [DAEMON] Agent worker PID 5600 exited (code=0, signal=null, reason=CLEAN_STOP, lived=8501s).",
+    "[2026-12-14T05:10:00.628Z] [DAEMON][STOP_COMPLETE] Worker PID 5600 exited (code=0, signal=null, reason=CLEAN_STOP, lockRetained=false)."
+  ]
+}

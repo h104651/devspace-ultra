@@ -1,0 +1,27 @@
+# Command: powershell.exe -NoProfile -Command Write-Host "=== Host Architecture ==="; Write-Host $env:PROCESSOR_ARCHITECTURE; Write-Host "=== dotnet --list-sdks ==="; dotnet --list-sdks 2>&1; Write-Host "dotnet_sdk_exit=$LASTEXITCODE"; Write-Host "=== dotnet --list-runtimes ==="; dotnet --list-runtimes 2>&1; Write-Host "=== dist/windows exists ==="; Write-Host (Test-Path "vnext/dist/windows"); Write-Host "=== build-shutdown-watcher.ps1 -VerifyOnly ==="; powershell -NoProfile -ExecutionPolicy Bypass -File vnext/scripts/windows/build-shutdown-watcher.ps1 -VerifyOnly 2>&1; Write-Host "watcher_verify_exit=$LASTEXITCODE"; Write-Host "=== Live Official Agent Processes (devspace-ultra-139c5b9) ==="; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like "*devspace-ultra-139c5b9*" } | Select-Object ProcessId, Name, CreationDate | Format-Table -AutoSize
+# Cwd: .
+# Started: 2026-12-09T03:14:45.375Z
+# Finished: 2026-12-09T03:14:46.376Z
+# ExitCode: 0
+--- STDOUT ---
+=== Host Architecture ===
+ARM64
+=== dotnet --list-sdks ===
+dotnet_sdk_exit=0
+=== dotnet --list-runtimes ===
+Microsoft.NETCore.App 6.0.16 [C:\Program Files\dotnet\shared\Microsoft.NETCore.App]
+=== dist/windows exists ===
+True
+=== build-shutdown-watcher.ps1 -VerifyOnly ===
+[VERIFY] arm64 -> C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_independent_review_closure\vnext\dist\windows\shutdown-watcher-arm64.exe (sha256=859482731daef34f52925b663be8cfbb25dab7aff0787b5cbe6fa4877bdc505a, sourceSha256=6091087304a67cee615cb8f9f9096584cc7edceea1e5d839830f283073d000d4, commit=b5aa8710beb4cfaaf278f88ab27799922d447112)
+watcher_verify_exit=0
+=== Live Official Agent Processes (devspace-ultra-139c5b9) ===
+
+ProcessId Name                       CreationDate         
+--------- ----                       ------------         
+    12652 wscript.exe                2026/12/7 下午 04:08:31
+    13780 node.exe                   2026/12/7 下午 04:08:38
+     4656 shutdown-watcher-arm64.exe 2026/12/7 下午 04:09:27
+    11036 shutdown-watcher-arm64.exe 2026/12/7 下午 04:10:09
+    17732 node.exe                   2026/12/7 下午 04:10:11
+    19832 powershell.exe             2026/12/9 上午 11:14:45

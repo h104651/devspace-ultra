@@ -10,6 +10,7 @@ const { assertPrivateDirectory, atomicJson, readBoundedJson, mailboxPath } = req
 const { createSessionRecoveryBudget } = require('./session-recovery-budget');
 const { computeBootEpochFingerprint, hashCommandLine } = require('./windows-boot-identity');
 const {
+  resolveServiceDirectories,
   assertSafeLockDirectory,
   assertRecoveryOwnership,
   acquireStartupOwnership,
@@ -195,12 +196,10 @@ async function runDaemon(overrides = {}) {
   const deviceId = (childEnv.AGENT_ID || '').trim();
   const agentName = (childEnv.AGENT_NAME || '').trim();
   const gatewayUrl = (childEnv.GATEWAY_URL || 'ws://localhost:4000/ws/agent').trim();
-  const lockDir = childEnv.DEVSPACE_AGENT_LOCK_DIR
-    ? path.resolve(childEnv.DEVSPACE_AGENT_LOCK_DIR)
-    : path.join(os.homedir(), '.devspace-ultra', 'agent-locks');
-  const controlDir = process.env.DEVSPACE_AGENT_CONTROL_DIR
-    ? path.resolve(process.env.DEVSPACE_AGENT_CONTROL_DIR)
-    : path.join(os.homedir(), '.devspace-ultra', 'agent-control');
+  const { controlDir, lockDir, backupRoot } = resolveServiceDirectories({
+    processEnv: process.env,
+    fileEnv
+  });
 
   try {
     assertPrivateDirectory(controlDir, true);
@@ -246,6 +245,7 @@ async function runDaemon(overrides = {}) {
   const ownership = await acquireStartupOwnership({
     controlDir,
     lockDir,
+    backupRoot,
     releaseDir: cfg.releaseDir,
     deviceId,
     deviceHash,
@@ -342,6 +342,33 @@ async function runDaemon(overrides = {}) {
 
   writeHealth('STARTING', recoverySession ? 'RECOVERY_DAEMON_INITIALIZING' : 'DAEMON_INITIALIZING');
 
+  function assertControlPublishAuthorized() {
+    if (lifecycleGuard && typeof lifecycleGuard.isHeld === 'function' && !lifecycleGuard.isHeld()) {
+      throw new Error('LIFECYCLE_GUARD_LOST');
+    }
+    const ownerStat = fs.lstatSync(ownerPath);
+    if (!ownerStat.isFile() || ownerStat.isSymbolicLink()) {
+      throw new Error('IPC_FILE_INVALID: owner record is not a regular file');
+    }
+    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) {
+      throw new Error('IPC owner record changed');
+    }
+  }
+
+  function formatSanitizedControlPublishError(err) {
+    if (!err) return 'UNKNOWN';
+    const parts = [];
+    if (typeof err.code === 'string' && err.code) parts.push(`code=${err.code}`);
+    if (typeof err.errno === 'number') parts.push(`errno=${err.errno}`);
+    if (typeof err.syscall === 'string' && err.syscall) parts.push(`syscall=${err.syscall}`);
+    if (parts.length > 0) return parts.join(' ');
+    const msg = typeof err.message === 'string' ? err.message : '';
+    if (/^(LIFECYCLE_GUARD_LOST|IPC_FILE_INVALID|IPC_RETRY_GUARD_REQUIRED|IPC owner record changed)/.test(msg)) {
+      return msg.split(':')[0];
+    }
+    return 'ERROR';
+  }
+
   function writeControlFile() {
     const payload = {
       schemaVersion: 2,
@@ -361,18 +388,28 @@ async function runDaemon(overrides = {}) {
       bootEpochFingerprint: bootIdentity.bootEpochFingerprint,
       startedAt: daemonStartedAt
     };
-    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) throw new Error('IPC owner record changed');
-    atomicJson(controlPath, payload);
+    assertControlPublishAuthorized();
+    atomicJson(controlPath, payload, {
+      windowsRenameRetry: true,
+      beforeRenameAttempt: assertControlPublishAuthorized
+    });
   }
 
   function updateOwnerWorkerProcess(workerProc) {
-    if (fs.readFileSync(ownerPath, 'utf8') !== ownerRecord) throw new Error('IPC owner record changed');
+    assertControlPublishAuthorized();
     const nextOwnerObj = {
       ...ownerRecordObj,
       workerProcess: workerProc
     };
-    atomicJson(ownerPath, nextOwnerObj);
-    ownerRecord = fs.readFileSync(ownerPath, 'utf8');
+    atomicJson(ownerPath, nextOwnerObj, {
+      windowsRenameRetry: true,
+      beforeRenameAttempt: assertControlPublishAuthorized
+    });
+    const verifiedOwnerRaw = fs.readFileSync(ownerPath, 'utf8');
+    if (verifiedOwnerRaw !== JSON.stringify(nextOwnerObj)) {
+      throw new Error('IPC owner record changed');
+    }
+    ownerRecord = verifiedOwnerRaw;
     ownerRecordObj = nextOwnerObj;
   }
 
@@ -830,7 +867,11 @@ async function runDaemon(overrides = {}) {
             });
           }
           writeControlFile();
-        } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
+        } catch (err) {
+          logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+          failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+          return;
+        }
         logger.log(`[DAEMON] Lock ownership confirmed for PID ${activeAgentPid} (${msg.lockPath || lockPath}).`);
         writeHealth('WORKER_RUNNING', 'LOCAL_LOCK_CONFIRMED');
       }
@@ -846,7 +887,11 @@ async function runDaemon(overrides = {}) {
         activeWorkerCreationFileTime = null;
         activeWorkerNonce = null;
         connectionState = 'DISCONNECTED';
-        try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); return; }
+        try { writeControlFile(); } catch (err) {
+          logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+          failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+          return;
+        }
       }
 
       logger.log(`[DAEMON] Agent worker PID ${child.pid} exited (code=${code}, signal=${signal}, reason=${reason}, lived=${Math.round(lifespan / 1000)}s).`);
@@ -880,7 +925,10 @@ async function runDaemon(overrides = {}) {
     child.on('error', (err) => {
       logger.log(`[DAEMON] Child spawn error: ${redactSensitiveLogLine(err.message)}`);
     });
-    try { writeControlFile(); } catch { failClosed('IPC_CONTROL_PUBLISH_FAILURE'); }
+    try { writeControlFile(); } catch (err) {
+      logger.log(`[DAEMON][CONTROL_PUBLISH_ERROR] ${formatSanitizedControlPublishError(err)}`);
+      failClosed('IPC_CONTROL_PUBLISH_FAILURE');
+    }
   }
 
   async function handleIpcRequest(req) {

@@ -41,8 +41,14 @@ export async function handleRemoteTaskWait(
   }
   const timeoutMs = Math.floor(rawTimeout);
 
+  if (!ScopeChecker.canAccessTask(callerScopes, taskStore.getTask(args.taskId))) {
+    throw new Error('AUTH_FORBIDDEN: Required Git task scope not granted');
+  }
   const waited = await taskStore.waitForTask(args.taskId, { timeoutMs });
   const task = waited.task;
+  if (!ScopeChecker.canAccessTask(callerScopes, task)) {
+    throw new Error('AUTH_FORBIDDEN: Required Git task scope not granted');
+  }
   return {
     taskId: task.taskId,
     backend: task.backend,

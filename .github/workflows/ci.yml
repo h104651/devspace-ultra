@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: 'Optional legacy package compatibility on macOS (not an Agent deployment target)'
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   verify:
@@ -13,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Windows/Linux are the supported release platforms. macOS package checks are opt-in only.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.include_macos && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
         node: [22.19.0, 24.x, 26.x]
 
     steps:

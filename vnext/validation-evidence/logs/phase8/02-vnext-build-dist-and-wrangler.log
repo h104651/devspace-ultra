@@ -1,0 +1,97 @@
+
+> devspace-ultra@2.1.0 build
+> tsc
+
+warning: in the working copy of 'vnext/dist/cli/agent-cli.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cli/gateway-cli.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/gateway-durable-object.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/large-artifact-publication.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/large-artifact-receiver.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/r2-artifact-storage.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/r2-usage-guard.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/sqlite-storage-adapter.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/cloudflare/worker.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/artifact-transfer-coordinator.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/artifact-transfer-protocol.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/connection-health-policy.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/connection-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/large-artifact-coordinator.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/large-artifact-protocol.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/lease-monitor.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/recovery-authority.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/server.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/staged-git-network-admission.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/staged-git-write-admission.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/staged-toolchain-admission.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/gateway/task-router.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/index.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/backend.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/client.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/http-client.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/kaggle-client.interface.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/notebook-builder.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/project-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/kaggle/workspace-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/artifact-uploader.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/capabilities.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/client.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/environment-probe.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/git-network-intent.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/git-read-plan.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/git-write-completion.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/git-write-intent.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/project-registry.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/runner-inventory.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/runner-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/service-exit-codes.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/local-agent/task-executor.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/mcp/handlers.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/mcp/protocol.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/mcp/reliability-tools.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/mcp/tools.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/oauth/oauth-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/audit-logger.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/auth-manager.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/kill-switch.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/path-sanitizer.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/rate-limiter.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/redactor.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/security/scope-checker.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/artifact-chunks.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/artifact-store.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/idempotency-store.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/large-artifact-manifest.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/large-artifact-receiver.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/storage-adapter.interface.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/task-store.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/storage/verified-artifact-batch.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/swarm/chat-swarm-compat.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/swarm/swarm-orchestrator.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/swarm/wake-bridge.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/artifacts.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/audit.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/auth.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/gateway.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/kaggle.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/swarm.js', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'vnext/dist/types/task.js', LF will be replaced by CRLF the next time Git touches it
+▲ [WARNING] Proxy environment variables detected. We'll use your proxy for fetch requests.
+
+
+
+ ⛅️ wrangler 4.129.0 (update available 4.172.1)
+───────────────────────────────────────────────
+Total Upload: 776.48 KiB / gzip: 150.41 KiB
+Your Worker has access to the following bindings:
+Binding                                                  Resource                  
+env.GATEWAY_DO (GatewayDurableObject)                    Durable Object            
+env.ARTIFACTS_R2 (devspace-ultra-artifacts)              R2 Bucket                 
+env.R2_MAX_TOTAL_BYTES ("2147483648")                    Environment Variable      
+env.R2_MAX_OBJECT_BYTES ("20971520")                     Environment Variable      
+env.R2_MAX_OBJECT_COUNT ("2000")                         Environment Variable      
+env.R2_MAX_CLASS_A_MONTH ("100000")                      Environment Variable      
+env.R2_MAX_CLASS_B_MONTH ("1000000")                     Environment Variable      
+env.R2_RETENTION_DAYS ("7")                              Environment Variable      
+
+--dry-run: exiting now.
+VNEXT_BUILD_DIST_WRANGLER_HELPER PASS

@@ -8,9 +8,13 @@ import { runPathSanitizerUnitTests } from './unit/path-sanitizer.test';
 import { runArtifactsUnitTests } from './unit/artifacts.test';
 import { runProjectRegistryUnitTests } from './unit/project-registry.test';
 import { runEnvironmentProbeUnitTests } from './unit/environment-probe.test';
+import { runOfflineRunnerPlanTests } from './unit/offline-runner-plan.test';
 import { runDeviceStatusLiveCapabilitiesUnitTests } from './unit/device-status-live-capabilities.test';
 import { runLocalFastToolsBoundedResultTests } from './unit/local-fast-tools-bounded-result.test';
 import { runGatewayFlowIntegrationTests } from './integration/gateway-flow.test';
+import { runLargeArtifactE2ETests } from './integration/large-artifact-e2e.test';
+import { runGitNetworkE2ETests } from './integration/git-network-e2e.test';
+import { runRunnerManagementUnitTests } from './unit/runner-management.test';
 import { runKaggleIntegrationTests } from './integration/kaggle-mock.test';
 import { runKaggleLegacyRecoveryTests } from './integration/kaggle-legacy-recovery.test';
 import { runSwarmIntegrationTests } from './integration/swarm.test';
@@ -43,9 +47,11 @@ import { runKaggleWorkspaceTests } from './integration/kaggle-workspace.test';
 import { runKaggleDatasetFileTests } from './integration/kaggle-dataset-file.test';
 import { runKaggleDurableReconciliationTests } from './integration/kaggle-durable-reconciliation.test';
 import { runConnectionLifecycleFencingTests } from './integration/connection-lifecycle-fencing.test';
+import { runIssue29WatchdogLifecycleTests } from './integration/issue29-watchdog-lifecycle.test';
 import { runIssue31BootRecoveryUnitTests } from './unit/issue31-boot-recovery.test';
 import { runIssue31GatewayRecoveryTests } from './integration/issue31-gateway-recovery.test';
 import { runIssue31LocalRecoveryAndShutdownTests } from './integration/issue31-local-recovery-and-shutdown.test';
+import { runR06RecoveryDeploymentPreflightTests } from './integration/r06-recovery-deployment-preflight.test';
 
 async function main() {
   console.log('====================================================');
@@ -65,10 +71,14 @@ async function main() {
     { name: 'Unit: Artifacts & Integrity', runner: runArtifactsUnitTests },
     { name: 'Unit: Local Project Registry & Path Security', runner: runProjectRegistryUnitTests },
     { name: 'Unit: Local Agent Environment Probe Capabilities', runner: runEnvironmentProbeUnitTests },
+    { name: 'Unit: Offline Runner Profile Planner', runner: runOfflineRunnerPlanTests },
     { name: 'Unit: Device Status Live Capabilities & Eligibility', runner: runDeviceStatusLiveCapabilitiesUnitTests },
     { name: 'Unit: Local Fast Tools Bounded Direct Results', runner: runLocalFastToolsBoundedResultTests },
     { name: 'Protocol: MCP 2026-07-28 Wire Validation', runner: runMcp2026Tests },
     { name: 'Integration: Gateway Flow (REST + WS Agent)', runner: runGatewayFlowIntegrationTests },
+    { name: 'Integration: Large Artifact E2E (Node WS + Async Spool)', runner: runLargeArtifactE2ETests },
+    { name: 'Integration: Phase 5 Git Network E2E (TLS Smart-HTTP + CAS)', runner: runGitNetworkE2ETests },
+    { name: 'Unit: Phase 6 Runner Inventory, Security Gate & Drain Lifecycle', runner: runRunnerManagementUnitTests },
     { name: 'Integration: Remote MCP Transport (HTTP POST /mcp)', runner: runRemoteMcpHttpTests },
     { name: 'Integration: Agent Lifecycle & Durability', runner: runAgentLifecycleDurabilityTests },
     { name: 'Integration: Local Multi-Project Named Routing', runner: runLocalProjectRoutingIntegrationTests },
@@ -99,10 +109,12 @@ async function main() {
     { name: 'Unit: GitHub Actions Deployment Gate & Authorization', runner: runWorkflowDeploymentGateTests },
     { name: 'Unit: Windows Agent Service Standardization & Security', runner: runWindowsServiceStandardizationUnitTests },
     { name: 'Integration: Connection Lifecycle & Fencing (T01-T24)', runner: runConnectionLifecycleFencingTests },
+    { name: 'Integration: Issue #29 Watchdog & Session Lifecycle', runner: runIssue29WatchdogLifecycleTests },
     { name: 'Integration: Windows Service Daemon & IPC Lifecycle', runner: runWindowsServiceDaemonIntegrationTests },
     { name: 'Unit: Issue #31 Boot Identity & Process Identity', runner: runIssue31BootRecoveryUnitTests },
     { name: 'Integration: Issue #31 Gateway Recovery Authority (DO + Node)', runner: runIssue31GatewayRecoveryTests },
-    { name: 'Integration: Issue #31 Local Recovery Transaction & Shutdown', runner: runIssue31LocalRecoveryAndShutdownTests }
+    { name: 'Integration: Issue #31 Local Recovery Transaction & Shutdown', runner: runIssue31LocalRecoveryAndShutdownTests },
+    { name: 'Integration: R06 Recovery Backup Root Preflight & Health Monitor', runner: runR06RecoveryDeploymentPreflightTests }
   ];
 
   for (const suite of suites) {

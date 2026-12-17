@@ -1,0 +1,108 @@
+
+> devspace-ultra@2.1.0 test
+> ts-node tests/run-all-tests.ts
+
+====================================================
+       DevSpace Ultra — Automated Test Suite        
+====================================================
+
+▶ Running Unit: Auth & Token Management                           [32mPASS[0m (6 tests, 7ms)
+▶ Running Unit: Scopes & Permissions                              [32mPASS[0m (6 tests, 1ms)
+▶ Running Unit: Task State & Transitions                          [32mPASS[0m (19 tests, 356ms)
+▶ Running Unit: Legacy In-Flight Attempt Migration                [32mPASS[0m (1 tests, 1ms)
+▶ Running Unit: Bounded Task Log Retention                        [32mPASS[0m (1 tests, 5ms)
+▶ Running Unit: Secret & PII Redactor                             [32mPASS[0m (3 tests, 0ms)
+▶ Running Unit: Path Sanitizer & Sandbox                          [32mPASS[0m (4 tests, 0ms)
+▶ Running Unit: Artifacts & Integrity                             STAGED_ARTIFACT_NATIVE_SQLITE PASS
+STAGED_ARTIFACT_COORDINATOR PASS
+STAGED_TOOLCHAIN_MCP_NODE_ADMISSION PASS
+STAGED_ARTIFACT_NODE_WEBSOCKET PASS
+[32mPASS[0m (10 tests, 339ms)
+▶ Running Unit: Local Project Registry & Path Security            [AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Reloaded changed local project configuration without restarting the agent.
+[32mPASS[0m (22 tests, 15ms)
+▶ Running Unit: Local Agent Environment Probe Capabilities        [32mPASS[0m (2 tests, 3712ms)
+▶ Running Unit: Offline Runner Profile Planner                    STAGED_GIT_WRITE_ACK_RETRY_AND_FENCE PASS
+[32mPASS[0m (26 tests, 19126ms)
+▶ Running Unit: Device Status Live Capabilities & Eligibility     [32mPASS[0m (9 tests, 6ms)
+▶ Running Unit: Local Fast Tools Bounded Direct Results           [32mPASS[0m (20 tests, 1767ms)
+▶ Running Protocol: MCP 2026-07-28 Wire Validation                [32mPASS[0m (11 tests, 7ms)
+▶ Running Integration: Gateway Flow (REST + WS Agent)             [32mPASS[0m (3 tests, 1167ms)
+▶ Running Integration: Remote MCP Transport (HTTP POST /mcp)      [32mPASS[0m (10 tests, 554ms)
+▶ Running Integration: Agent Lifecycle & Durability               [32mPASS[0m (20 tests, 6204ms)
+▶ Running Integration: Local Multi-Project Named Routing          [32mPASS[0m (35 tests, 1986ms)
+▶ Running Integration: Multi-Device Targeted Routing & Registration [32mPASS[0m (35 tests, 3557ms)
+▶ Running Integration: Local Workspace Discovery & Nested Operations 
+Local Workspace Discovery Integration Tests: 15 passed, 0 failed
+
+[32mPASS[0m (15 tests, 42098ms)
+▶ Running Integration: Kaggle Mock Backend                        [32mPASS[0m (3 tests, 132ms)
+▶ Running Integration: Pre-Migration Kaggle Restart Recovery      [32mPASS[0m (1 tests, 1ms)
+▶ Running Integration: Kaggle Persistent Project Control v1       [32mPASS[0m (100 tests, 65ms)
+▶ Running Integration: Kaggle Large Project Workspace Mode        [32mPASS[0m (34 tests, 15050ms)
+▶ Running Integration: Kaggle Dataset File Direct Read            [32mPASS[0m (18 tests, 5ms)
+▶ Running Integration: Kaggle Durable Persistence & Cold-Start Reconcile   [PASS] persists_external_run_across_sqlite_round_trip
+  [PASS] stale_recovery_must_preserve_kaggle_remote_tasks
+  [PASS] dangling_reconciliation_survives_cold_start
+  [PASS] kaggle_log_nullable_parsing (logNullable)
+  [PASS] kaggle_log_nullable_parsing (legacy data.log compatibility)
+  [PASS] no_duplicate_kaggle_submit_after_restart
+  [PASS] concurrent_reconcile_finalizes_once
+  [PASS] cancel_during_reconcile_does_not_finalize
+  [PASS] concurrent_reconcile_preserves_reschedule_intent
+  [PASS] old_schema_without_externalRunJson_migrates
+  [PASS] malformed_externalRunJson_does_not_break_task_load
+  [PASS] logNullable_matrix: LOG_NULL
+  [PASS] logNullable_matrix: LOG_UNDEFINED
+  [PASS] logNullable_matrix: LOG_PLAIN_STRING
+  [PASS] logNullable_matrix: LOG_DIRECT_ARRAY
+  [PASS] logNullable_matrix: LEGACY_LOG_STRING
+  [PASS] logNullable_matrix: LEGACY_LOG_ARRAY
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LOG_NULLABLE
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LEGACY_LOG
+  [PASS] logNullable_test_matrix (all 8 cases passed)
+[32mPASS[0m (12 tests, 221ms)
+▶ Running Integration: Chat Swarm & Wake Bridge                   [32mPASS[0m (4 tests, 4ms)
+▶ Running Integration: Stale Task Recovery                        [32mPASS[0m (3 tests, 304ms)
+▶ Running Integration: Idempotency & Replays                      [32mPASS[0m (4 tests, 14ms)
+▶ Running Cloudflare: Workers Runtime & SQLite DO & R2 Adapter    STAGED_TOOLCHAIN_MCP_DO_ADMISSION PASS
+STAGED_ARTIFACT_DO_SQLITE_WIRE PASS
+STAGED_GIT_WRITE_DO_RECEIPT_REPLAY PASS
+[32mPASS[0m (13 tests, 58ms)
+▶ Running Cloudflare: Non-destructive Recovery Singleton Routing  [32mPASS[0m (1 tests, 0ms)
+▶ Running Cloudflare: Production remote_task_wait MCP Surface     [32mPASS[0m (3 tests, 3ms)
+▶ Running Cloudflare: Durable Task Execution Metadata Persistence [32mPASS[0m (4 tests, 14ms)
+▶ Running Cloudflare: R2 Cost Guard & Hard Quota Limits           --- Running R2 Hard Cost Guard & Usage Safety Tests ---
+[32mPASS[0m (22 tests, 44ms)
+▶ Running Cloudflare: Browser Swarm E2E & DO Restart              [32mPASS[0m (5 tests, 18ms)
+▶ Running Cloudflare: Chat Swarm Durable Storage Efficiency       [32mPASS[0m (4 tests, 24ms)
+▶ Running Cloudflare: Cold-Start Storage Efficiency & Lazy History [32mPASS[0m (3 tests, 2ms)
+▶ Running Cloudflare: MCP OAuth Insufficient-Scope Step-Up        [32mPASS[0m (3 tests, 5ms)
+▶ Running Cloudflare: OAuth 2.1 & Protected Resource Metadata     [32mPASS[0m (20 tests, 2ms)
+▶ Running Security: Zero Trust, Injections, Shell & Rate Limits   [32mPASS[0m (13 tests, 93ms)
+▶ Running Security: Bootstrap Token Security & Redaction          [32mPASS[0m (3 tests, 3ms)
+▶ Running Unit: Read-Only Task Inventory & Preflight Verification 
+--- Running Unit: Read-Only Task Inventory & Preflight Verification Tests ---
+Unit: Read-Only Task Inventory: 97 passed, 0 failed
+[32mPASS[0m (97 tests, 12ms)
+▶ Running Unit: GitHub Actions Deployment Gate & Authorization    
+--- Running Unit: GitHub Actions Production Deployment Gate Tests ---
+Unit: GitHub Actions Deployment Gate: 57 passed, 0 failed
+[32mPASS[0m (57 tests, 12ms)
+▶ Running Unit: Windows Agent Service Standardization & Security  [32mPASS[0m (6 tests, 90ms)
+▶ Running Integration: Connection Lifecycle & Fencing (T01-T24)   
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Connection Lifecycle & Session Fencing Tests: 44 passed, 0 failed
+
+[32mPASS[0m (44 tests, 7821ms)
+▶ Running Integration: Windows Service Daemon & IPC Lifecycle     [32mPASS[0m (7 tests, 52991ms)
+▶ Running Unit: Issue #31 Boot Identity & Process Identity        [32mPASS[0m (8 tests, 1080ms)
+▶ Running Integration: Issue #31 Gateway Recovery Authority (DO + Node) [32mPASS[0m (7 tests, 4716ms)
+▶ Running Integration: Issue #31 Local Recovery Transaction & Shutdown [32mPASS[0m (9 tests, 339461ms)
+
+====================================================
+Total Tests Passed: 766
+Total Tests Failed: 0
+====================================================
+[32mAll test suites passed successfully![0m
+

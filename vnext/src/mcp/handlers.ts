@@ -126,11 +126,19 @@ export class McpHandlers {
     };
   }
 
+  public async handleTaskInventory(args: any, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    this.requireScope(auth, 'tasks:read');
+    this.requireScope(auth, 'tasks:inventory');
+    return this.gateway.taskStore.taskInventory(args);
+  }
+
   public async handleRemoteTaskStatus(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'tasks:read');
     const task = this.gateway.taskStore.getTask(args.taskId);
     if (!task) throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
+    if (!ScopeChecker.canAccessTask(auth.scopes, task)) throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
 
     return {
       taskId: task.taskId,
@@ -143,6 +151,12 @@ export class McpHandlers {
       result: redactObject(task.result),
       error: task.error,
       artifactsCount: task.artifacts.length,
+      targetDeviceId: task.targetDeviceId,
+      activeAttemptId: task.backend === 'local' ? task.activeAttemptId : undefined,
+      cancellation: task.metadata?.executionCancellation ? {
+        requestedAt: task.metadata.executionCancellation.requestedAt,
+        confirmedAt: task.metadata.executionCancellation.confirmedAt
+      } : undefined,
       logsCount: task.logs.length
     };
   }
@@ -152,6 +166,7 @@ export class McpHandlers {
     this.requireScope(auth, 'tasks:read');
     const task = this.gateway.taskStore.getTask(args.taskId);
     if (!task) throw new Error(`TASK_NOT_FOUND: Task '${args.taskId}' does not exist`);
+    if (!ScopeChecker.canAccessTask(auth.scopes, task)) throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
     const limit = args.limit || 100;
     return {
       taskId: task.taskId,
@@ -163,7 +178,9 @@ export class McpHandlers {
   public async handleRemoteTaskArtifacts(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'artifacts:read', 'tasks:read');
-    const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId);
+    const task = this.gateway.taskStore.getTask(args.taskId);
+    if (!ScopeChecker.canAccessTask(auth.scopes, task)) throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
+    const artifacts = this.gateway.artifactStore.getTaskArtifacts(args.taskId).filter(a => this.gateway.taskStore.isArtifactVisible(args.taskId, a.id));
     return {
       taskId: args.taskId,
       artifactsCount: artifacts.length,
@@ -182,6 +199,22 @@ export class McpHandlers {
   public async handleRemoteTaskCancel(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
     this.requireScope(auth, 'tasks:submit');
+    const task = this.gateway.taskStore.getTask(args.taskId);
+    if (!ScopeChecker.canAccessTask(auth.scopes, task)) throw new Error('AUTH_FORBIDDEN: Explicit task capability scope required.');
+    if (task?.backend === 'local' && (task.capability === 'local:run_tests' || task.capability === 'local:build_project')) {
+      this.requireScope(auth, ScopeChecker.getRequiredScopeForCapability(task.capability));
+      if (['claimed', 'acknowledged', 'running'].includes(task.status)) {
+        if (args.targetDeviceId !== task.targetDeviceId || !args.attemptId || args.attemptId !== task.activeAttemptId || !task.lease?.claimedSessionId) {
+          throw new Error('EXECUTION_CANCEL_FENCE_REQUIRED: Supply exact targetDeviceId and active attemptId.');
+        }
+        const sessions = this.gateway.connectionManager?.getConnectedAgents?.({ healthyOnly: true }) || [];
+        const live = sessions.filter(agent => agent.deviceId === task.targetDeviceId && agent.sessionId === task.lease.claimedSessionId &&
+          agent.supportsExecutionCancellation === true && isSessionHealthy(agent));
+        if (live.length !== 1) throw new Error('EXECUTION_CANCEL_UNAVAILABLE: Current session does not support confirmed cancellation.');
+        this.gateway.taskStore.requestExecutionCancellation(task.taskId, task.targetDeviceId, task.lease.claimedSessionId, task.activeAttemptId);
+        return { taskId: task.taskId, status: task.status, cancelRequested: true, cancelConfirmed: false };
+      }
+    }
     const success = this.gateway.taskStore.cancelTask(args.taskId, args.reason || 'Cancelled by MCP caller');
     if (!success) throw new Error(`TASK_CANCEL_FAILED: Task '${args.taskId}' could not be cancelled`);
     return { taskId: args.taskId, status: 'cancelled' };
@@ -1270,6 +1303,90 @@ export class McpHandlers {
     };
   }
 
+  public async handleDeviceAdmissionChange(args: any, caller: McpCallerContext | undefined, closed: boolean) {
+    const auth = this.requireCaller(caller);
+    this.requireScope(auth, 'local:read');
+    this.requireScope(auth, 'tasks:read');
+    this.requireScope(auth, 'tasks:inventory');
+    this.requireScope(auth, 'devices:maintenance');
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !['targetDeviceId', 'expectedRevision'].includes(key)) ||
+        typeof args.targetDeviceId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(args.targetDeviceId) ||
+        typeof args.expectedRevision !== 'string' || !/^(initial|[a-f0-9-]{36})$/.test(args.expectedRevision)) {
+      throw new Error('INVALID_ARGUMENT: Exact device ID and expected admission revision required.');
+    }
+    const deviceId = args.targetDeviceId;
+    const registered = this.gateway.authManager.getDevice(deviceId);
+    if (!registered) throw new Error('DEVICE_NOT_FOUND: Target device is not registered.');
+    if (!closed) {
+      const sessions = this.gateway.connectionManager?.getConnectedAgents?.() || [];
+      const target = sessions.filter(agent => agent.deviceId === deviceId);
+      if (registered.status === 'revoked' || this.gateway.killSwitch?.isDeviceRevoked?.(deviceId) ||
+          target.length !== 1 || !target[0].sessionId || !isSessionHealthy(target[0])) {
+        throw new Error('DEVICE_RESUME_BLOCKED: Exactly one healthy, non-revoked target session is required.');
+      }
+    }
+    // No await between the final admission check and the durable transition.
+    const state = this.gateway.taskStore.setDeviceAdmission(deviceId, closed, args.expectedRevision);
+    const activeInv = this.gateway.taskStore.taskInventory({ backend: 'local', targetDeviceId: deviceId, status: 'active', limit: 1 });
+    const lifecycleState = state.closed ? (activeInv.total > 0 ? 'DRAINING' : 'DRAINED') : 'ACTIVE';
+    this.gateway.auditLogger.log({
+      actor: auth.subjectId, actorType: 'client', action: closed ? 'DEVICE_DRAIN' : 'DEVICE_RESUME',
+      resource: deviceId, scopeUsed: 'devices:maintenance', result: 'SUCCESS',
+      details: { revision: state.revision, generation: state.generation, closed: state.closed, lifecycleState }
+    });
+    return { ok: true, targetDeviceId: deviceId, admissionClosed: state.closed,
+      admissionRevision: state.revision, admissionGeneration: state.generation, lifecycleState,
+      updatedAt: state.updatedAt, maintenanceAuthorized: false,
+      note: 'Gateway admission changed only. No local process, service, token or project permission was changed.' };
+  }
+
+  public async handleDeviceMaintenanceCheck(args: any, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    this.requireScope(auth, 'local:read');
+    this.requireScope(auth, 'tasks:read');
+    this.requireScope(auth, 'tasks:inventory');
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => key !== 'targetDeviceId') ||
+        typeof args.targetDeviceId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(args.targetDeviceId)) {
+      throw new Error('INVALID_ARGUMENT: Explicit targetDeviceId is required.');
+    }
+    const deviceId = args.targetDeviceId;
+    const registered = this.gateway.authManager.getDevice(deviceId);
+    if (!registered) throw new Error('DEVICE_NOT_FOUND: Target device is not registered.');
+    const admission = this.gateway.taskStore.getDeviceAdmission(deviceId);
+    const inventory = this.gateway.taskStore.taskInventory({ backend: 'local', targetDeviceId: deviceId, status: 'active', limit: 20 });
+    const now = Date.now();
+    if (typeof this.gateway.connectionManager?.getConnectedAgents !== 'function') {
+      throw new Error('MAINTENANCE_OBSERVATION_UNAVAILABLE: Session inventory unavailable.');
+    }
+    const sessions = this.gateway.connectionManager.getConnectedAgents().filter(agent => agent.deviceId === deviceId);
+    const healthy = sessions.filter(agent => isSessionHealthy(agent, now));
+    const revoked = registered.status === 'revoked' || !!this.gateway.killSwitch?.isDeviceRevoked?.(deviceId);
+    const blockers: string[] = [];
+    if (revoked) blockers.push('DEVICE_REVOKED');
+    if (sessions.length > 1) blockers.push('MULTIPLE_SESSIONS');
+    if (sessions.length !== 1 || healthy.length !== 1) blockers.push('SINGLE_HEALTHY_SESSION_NOT_OBSERVED');
+    if (inventory.total > 0) blockers.push('TARGET_ACTIVE_TASKS');
+    // An unassigned task or uncertain local mutation may have touched this
+    // host in an earlier session. Keep the global conservative blocker.
+    if (inventory.summary.quarantinedLocalCount > 0) blockers.push('GLOBAL_LOCAL_QUARANTINE');
+    if (inventory.summary.staleLocalCount > 0) blockers.push('GLOBAL_LOCAL_STALE');
+    const lifecycleState = admission.closed ? (inventory.total > 0 ? 'DRAINING' : 'DRAINED') : 'ACTIVE';
+    return {
+      ok: true, checkedAt: now, targetDeviceId: deviceId,
+      connection: { state: revoked ? 'revoked' : healthy.length > 0 ? 'online' : 'offline',
+        connectionCount: sessions.length, healthyCount: healthy.length },
+      targetActiveCount: inventory.total, globalSummary: inventory.summary,
+      snapshotRevision: inventory.snapshotRevision, snapshotComplete: inventory.snapshotComplete,
+      tasks: inventory.tasks, hasMore: inventory.hasMore,
+      observation: blockers.length === 0 ? 'IDLE_OBSERVED' : 'BLOCKED',
+      blockers, admissionClosed: admission.closed, admissionRevision: admission.revision,
+      admissionGeneration: admission.generation, lifecycleState, maintenanceAuthorized: false,
+      note: 'Gateway admission state and point-in-time task observation; no local process drain proof or shutdown authorization.'
+    };
+  }
+
   public async handleDeviceStatus(args?: any, caller?: McpCallerContext) {
     if (!caller && args && (args.scopes || args.subjectId)) {
       caller = args;
@@ -1322,6 +1439,10 @@ export class McpHandlers {
         lastHeartbeatAt: maxHb > 0 ? new Date(maxHb).toISOString() : undefined
       };
 
+      if (isOnline && primaryLive?.runnerInventory) {
+        entry.runnerInventory = primaryLive.runnerInventory;
+      }
+
       if (isOnline) {
         entry.connectionCount = connectionCount;
         if (duplicateConnection) {
@@ -1351,6 +1472,9 @@ export class McpHandlers {
           capabilities: primaryLive?.capabilities || [],
           lastHeartbeatAt: maxHb > 0 ? new Date(maxHb).toISOString() : undefined
         };
+        if (isOnline && primaryLive?.runnerInventory) {
+          entry.runnerInventory = primaryLive.runnerInventory;
+        }
         if (isOnline) {
           entry.connectionCount = connectionCount;
           if (connectionCount > 1) {
@@ -2298,10 +2422,10 @@ export class McpHandlers {
           directResult: true
         };
       }
-      if (currentTask.status === 'cancelled') {
+      if (currentTask.status === 'cancelled' || currentTask.status === 'stale') {
         return {
           taskId,
-          status: 'cancelled',
+          status: currentTask.status,
           error: currentTask.error,
           completedAt: currentTask.completedAt ? new Date(currentTask.completedAt).toISOString() : undefined,
           directResult: true
@@ -2340,10 +2464,10 @@ export class McpHandlers {
           directResult: true
         };
       }
-      if (currentTask.status === 'cancelled') {
+      if (currentTask.status === 'cancelled' || currentTask.status === 'stale') {
         return {
           taskId,
-          status: 'cancelled',
+          status: currentTask.status,
           error: currentTask.error,
           completedAt: currentTask.completedAt ? new Date(currentTask.completedAt).toISOString() : undefined,
           directResult: true
@@ -2666,10 +2790,38 @@ export class McpHandlers {
     );
   }
 
+  public async handleLocalGitRead(args: any, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    this.requireScope(auth, 'local:git:read');
+    this.requireScope(auth, 'tasks:submit');
+    if (!args || typeof args !== 'object' || Array.isArray(args)) {
+      throw new Error('INVALID_ARGUMENT: Git read request object required.');
+    }
+    const { targetDeviceId, clientRequestId, ...payload } = args;
+    return this.gateway.taskRouter.routeTaskSubmit({
+      backend: 'local', capability: 'local:git_read', payload, targetDeviceId, clientRequestId
+    }, auth.scopes, auth.subjectId);
+  }
+
+  public async handleLocalGitWrite(args: unknown, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    return this.gateway.taskRouter.submitStagedGitWrite(args, auth.scopes, auth.subjectId);
+  }
+
+  public async handleLocalGitNetwork(args: unknown, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    return this.gateway.taskRouter.submitStagedGitNetwork(args, auth.scopes, auth.subjectId);
+  }
+
+  public async handleLocalStagedToolchain(args: unknown, caller?: McpCallerContext) {
+    const auth = this.requireCaller(caller);
+    return this.gateway.taskRouter.submitStagedToolchain(args, auth.scopes, auth.subjectId);
+  }
+
   public async handleLocalRunTests(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
-    this.requireScope(auth, 'local:exec');
-    this.requireScope(auth, 'local:test', 'tasks:submit');
+    this.requireScope(auth, 'local:execute:test');
+    this.requireScope(auth, 'tasks:submit');
     if (!args?.projectId) {
       throw new Error('INVALID_ARGUMENT: projectId is required for local_run_tests');
     }
@@ -2692,8 +2844,8 @@ export class McpHandlers {
 
   public async handleLocalBuildProject(args: any, caller?: McpCallerContext) {
     const auth = this.requireCaller(caller);
-    this.requireScope(auth, 'local:exec');
-    this.requireScope(auth, 'local:test', 'tasks:submit');
+    this.requireScope(auth, 'local:execute:build');
+    this.requireScope(auth, 'tasks:submit');
     if (!args?.projectId) {
       throw new Error('INVALID_ARGUMENT: projectId is required for local_build_project');
     }

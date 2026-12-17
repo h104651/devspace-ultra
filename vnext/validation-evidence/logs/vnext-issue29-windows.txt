@@ -1,0 +1,9 @@
+Issue #29 isolated verification: win32/arm64 v22.23.2
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Connection Lifecycle & Session Fencing Tests: 44 passed, 0 failed
+
+runConnectionLifecycleFencingTests: {"passed":44,"failed":0}
+runWindowsServiceDaemonIntegrationTests: {"passed":7,"failed":0}
+Issue #29 total: {"passed":57,"failed":0}

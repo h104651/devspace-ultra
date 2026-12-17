@@ -1167,6 +1167,66 @@ export async function runConnectionLifecycleFencingTests(): Promise<{ passed: nu
     }
   }
 
+  // PR28 sync: a correlated heartbeat can also carry an authorized cancellation.
+  try {
+    const states: string[] = [];
+    const client: any = new LocalAgentClient({
+      gatewayUrl: 'ws://127.0.0.1:1', deviceId: 'sync-fixture', token: 'fixture',
+      onConnectionHealth: state => states.push(state)
+    });
+    const socket = {};
+    const controller = new AbortController();
+    const requestId = crypto.randomUUID();
+    client.ws = socket;
+    client.registeredSocket = socket;
+    client.registeredSessionId = 'session-sync';
+    client.activeTasks.set('task-sync', { taskId: 'task-sync', lease: { claimedSessionId: 'session-sync' }, activeAttemptId: 'attempt-sync' });
+    client.taskSockets.set('task-sync', socket);
+    client.executionCancels.set('task-sync', { controller });
+    const cancellation = { taskId: 'task-sync', attemptId: 'attempt-sync', requestId };
+    client.pendingHeartbeatIds.push('heartbeat-1', 'heartbeat-2');
+    client.handleGatewayMessage({ type: 'AGENT_HEARTBEAT_ACK', messageId: 'unsolicited', cancellations: [cancellation] }, socket);
+    assert.strictEqual(controller.signal.aborted, false);
+    assert.ok(!states.includes('HEARTBEAT_ACK'));
+    client.handleGatewayMessage({ type: 'AGENT_HEARTBEAT_ACK', messageId: 'heartbeat-1', cancellations: [{ ...cancellation, attemptId: 'old-attempt' }] }, socket);
+    assert.strictEqual(controller.signal.aborted, false);
+    assert.ok(states.includes('HEARTBEAT_ACK'));
+    client.handleGatewayMessage({ type: 'AGENT_HEARTBEAT_ACK', messageId: 'heartbeat-2', cancellations: [cancellation] }, socket);
+    assert.strictEqual(controller.signal.aborted, true);
+    assert.strictEqual(client.executionCancels.get('task-sync').requestId, requestId);
+    passed++;
+  } catch (err) {
+    console.error('PR28 Issue #29 ACK/cancellation sync FAILED:', err);
+    failed++;
+  }
+
+  // PR28/Issue31 sync: a staged assignment cannot bypass the pending recovery gate.
+  try {
+    const client: any = new LocalAgentClient({
+      gatewayUrl: 'ws://127.0.0.1:1', deviceId: 'recovery-staged-fixture', token: 'fixture'
+    });
+    const socket = {};
+    client.ws = socket;
+    client.registeredSocket = socket;
+    client.registeredSessionId = 'recovery-session';
+    client.isRunning = true;
+    client.recoveryCommitPending = true;
+    let sends = 0;
+    client.send = () => { sends++; };
+    for (const capability of ['local:run_tests', 'local:build_project', 'local:git_write']) {
+      client.handleGatewayMessage({ type: 'TASK_ASSIGNED', task: {
+        taskId: 'blocked-' + capability, capability, targetDeviceId: 'recovery-staged-fixture',
+        activeAttemptId: 'attempt-1', lease: { claimedSessionId: 'recovery-session' }
+      } }, socket);
+    }
+    assert.strictEqual(client.activeTasks.size, 0, 'Pending recovery must block all staged assignments');
+    assert.strictEqual(sends, 0, 'Pending recovery must not acknowledge staged assignments');
+    passed++;
+  } catch (err) {
+    console.error('PR28 Issue #31 staged recovery assignment fence FAILED:', err);
+    failed++;
+  }
+
   // R06/R07: an assignment may already have side effects even if ACK/RUNNING is lost.
   try {
     for (const stage of ['claimed', 'acknowledged', 'running'] as const) {

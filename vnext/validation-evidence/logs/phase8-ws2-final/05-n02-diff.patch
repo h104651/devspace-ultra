@@ -1,0 +1,314 @@
+﻿diff --git a/vnext/dist/cloudflare/gateway-durable-object.js b/vnext/dist/cloudflare/gateway-durable-object.js
+index 652dda7..488380a 100644
+--- a/vnext/dist/cloudflare/gateway-durable-object.js
++++ b/vnext/dist/cloudflare/gateway-durable-object.js
+@@ -209,7 +209,7 @@ class GatewayDurableObject {
+                         socket: ws
+                     };
+                 }).filter((a) => {
+-                    if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.sessionAuthority.get(a.deviceId) !== a.sessionId)
++                    if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.isProvisionalRegistration(a.deviceId, a.socket) || this.sessionAuthority.get(a.deviceId) !== a.sessionId)
+                         return false;
+                     if (a.socket.readyState !== undefined && a.socket.readyState !== 1)
+                         return false;
+@@ -649,8 +649,11 @@ class GatewayDurableObject {
+             this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+             this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+     }
++    isProvisionalRegistration(deviceId, ws) {
++        return this.pendingRegistrationCommits.has(deviceId) || (!!ws && this.inFlightRegistrations.has(ws));
++    }
+     getActiveSession(deviceId) {
+-        if (this.isDurableStateUncertain(deviceId))
++        if (this.isDurableStateUncertain(deviceId) || this.pendingRegistrationCommits.has(deviceId))
+             return undefined;
+         const authoritativeId = this.sessionAuthority.get(deviceId);
+         if (!authoritativeId)
+@@ -659,6 +662,8 @@ class GatewayDurableObject {
+         for (const ws of sockets) {
+             if (ws.readyState !== undefined && ws.readyState !== 1)
+                 continue;
++            if (this.inFlightRegistrations.has(ws))
++                continue;
+             const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null);
+             if (!att || att.deviceId !== deviceId || att.sessionId !== authoritativeId)
+                 continue;
+@@ -1805,12 +1810,12 @@ class GatewayDurableObject {
+                         nextPending.delete(targetId);
+                         nextUncertain.delete(targetId);
+                         const put = this.assertDurableStoragePut();
+-                        // Never clear in-memory block or dispatch gate before durable persistence and audit commit succeed.
++                        // Persist durable guard before audit commit so DO re-initialization cannot lose the block
++                        // even if the original block relied solely on the pending registration marker and audit fails.
++                        const guardUncertain = new Map(this.uncertainDurableDevices);
++                        guardUncertain.set(targetId, latestUncertainty);
+                         await put({
+-                            'agent-session-authority-v1': Object.fromEntries(nextAuthority),
+-                            'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
+-                            [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
+-                            [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
++                            [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(guardUncertain)
+                         });
+                         await this.storage.appendAuditLog({
+                             id: crypto.randomUUID(),
+@@ -1822,6 +1827,13 @@ class GatewayDurableObject {
+                             result: 'SUCCESS',
+                             details: { operator, evidence, stateVersion: requestedStateVersion }
+                         });
++                        // Never clear durable markers or in-memory block before required audit persistence succeeds.
++                        await put({
++                            'agent-session-authority-v1': Object.fromEntries(nextAuthority),
++                            'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
++                            [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
++                            [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
++                        });
+                         this.sessionAuthority = nextAuthority;
+                         this.recoveryReservations = nextReservations;
+                         this.pendingRegistrationCommits = nextPending;
+@@ -2798,13 +2810,15 @@ class GatewayDurableObject {
+                                     }
+                                     return;
+                                 }
+-                                // Clear uncommitted registration marker only after attachment succeeds.
+-                                this.pendingRegistrationCommits.delete(authoritativeDeviceId);
++                                // Clear uncommitted registration marker only after attachment and durable clear both succeed.
++                                const nextPending = new Map(this.pendingRegistrationCommits);
++                                nextPending.delete(authoritativeDeviceId);
+                                 try {
+-                                    await this.persistPendingRegistrationCommits();
++                                    const put = this.assertDurableStoragePut();
++                                    await put(DURABLE_PENDING_REGISTRATION_STORAGE_KEY, Object.fromEntries(nextPending));
++                                    this.pendingRegistrationCommits = nextPending;
+                                 }
+                                 catch (commitErr) {
+-                                    this.pendingRegistrationCommits.set(authoritativeDeviceId, pendingRecord);
+                                     const rollback = await this.rollbackAuthorityAfterPersist({
+                                         deviceId: authoritativeDeviceId,
+                                         persistedSessionId: newSessionId,
+@@ -2816,8 +2830,8 @@ class GatewayDurableObject {
+                                         priorPending,
+                                         trigger: 'registration_commit_clear_failed'
+                                     });
+-                                    regEntry.closedDuringRegister = true;
+                                     if (!rollback.rolledBack) {
++                                        regEntry.closedDuringRegister = true;
+                                         throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after registration commit clear failure');
+                                     }
+                                     throw commitErr;
+diff --git a/vnext/src/cloudflare/gateway-durable-object.ts b/vnext/src/cloudflare/gateway-durable-object.ts
+index 30f95c9..342d46a 100644
+--- a/vnext/src/cloudflare/gateway-durable-object.ts
++++ b/vnext/src/cloudflare/gateway-durable-object.ts
+@@ -313,7 +313,7 @@ export class GatewayDurableObject {
+             socket: ws
+           };
+         }).filter((a: any) => {
+-          if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
++          if (a.deviceId === 'unknown' || this.isDurableStateUncertain(a.deviceId) || this.isProvisionalRegistration(a.deviceId, a.socket) || this.sessionAuthority.get(a.deviceId) !== a.sessionId) return false;
+           if (a.socket.readyState !== undefined && a.socket.readyState !== 1) return false;
+           if (this.killSwitch.isDeviceRevoked(a.deviceId) || this.authManager.getDevice(a.deviceId)?.status === 'revoked') return false;
+           if (options?.healthyOnly && !isSessionHealthy(a, now)) return false;
+@@ -769,13 +769,17 @@ export class GatewayDurableObject {
+           this.killSwitch.isExecutionAllowed('local', identity.deviceId).allowed &&
+           this.authManager.getDevice(identity.deviceId)?.status !== 'revoked';
+   }
++  private isProvisionalRegistration(deviceId: string, ws?: any): boolean {
++    return this.pendingRegistrationCommits.has(deviceId) || (!!ws && this.inFlightRegistrations.has(ws));
++  }
+   private getActiveSession(deviceId: string): AgentSessionInfo | undefined {
+-    if (this.isDurableStateUncertain(deviceId)) return undefined;
++    if (this.isDurableStateUncertain(deviceId) || this.pendingRegistrationCommits.has(deviceId)) return undefined;
+     const authoritativeId = this.sessionAuthority.get(deviceId);
+     if (!authoritativeId) return undefined;
+     const sockets = this.ctx.getWebSockets ? this.ctx.getWebSockets() : [];
+     for (const ws of sockets) {
+       if (ws.readyState !== undefined && ws.readyState !== 1) continue;
++      if (this.inFlightRegistrations.has(ws)) continue;
+       const att = (typeof ws.deserializeAttachment === 'function' ? ws.deserializeAttachment() : null) as AgentSessionAttachment | null;
+       if (!att || att.deviceId !== deviceId || att.sessionId !== authoritativeId) continue;
+       const session = { ...att, socket: ws };
+@@ -1953,12 +1957,12 @@ export class GatewayDurableObject {
+             nextUncertain.delete(targetId);
+ 
+             const put = this.assertDurableStoragePut();
+-            // Never clear in-memory block or dispatch gate before durable persistence and audit commit succeed.
++            // Persist durable guard before audit commit so DO re-initialization cannot lose the block
++            // even if the original block relied solely on the pending registration marker and audit fails.
++            const guardUncertain = new Map(this.uncertainDurableDevices);
++            guardUncertain.set(targetId, latestUncertainty);
+             await put({
+-              'agent-session-authority-v1': Object.fromEntries(nextAuthority),
+-              'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
+-              [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
+-              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
++              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(guardUncertain)
+             });
+ 
+             await this.storage.appendAuditLog({
+@@ -1972,6 +1976,14 @@ export class GatewayDurableObject {
+               details: { operator, evidence, stateVersion: requestedStateVersion }
+             });
+ 
++            // Never clear durable markers or in-memory block before required audit persistence succeeds.
++            await put({
++              'agent-session-authority-v1': Object.fromEntries(nextAuthority),
++              'agent-recovery-reservations-v1': Object.fromEntries(nextReservations),
++              [DURABLE_PENDING_REGISTRATION_STORAGE_KEY]: Object.fromEntries(nextPending),
++              [DURABLE_UNCERTAINTY_STORAGE_KEY]: Object.fromEntries(nextUncertain)
++            });
++
+             this.sessionAuthority = nextAuthority;
+             this.recoveryReservations = nextReservations;
+             this.pendingRegistrationCommits = nextPending;
+@@ -2946,12 +2958,14 @@ export class GatewayDurableObject {
+                 return;
+               }
+ 
+-              // Clear uncommitted registration marker only after attachment succeeds.
+-              this.pendingRegistrationCommits.delete(authoritativeDeviceId);
++              // Clear uncommitted registration marker only after attachment and durable clear both succeed.
++              const nextPending = new Map(this.pendingRegistrationCommits);
++              nextPending.delete(authoritativeDeviceId);
+               try {
+-                await this.persistPendingRegistrationCommits();
++                const put = this.assertDurableStoragePut();
++                await put(DURABLE_PENDING_REGISTRATION_STORAGE_KEY, Object.fromEntries(nextPending));
++                this.pendingRegistrationCommits = nextPending;
+               } catch (commitErr) {
+-                this.pendingRegistrationCommits.set(authoritativeDeviceId, pendingRecord);
+                 const rollback = await this.rollbackAuthorityAfterPersist({
+                   deviceId: authoritativeDeviceId,
+                   persistedSessionId: newSessionId,
+@@ -2963,8 +2977,8 @@ export class GatewayDurableObject {
+                   priorPending,
+                   trigger: 'registration_commit_clear_failed'
+                 });
+-                regEntry.closedDuringRegister = true;
+                 if (!rollback.rolledBack) {
++                  regEntry.closedDuringRegister = true;
+                   throw new Error('DURABLE_STATE_UNCERTAIN: Durable authority rollback failed after registration commit clear failure');
+                 }
+                 throw commitErr;
+diff --git a/vnext/tests/integration/issue29-watchdog-lifecycle.test.ts b/vnext/tests/integration/issue29-watchdog-lifecycle.test.ts
+index 7194903..66fa9d5 100644
+--- a/vnext/tests/integration/issue29-watchdog-lifecycle.test.ts
++++ b/vnext/tests/integration/issue29-watchdog-lifecycle.test.ts
+@@ -1854,6 +1854,118 @@ export async function runIssue29WatchdogLifecycleTests(): Promise<{ passed: numb
+     assert.strictEqual((restarted as any).isDurableStateUncertain(uncertain.deviceId), false);
+   });
+ 
++  // N02-A: Admin reconciliation must retain durable block if appendAuditLog fails after KV update and DO re-initializes
++  await test('N02-A: Admin reconciliation preserves persistent block across DO re-init when original block relied only on pending marker and appendAuditLog fails', async () => {
++    const { gateway, ctx, env, kv } = createLifecycleDO();
++    await (gateway as any).ready;
++    const auth = (gateway as any).authManager as AuthManager;
++    const dev = auth.registerDevice('N02-A-Device', 'windows', ['local:read_file']);
++
++    // Simulate original block relying ONLY on pending registration marker (both KV uncertainty backfill and SQLite audit failed)
++    kv.set('agent-pending-registration-v1', {
++      [dev.deviceId]: {
++        deviceId: dev.deviceId,
++        sessionId: 'sess-n02a',
++        stateVersion: 'sess-n02a:1000',
++        hadConsumedReservation: false,
++        persistedAt: 1000
++      }
++    });
++
++    const reinitFromPendingOnly = new GatewayDurableObject(ctx, env);
++    await (reinitFromPendingOnly as any).ready;
++    assert.strictEqual((reinitFromPendingOnly as any).isDurableStateUncertain(dev.deviceId), true);
++    assert.strictEqual((reinitFromPendingOnly as any).taskStore.isDeviceLocalDispatchBlocked(dev.deviceId), true);
++
++    const healthJson = await (await reinitFromPendingOnly.fetch(new Request('https://gw.test/admin/health', {
++      method: 'GET', headers: { 'X-Admin-Secret': env.ADMIN_SECRET }
++    }))).json() as any;
++    const rec = healthJson.uncertainDurableDevices.find((d: any) => d.deviceId === dev.deviceId);
++    assert.ok(rec && rec.stateVersion);
++
++    // Inject appendAuditLog failure during admin reconciliation
++    const origAppend = (reinitFromPendingOnly as any).storage.appendAuditLog.bind((reinitFromPendingOnly as any).storage);
++    (reinitFromPendingOnly as any).storage.appendAuditLog = async () => {
++      throw new Error('Injected appendAuditLog failure during admin reconciliation');
++    };
++    const recRes = await reinitFromPendingOnly.fetch(new Request(`https://gw.test/admin/devices/${dev.deviceId}/reconcile-durable-state`, {
++      method: 'POST',
++      headers: { 'X-Admin-Secret': env.ADMIN_SECRET, 'Content-Type': 'application/json' },
++      body: JSON.stringify({ operator: 'op', evidence: 'ev', stateVersion: rec.stateVersion })
++    }));
++    (reinitFromPendingOnly as any).storage.appendAuditLog = origAppend;
++    assert.strictEqual(recRes.status, 500);
++    assert.strictEqual((reinitFromPendingOnly as any).isDurableStateUncertain(dev.deviceId), true);
++
++    // Simulate DO reinitialization: persistent block MUST NOT be lost!
++    const afterReinit = new GatewayDurableObject(ctx, env);
++    await (afterReinit as any).ready;
++    assert.strictEqual((afterReinit as any).isDurableStateUncertain(dev.deviceId), true, 'Persistent block must survive DO reinit after appendAuditLog failure');
++    assert.strictEqual((afterReinit as any).taskStore.isDeviceLocalDispatchBlocked(dev.deviceId), true);
++  });
++
++  // N02-B: Pending registration barrier after serializeAttachment must not expose session, capabilities, or task claim before commit clear
++  await test('N02-B: Provisional registration after serializeAttachment is fail-closed during pending commit-clear barrier and on clear failure', async () => {
++    const { gateway, webSockets, setPutHook } = createLifecycleDO();
++    await (gateway as any).ready;
++    const auth = (gateway as any).authManager as AuthManager;
++    const dev = auth.registerDevice('N02-B-Device', 'windows', ['local:read_file']);
++
++    const ws = new LifecycleMockWebSocket();
++    webSockets.push(ws);
++
++    let resolveBarrierEntered!: () => void;
++    const barrierEntered = new Promise<void>(r => { resolveBarrierEntered = r; });
++    let resolveReleaseBarrier!: () => void;
++    const releaseBarrier = new Promise<void>(r => { resolveReleaseBarrier = r; });
++    setPutHook(async (k, _v, origPut) => {
++      if (k === 'agent-pending-registration-v1' && ws.deserializeAttachment()?.sessionId) {
++        resolveBarrierEntered();
++        await releaseBarrier;
++        throw new Error('Injected pending commit clear failure');
++      }
++      return origPut(k, _v);
++    });
++
++    const regP = gateway.webSocketMessage(ws as any, JSON.stringify({
++      type: 'AGENT_REGISTER',
++      deviceId: dev.deviceId,
++      token: dev.token,
++      capabilities: ['local:read_file']
++    }));
++
++    await barrierEntered;
++
++    // During Promise Barrier (after serializeAttachment, before persistPendingRegistrationCommits completes):
++    assert.strictEqual((gateway as any).getActiveSession(dev.deviceId), undefined, 'getActiveSession must not expose provisional session');
++    const connected = (gateway as any).taskRouter.connectionManager.getConnectedAgents({ healthyOnly: false });
++    assert.strictEqual(connected.some((a: any) => a.deviceId === dev.deviceId), false, 'getConnectedAgents must not expose provisional capabilities');
++
++    const routed = await (gateway as any).taskRouter.routeTaskSubmit(
++      {
++        backend: 'local',
++        capability: 'local:read_file',
++        payload: { path: 'test.txt' },
++        targetDeviceId: dev.deviceId
++      },
++      ['tasks:submit', 'local:read'],
++      'n02b-client'
++    );
++    assert.strictEqual(routed.task.status, 'queued', 'Provisional session must not claim or execute tasks');
++    assert.strictEqual(ws.sentMessages.some((m: any) => m.type === 'TASK_ASSIGN'), false, 'No TASK_ASSIGN may be sent during barrier');
++
++    resolveReleaseBarrier();
++    await regP;
++    setPutHook(undefined);
++
++    // After commit clear failure & rollback: remain fail-closed
++    assert.strictEqual(ws.closed, true);
++    assert.strictEqual((gateway as any).getActiveSession(dev.deviceId), undefined);
++    const connectedAfter = (gateway as any).taskRouter.connectionManager.getConnectedAgents({ healthyOnly: false });
++    assert.strictEqual(connectedAfter.some((a: any) => a.deviceId === dev.deviceId), false);
++    assert.strictEqual((gateway as any).sessionAuthority.get(dev.deviceId), undefined);
++  });
++
+   // I02-3: Watchdog final safety re-check (downgrade recoverable -> terminal on competing peer/authority/revocation/uncertainty; never upgrade terminal -> recoverable)
+   await test('I02-3: Watchdog final safety re-check downgrades recoverable fencing on live changes and never upgrades terminal fencing', async () => {
+     const proofA = 'a'.repeat(64);

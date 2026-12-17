@@ -1,0 +1,52 @@
+{
+  "generatedAtUtc": "2026-12-14T08:00:18.358Z",
+  "baseSha": "469ae027747362e9c6d91467e12dc6008b981df5",
+  "branch": "fix/vnext-recovery-deployment-preflight",
+  "evidenceFiles": [
+    {
+      "path": "evidence/raw-logs/r06-arm64-and-ps-parity-2026-12-14.json",
+      "bytes": 1289,
+      "sha256": "965815d29ca29a51cd4e54e5aab59cf0b06bd3e1c967b3da1a856adb428c1fea"
+    },
+    {
+      "path": "evidence/raw-logs/r06-issue29-windows-tests-2026-12-14.log",
+      "bytes": 2854,
+      "sha256": "a080a064d177d5cc78877cef716ed41381761b8129748173f53d5b8ee1ac8a81"
+    },
+    {
+      "path": "evidence/raw-logs/r06-issue31-windows-tests-2026-12-14.log",
+      "bytes": 4161,
+      "sha256": "5d76cec51918c382accd776156a9316c1af56f256b5efda947eb433f931239a0"
+    },
+    {
+      "path": "evidence/raw-logs/r06-root-build-and-pack-2026-12-14.log",
+      "bytes": 24596,
+      "sha256": "2a91ef233886492b85e698ad70184a512b91e01040c9c4bf8ade3210c135473b"
+    },
+    {
+      "path": "evidence/raw-logs/r06-vnext-e2e-runner-oauth-2026-12-14.log",
+      "bytes": 3621,
+      "sha256": "1fc6f2cdadc480cd955ac128c4dcf52fbf70fb91b9a8f1fbed0c141d1fea95a7"
+    },
+    {
+      "path": "evidence/raw-logs/r06-vnext-integration-2026-12-14.log",
+      "bytes": 12025,
+      "sha256": "77ff683da5c0451132e3f001b71df0114c0d4bae79c9cd98bb8f2294c520244c"
+    },
+    {
+      "path": "evidence/raw-logs/r06-vnext-unit-and-security-2026-12-14.log",
+      "bytes": 6652,
+      "sha256": "6897884868e46e7dc3aa6e555b00929c8b1473546532954488acda18a47e587c"
+    },
+    {
+      "path": "evidence/raw-logs/r06-windows-tests-2026-12-14.log",
+      "bytes": 2830,
+      "sha256": "b7f35b6cfd01019b83acd589392e54edb2a93017af08ffe7bd70da7c9732361e"
+    },
+    {
+      "path": "evidence/r06-recovery-deployment-preflight-2026-12-14/R06_CANDIDATE_ACCEPTANCE_REPORT.md",
+      "bytes": 14236,
+      "sha256": "aaca9654dccf84a01402a9a1d1123154e1f201272bfd461080bb6d6c40b89e0d"
+    }
+  ]
+}

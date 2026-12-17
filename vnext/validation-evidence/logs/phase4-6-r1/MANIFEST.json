@@ -1,0 +1,79 @@
+{
+  "generatedAt": "2026-12-09T03:15:03.030Z",
+  "lineEnding": "LF",
+  "coreAutocrlfNote": "Saved as UTF-8 LF so disk bytes match Git object bytes byte-for-byte.",
+  "results": [
+    {
+      "log": "01-vnext-build-and-dist.log",
+      "bytes": 4106,
+      "exitCode": 0,
+      "sha256": "ad0166f677997d14b33844912510f2c5f68138b3604bdf3a659c27009d1875d9"
+    },
+    {
+      "log": "02-root-verify-ultra.log",
+      "bytes": 2436,
+      "exitCode": 0,
+      "sha256": "cb18abc6b9690049dd0bba0b1228ca8f992efe2ee57003bc4df40f764867b748"
+    },
+    {
+      "log": "03-vnext-run-all-tests.log",
+      "bytes": 22015,
+      "exitCode": 0,
+      "sha256": "4d88af1cbab72984373f5185cd4050f60efe32c0b35ad76343933421c968334e"
+    },
+    {
+      "log": "04-issue29-windows-tests.log",
+      "bytes": 3040,
+      "exitCode": 0,
+      "sha256": "a1cdad90f96418693ab52af3249c9df8fdb23f8b6d86b909ace82171664983a8"
+    },
+    {
+      "log": "05-issue31-windows-tests.log",
+      "bytes": 1744,
+      "exitCode": 0,
+      "sha256": "7c2c4d539e9e211c5749d853e622159d39c95b8209e3a3b4225335e64fec1f16"
+    },
+    {
+      "log": "06-large-artifact-node-cjs.log",
+      "bytes": 2301,
+      "exitCode": 0,
+      "sha256": "9be5ef8f108a1c34681377f31f84a5fc01070513c54373a29ef86b58d764116f"
+    },
+    {
+      "log": "07-large-artifact-workerd-e2e.log",
+      "bytes": 277,
+      "exitCode": 0,
+      "sha256": "3ffcb8ed0e0b06e486a3353d1354b872f6c5ea7b95989d2f67241cd60f5dec86"
+    },
+    {
+      "log": "08-large-artifact-node-e2e.log",
+      "bytes": 532,
+      "exitCode": 0,
+      "sha256": "3a3fb69a33b61411d7b8f8184284818a1234f331d69e53cd7653842350229f34"
+    },
+    {
+      "log": "09-git-network-e2e.log",
+      "bytes": 4032,
+      "exitCode": 0,
+      "sha256": "318fde105d93744869887e663023ad0dfafd29880cd990c9ef195213ac70d853"
+    },
+    {
+      "log": "10-runner-management-e2e.log",
+      "bytes": 532,
+      "exitCode": 0,
+      "sha256": "ac734d31a10f7e851c16edabd8c1d76ee3a98e7584ee9351c1e4a8d9ac4e7f44"
+    },
+    {
+      "log": "11-contract-cjs-tests.log",
+      "bytes": 1439,
+      "exitCode": 0,
+      "sha256": "b0e60a926dece1afda0ab72de2498cc6866671b29c061272b188fdc56b624f8d"
+    },
+    {
+      "log": "12-native-env-and-live-agent-probe.log",
+      "bytes": 2200,
+      "exitCode": 0,
+      "sha256": "efae6d9ca0e4ccc4d12821f20b42a7e05a21a86c1e9b2210fe5fbb8ea561ce73"
+    }
+  ]
+}

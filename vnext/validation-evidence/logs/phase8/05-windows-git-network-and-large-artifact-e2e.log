@@ -1,0 +1,185 @@
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\seed-work'...
+warning: You appear to have cloned an empty repository.
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+ * [new branch]      main -> main
+Switched to a new branch 'feat/net-test'
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+ * [new branch]      feat/net-test -> feat/net-test
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\local-work'...
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+   b35b3e2..b647d20  feat/net-test -> feat/net-test
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+ + cb0cd96...fda6a7f feat/net-test -> feat/net-test (forced update)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+   fda6a7f..6aa9f0b  feat/net-test -> feat/net-test
+From C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare
+ * branch            feat/net-test -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-HC9Wdf\remote-bare.git
+   6aa9f0b..284a8b1  feat/net-test -> feat/net-test
+Enumerating objects: 18, done.
+Counting objects:   5% (1/18)
+Counting objects:  11% (2/18)
+Counting objects:  16% (3/18)
+Counting objects:  22% (4/18)
+Counting objects:  27% (5/18)
+Counting objects:  33% (6/18)
+Counting objects:  38% (7/18)
+Counting objects:  44% (8/18)
+Counting objects:  50% (9/18)
+Counting objects:  55% (10/18)
+Counting objects:  61% (11/18)
+Counting objects:  66% (12/18)
+Counting objects:  72% (13/18)
+Counting objects:  77% (14/18)
+Counting objects:  83% (15/18)
+Counting objects:  88% (16/18)
+Counting objects:  94% (17/18)
+Counting objects: 100% (18/18)
+Counting objects: 100% (18/18), done.
+Compressing objects:   9% (1/11)
+Compressing objects:  18% (2/11)
+Compressing objects:  27% (3/11)
+Compressing objects:  36% (4/11)
+Compressing objects:  45% (5/11)
+Compressing objects:  54% (6/11)
+Compressing objects:  63% (7/11)
+Compressing objects:  72% (8/11)
+Compressing objects:  81% (9/11)
+Compressing objects:  90% (10/11)
+Compressing objects: 100% (11/11)
+Compressing objects: 100% (11/11), done.
+Total 18 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+WINDOWS_GIT_NETWORK_E2E {"passed":9,"failed":0}
+WINDOWS_LARGE_ARTIFACT_E2E {"passed":12,"failed":0}
+SHORT_TEMP=C:\Users\testuser\AppData\Local\Temp\DSU-SH~1\DSU_SH~1
+LARGE_ARTIFACT_SPOOL PASS 14 actual bytes 20971524
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\seed-work'...
+warning: You appear to have cloned an empty repository.
+done.
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+ * [new branch]      main -> main
+Switched to a new branch 'feat/net-test'
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+ * [new branch]      feat/net-test -> feat/net-test
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\local-work'...
+done.
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+   15a9336..7b6f1be  feat/net-test -> feat/net-test
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+ + 1acfbb7...ab29de6 feat/net-test -> feat/net-test (forced update)
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+   ab29de6..86e67ac  feat/net-test -> feat/net-test
+From C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare
+ * branch            feat/net-test -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\dsu-short-test-c6297e49\DSU_SHORT_PATH_BASE\devspace-gitnet-e2e-5oJUB5\remote-bare.git
+   86e67ac..38c74d1  feat/net-test -> feat/net-test
+Enumerating objects: 18, done.
+Counting objects:   5% (1/18)
+Counting objects:  11% (2/18)
+Counting objects:  16% (3/18)
+Counting objects:  22% (4/18)
+Counting objects:  27% (5/18)
+Counting objects:  33% (6/18)
+Counting objects:  38% (7/18)
+Counting objects:  44% (8/18)
+Counting objects:  50% (9/18)
+Counting objects:  55% (10/18)
+Counting objects:  61% (11/18)
+Counting objects:  66% (12/18)
+Counting objects:  72% (13/18)
+Counting objects:  77% (14/18)
+Counting objects:  83% (15/18)
+Counting objects:  88% (16/18)
+Counting objects:  94% (17/18)
+Counting objects: 100% (18/18)
+Counting objects: 100% (18/18), done.
+Compressing objects:   9% (1/11)
+Compressing objects:  18% (2/11)
+Compressing objects:  27% (3/11)
+Compressing objects:  36% (4/11)
+Compressing objects:  45% (5/11)
+Compressing objects:  54% (6/11)
+Compressing objects:  63% (7/11)
+Compressing objects:  72% (8/11)
+Compressing objects:  81% (9/11)
+Compressing objects:  90% (10/11)
+Compressing objects: 100% (11/11)
+Compressing objects: 100% (11/11), done.
+Total 18 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+WINDOWS_GIT_NETWORK_E2E {"passed":9,"failed":0}
+WINDOWS_LARGE_ARTIFACT_E2E {"passed":12,"failed":0}
+LARGE_ARTIFACT_SECURITY_CHECKS PASS

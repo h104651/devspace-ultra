@@ -1,0 +1,51 @@
+R06 Recovery & Deployment Preflight verification: win32/arm64 v22.24.0
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+runIssue31BootRecoveryUnitTests: {"passed":8,"failed":0}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-03-2b78c41abdceabe05e16\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Explicit -ConfirmMigrate switch required. Refusing unconfirmed ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:31:04.6612411Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-eae02029674760e4660a\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Untrusted Allow ACE for \u0027S-1-5-32-545\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:31:47.6629420Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-eae02029674760e4660a\\home\\AppData\\Local\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Unexpected Deny ACE for \u0027S-1-5-21-<HOST_SID>-1000\u0027; refusing automatic ACL migration.",
+    "recordedAtUtc":  "2026-12-14T05:31:48.9472633Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-eae02029674760e4660a\\junction-backup",
+    "migrated":  false,
+    "error":  "Reparse point detected on path or ancestor: \u0027C:\\Users\\testuser\\dsu-r06-acl-eae02029674760e4660a\\junction-backup\u0027",
+    "recordedAtUtc":  "2026-12-14T05:31:50.1303224Z"
+}
+{
+    "ok":  false,
+    "path":  "C:\\Users\\testuser\\dsu-r06-acl-eae02029674760e4660a\\unsafe-parent\\devspace-ultra-backups",
+    "migrated":  false,
+    "error":  "Untrusted parent replacement permission for \u0027S-1-5-32-545\u0027; refusing migration.",
+    "recordedAtUtc":  "2026-12-14T05:31:52.5885977Z"
+}
+Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_BACKUP_DIR: private directory va
+lidation failed for 'C:\Users\<USER>\dsu-r06-task-27b93d44e85da86b6975\home\AppData\Local\devspace-ultra-backups' (IP
+C_ACL_INVALID_BACKUP_DIR)
+��� C:\Users\<USER>\dsu-r06-task-27b93d44e85da86b6975\launcher\register-agent-task.ps1:38 �r��:5
++     throw "Deployment directory preflight failed before switching Sch ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Deployment dire...LID_BACKUP_DIR):String) [], RuntimeException
+    + FullyQualifiedErrorId : Deployment directory preflight failed before switching Scheduled Task: IPC_ACL_INVALID_B 
+   ACKUP_DIR: private directory validation failed for 'C:\Users\<USER>\dsu-r06-task-27b93d44e85da86b6975\home\AppDa  
+  ta\Local\devspace-ultra-backups' (IPC_ACL_INVALID_BACKUP_DIR)
+ 
+runR06RecoveryDeploymentPreflightTests: {"passed":6,"failed":0}
+R06 total: {"passed":20,"failed":0}

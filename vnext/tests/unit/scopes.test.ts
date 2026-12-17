@@ -6,7 +6,7 @@ export async function runScopesUnitTests(): Promise<{ passed: number; failed: nu
   let failed = 0;
 
   try {
-    // Test 1: Admin has all scopes
+    // Test 1: Admin retains existing legacy scopes
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'kaggle:submit'), true);
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'local:write'), true);
     assert.strictEqual(ScopeChecker.hasScope(['admin'], 'raw_shell:run'), true);
@@ -29,6 +29,51 @@ export async function runScopesUnitTests(): Promise<{ passed: number; failed: nu
     assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:read_file'), 'local:read');
     assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:write_file'), 'local:write');
     assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:raw_shell'), 'raw_shell:run');
+    passed++;
+    assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:run_tests'), 'local:execute:test');
+    assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:build_project'), 'local:execute:build');
+    for (const scope of ['local:read', 'local:write', 'local:test', 'local:run_tests', 'local:build_project']) {
+      assert.strictEqual(ScopeChecker.hasScope([scope], 'local:execute:test'), false);
+      assert.strictEqual(ScopeChecker.hasScope([scope], 'local:execute:build'), false);
+    }
+    assert.strictEqual(ScopeChecker.hasScope(['local:execute:test'], 'local:execute:build'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:execute:build'], 'local:execute:test'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:exec'], 'local:execute:test'), true);
+    assert.strictEqual(ScopeChecker.hasScope(['local:exec'], 'local:execute:build'), true);
+    assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:git_read'), 'local:git:read');
+    for (const scope of ['local:read', 'local:write', 'local:test', 'local:exec', 'local:execute:test', 'local:execute:build']) {
+      assert.strictEqual(ScopeChecker.hasScope([scope], 'local:git:read'), false);
+    }
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:read'], 'local:execute:test'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:read'], 'local:write'), false);
+    assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:git_write'), 'local:git:write');
+    assert.strictEqual(ScopeChecker.getRequiredScopeForCapability('local:git_network'), 'local:git:network');
+    for (const scope of ['local:read','local:write','local:test','local:exec','local:execute:test','local:execute:build','local:git:read','tasks:submit']) {
+      assert.strictEqual(ScopeChecker.hasScope([scope], 'local:git:write'), false);
+      assert.strictEqual(ScopeChecker.hasScope([scope], 'local:git:network'), false);
+    }
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:write'], 'local:git:network'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:network'], 'local:git:write'), false);
+    for (const legacy of ['admin','admin:*','local:*','local:git:*','tasks:submit']) {
+      assert.strictEqual(ScopeChecker.hasScope([legacy], 'local:git:write'), false);
+      assert.strictEqual(ScopeChecker.hasScope([legacy], 'local:git:network'), false);
+    }
+    assert.strictEqual(ScopeChecker.hasScope(['admin','local:git:write'], 'local:git:write'), true);
+    assert.strictEqual(ScopeChecker.hasScope(['admin','local:git:write'], 'local:git:network'), false);
+    assert.strictEqual(ScopeChecker.hasScope(['local:git:network'], 'local:git:network'), true);
+    passed++;
+
+    // Data and cancellation admission must not be bypassed with generic task,
+    // artifact, or legacy admin grants, including direct artifact downloads.
+    for (const cap of ['local:git_read','local:git_write','local:git_network']) {
+      const scope = ScopeChecker.getRequiredScopeForCapability(cap);
+      assert.strictEqual(ScopeChecker.getProtectedGitTaskScope(cap), scope);
+      assert.strictEqual(ScopeChecker.canAccessGitTask(['tasks:read','artifacts:read','tasks:cancel'], cap), false);
+      assert.strictEqual(ScopeChecker.canAccessGitTask([scope], cap), true);
+    }
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['admin'], 'local:git_write'), false);
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['local:git:write'], 'local:git_network'), false);
+    assert.strictEqual(ScopeChecker.canAccessGitTask(['tasks:read'], 'local:run_tests'), true);
     passed++;
   } catch (err: any) {
     console.error('Scopes test failed:', err);

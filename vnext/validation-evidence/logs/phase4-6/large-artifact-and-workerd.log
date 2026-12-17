@@ -1,0 +1,32 @@
+>>> RUNNING vnext/scripts/large-artifact-spool.test.cjs
+LARGE_ARTIFACT_SPOOL PASS 14 actual bytes 20971524
+>>> RUNNING vnext/scripts/large-artifact-receiver.test.cjs
+LARGE_ARTIFACT_RECEIVER PASS 17 actual bytes 20971524
+>>> RUNNING vnext/scripts/large-artifact-link.test.cjs
+LARGE_ARTIFACT_LOCAL_LINK PASS 16 actual bytes 20971524 resumed parts 16/21
+>>> RUNNING vnext/scripts/large-artifact-io.test.cjs
+LARGE_ARTIFACT_ASYNC_IO_LOCK PASS 14 actual bytes 17825796 child SIGKILL retained lock
+>>> RUNNING vnext/tests/large-artifact-coordinator-adapter.test.cjs
+GATEWAY_LARGE_COORDINATOR_ADAPTER PASS 15 bytes 17825796 (TaskStore mocked, receiver real)
+>>> RUNNING vnext/tests/large-artifact-publication.test.cjs
+LARGE_R2_PUBLICATION PASS 16 (mock R2 and quota, real stream and SHA-256, max 20 MiB)
+>>> RUNNING vnext/tests/r2-durable-accounting.test.cjs
+[R2_GUARD] Failed to hydrate R2 accounting: Error: READ_FAILED
+    at Object.getR2UsageAccounting (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\tests\r2-durable-accounting.test.cjs:3:138)
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\dist\cloudflare\r2-usage-guard.js:98:54
+    at R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\dist\cloudflare\r2-usage-guard.js:71:26)
+[R2_GUARD] Failed to hydrate R2 accounting: Error: R2_ACCOUNTING_INVALID
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\dist\cloudflare\r2-usage-guard.js:103:31
+    at async R2UsageGuard.runWithLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\dist\cloudflare\r2-usage-guard.js:71:20)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\tests\r2-durable-accounting.test.cjs:9:96
+    at async test (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\tests\r2-durable-accounting.test.cjs:4:41)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase4_6_integration_delivery\vnext\tests\r2-durable-accounting.test.cjs:9:1
+R2_DURABLE_ACCOUNTING PASS 10
+>>> RUNNING vnext/tests/large-artifact-sqlite.test.cjs
+(node:19632) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+LARGE_SQLITE_R2_CHAIN PASS 19 bytes 17825796 (real on-disk SQLite, mock TaskStore/R2/quota)
+>>> RUNNING vnext/tests/large-artifact-workerd-e2e.test.cjs
+LARGE_WORKERD_E2E PASS 12 (workerd DO SQLite + FixedLengthStream + R2 + WS resume + replay + SHA-256)
+>>> RUNNING vnext/tests/phase4-report-contract.test.cjs
+PHASE4_REPORT_CONTRACT PASS 17

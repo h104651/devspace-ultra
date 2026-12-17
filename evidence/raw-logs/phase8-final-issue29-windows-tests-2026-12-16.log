@@ -1,0 +1,88 @@
+COMBINED_CANDIDATE_SHA=73d2d5ee3a427bd9bc2db54adb26803963d70c46
+Issue #29 isolated verification: win32/arm64 v22.24.0
+runWindowsServiceStandardizationUnitTests: {"passed":6,"failed":0}
+
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Failed to hydrate durable session authority: Error: injected authority storage failure
+    at Object.ctx.storage.get (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1014:55)
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:410:48)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 2/3 after 120000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 3/3 after 300000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT] Session rejected by gateway (SESSION_FENCED: Authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: test); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Unknown policy); restart manually after resolving duplicate or revoked identity.
+Failed to load task file corrupted-task.json: SyntaxError: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+    at JSON.parse (<anonymous>)
+    at TaskStore.loadAll (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\storage\task-store.ts:133:44)
+    at new TaskStore (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\storage\task-store.ts:91:14)
+    at runConnectionLifecycleFencingTests (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1354:21)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\run-issue29-windows-tests.ts:11:20)
+Connection Lifecycle & Session Fencing Tests: 44 passed, 0 failed
+
+runConnectionLifecycleFencingTests: {"passed":44,"failed":0}
+[AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Session fenced: authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Registration timeout); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Session fenced); restart manually after resolving duplicate or revoked identity.
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[DO] Durable rollback failed for dev-2e38a70fadc3; failing closed: Injected rollback authority put failure
+[DO] Failed persisting durable uncertainty marker for dev-2e38a70fadc3: Injected KV uncertainty write failure (tests SQLite audit fallback)
+[DO] Durable rollback failed for dev-d970082e4ae6; failing closed: Injected atomic recovery rollback failure
+[DO] Durable rollback failed for dev-de5e4cd51cd8; failing closed: Injected rollback put failure after attach error
+[DO] cleanupExpiredArtifacts failed during alarm: Injected R2 cleanup failure
+[DO] cleanupExpiredArtifacts failed during alarm: Injected R2 cleanup failure
+[DO] Alarm rearm failed (alarm.finally): Injected setAlarm storage fault
+[DO] cleanupExpiredArtifacts failed during alarm: Dual cleanup boom
+[DO] Alarm rearm failed (alarm.finally): Dual setAlarm boom
+[DO] Durable rollback failed for dev-62e297b7a18b; failing closed: Injected rollback persistence failure
+Failed to persist audit event 8fde1030-16d2-40c6-bb7c-d1c9afabcde0: Error: Injected SQLite audit_logs write failure
+    at CloudflareSqliteStorageAdapter.storage.appendAuditLog (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:1450:17)
+    at AuditLogger.log (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\security\audit-logger.ts:40:32)
+    at GatewayDurableObject.recordDurableRollbackFailure (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:628:24)
+    at GatewayDurableObject.rollbackAuthorityAfterPersist (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:689:18)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2866:34
+    at async GatewayDurableObject.withAuthorityPersistLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:564:14)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2799:13
+    at async GatewayDurableObject.withDeviceGate (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:726:14)
+    at async GatewayDurableObject.webSocketMessage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2549:9)
+[DO] Failed persisting durable uncertainty marker for dev-62e297b7a18b: Injected KV uncertainty write failure
+[DO] Durable rollback failed for dev-18b85bd08cde; failing closed: Injected rollback + KV failure
+[DO] Failed persisting durable uncertainty marker for dev-18b85bd08cde: Injected rollback + KV failure
+[DO] Durable rollback failed for dev-f3fd3b463c92; failing closed: Injected atomic recovery rollback failure
+Failed to persist audit event 1d07832e-0507-4a22-8198-2ad85aca22e6: Error: Injected SQLite failure during atomic recovery rollback
+    at CloudflareSqliteStorageAdapter.storage.appendAuditLog (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:1628:17)
+    at AuditLogger.log (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\security\audit-logger.ts:40:32)
+    at GatewayDurableObject.recordDurableRollbackFailure (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:628:24)
+    at GatewayDurableObject.rollbackAuthorityAfterPersist (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:689:18)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2866:34
+    at async GatewayDurableObject.withAuthorityPersistLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:564:14)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2799:13
+    at async GatewayDurableObject.withDeviceGate (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:726:14)
+    at async GatewayDurableObject.webSocketMessage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:2549:9)
+[DO] Failed persisting durable uncertainty marker for dev-f3fd3b463c92: Injected KV uncertainty failure
+[DO] Durable rollback failed for dev-037494cdb489; failing closed: Injected rollback fail for admin test
+Unhandled exception in GatewayDurableObject fetch: Error: Injected reconcile storage failure
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:1825:15
+    at Object.put (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:195:29)
+    at C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:1957:19
+    at GatewayDurableObject.withAuthorityPersistLock (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:564:20)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:1938:11
+    at async GatewayDurableObject.withDeviceGate (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:726:14)
+    at async GatewayDurableObject.fetch (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\src\cloudflare\gateway-durable-object.ts:1903:16)
+    at async C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:1829:23
+    at async test (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\phase8_final_integration\vnext\tests\integration\issue29-watchdog-lifecycle.test.ts:265:7)
+Issue29 Watchdog Lifecycle Tests: 15 passed, 0 failed
+runIssue29WatchdogLifecycleTests: {"passed":15,"failed":0}
+runWindowsServiceDaemonIntegrationTests: {"passed":7,"failed":0}
+Issue #29 total: {"passed":72,"failed":0}
+ISSUE29_WINDOWS_TESTS_EXIT=0

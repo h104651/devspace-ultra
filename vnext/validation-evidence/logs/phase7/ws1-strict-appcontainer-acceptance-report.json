@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "runId": "202cd9ac84ce4a09a1d8176ed7100264",
+  "scope": "appcontainer",
+  "acceptanceMode": "local-arm64",
+  "arch": "arm64",
+  "overallStatus": "BLOCKED",
+  "counts": {
+    "PASS": 7,
+    "FAIL": 0,
+    "BLOCKED": 7
+  },
+  "items": [
+    {
+      "id": "ac_dotnet_root_non_leakage",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "hostDotnetRootConfigured": true
+    },
+    {
+      "id": "ac_core_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "ac_git_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "version": "git version 2.54.0.windows.1"
+    },
+    {
+      "id": "ac_git_worktree",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "ac_node_npm",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "npmVersion": "10.9.8"
+    },
+    {
+      "id": "ac_python_pytest",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "pythonVersion": "Python 3.13.17"
+    },
+    {
+      "id": "ac_java_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "jdkVersion": "Java 21.0.11"
+    },
+    {
+      "id": "ac_android_platform_tools",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x86"
+    },
+    {
+      "id": "ac_gradle_test",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "ac_android_apk",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "BLOCKED_AAPT2_ARCHITECTURE",
+      "aapt2Arch": "x64"
+    },
+    {
+      "id": "ac_ipc_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "schemaVersion": 1,
+      "stdio": "ok",
+      "pipe": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "tcp": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "host": "ETIMEDOUT"
+    },
+    {
+      "id": "ac_dart",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED",
+      "versionWorks": true
+    },
+    {
+      "id": "ac_flutter_test_profile",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED"
+    },
+    {
+      "id": "ac_flutter_snapshot",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    }
+  ],
+  "tier": "strict_appcontainer",
+  "verifiedIsolation": "appcontainer_job",
+  "executablePath": "C:\\Users\\testuser\\.gemini\\antigravity\\worktrees\\devspace-ultra\\phase7_native_workstation_acceptance\\vnext\\native\\windows-job-runner\\bin\\Release\\net8.0\\WindowsJobRunner.exe",
+  "executableSha256": "524559fb0ec500fd6d3ab8f2dc262a47ef05242be56a7c7547b83c2537bf8ed0",
+  "policyFingerprint": "a4ef0a37dd793927042f4ab8f47e2629bef30667aaa3a22b8cad8e851ddc131e",
+  "acceptedAt": 1796801780197,
+  "expiresAt": 1797406580197,
+  "appContainerSid": "S-1-15-2-1-2-3-4-5-6-7",
+  "negativeSecurityAccepted": false
+}

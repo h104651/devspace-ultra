@@ -1,0 +1,326 @@
+# Command: npm --prefix vnext test
+# Cwd: .
+# Started: 2026-12-09T03:39:52.798Z
+# Finished: 2026-12-09T03:50:01.631Z
+# ExitCode: 0
+--- STDOUT ---
+
+> devspace-ultra@2.1.0 test
+> ts-node tests/run-all-tests.ts
+
+====================================================
+       DevSpace Ultra — Automated Test Suite        
+====================================================
+
+▶ Running Unit: Auth & Token Management                           [32mPASS[0m (6 tests, 5ms)
+▶ Running Unit: Scopes & Permissions                              [32mPASS[0m (6 tests, 1ms)
+▶ Running Unit: Task State & Transitions                          [32mPASS[0m (19 tests, 464ms)
+▶ Running Unit: Legacy In-Flight Attempt Migration                [32mPASS[0m (1 tests, 0ms)
+▶ Running Unit: Bounded Task Log Retention                        [32mPASS[0m (1 tests, 9ms)
+▶ Running Unit: Secret & PII Redactor                             [32mPASS[0m (3 tests, 1ms)
+▶ Running Unit: Path Sanitizer & Sandbox                          [32mPASS[0m (4 tests, 0ms)
+▶ Running Unit: Artifacts & Integrity                             STAGED_ARTIFACT_NATIVE_SQLITE PASS
+STAGED_ARTIFACT_COORDINATOR PASS
+LARGE_ARTIFACT_REAL_TASKSTORE_RESERVATION PASS
+STAGED_TOOLCHAIN_MCP_NODE_ADMISSION PASS
+STAGED_ARTIFACT_NODE_WEBSOCKET PASS
+[32mPASS[0m (11 tests, 874ms)
+▶ Running Unit: Local Project Registry & Path Security            [AGENT] Reloaded changed local project configuration without restarting the agent.
+[AGENT] Reloaded changed local project configuration without restarting the agent.
+[32mPASS[0m (22 tests, 13ms)
+▶ Running Unit: Local Agent Environment Probe Capabilities        [32mPASS[0m (2 tests, 4730ms)
+▶ Running Unit: Offline Runner Profile Planner                    STAGED_GIT_WRITE_ACK_RETRY_AND_FENCE PASS
+[32mPASS[0m (26 tests, 31741ms)
+▶ Running Unit: Device Status Live Capabilities & Eligibility     [32mPASS[0m (9 tests, 7ms)
+▶ Running Unit: Local Fast Tools Bounded Direct Results           [32mPASS[0m (20 tests, 1792ms)
+▶ Running Protocol: MCP 2026-07-28 Wire Validation                [32mPASS[0m (11 tests, 1ms)
+▶ Running Integration: Gateway Flow (REST + WS Agent)             [32mPASS[0m (3 tests, 1668ms)
+▶ Running Integration: Large Artifact E2E (Node WS + Async Spool) [32mPASS[0m (12 tests, 6428ms)
+▶ Running Integration: Phase 5 Git Network E2E (TLS Smart-HTTP + CAS) [32mPASS[0m (9 tests, 24198ms)
+▶ Running Unit: Phase 6 Runner Inventory, Security Gate & Drain Lifecycle [32mPASS[0m (10 tests, 5862ms)
+▶ Running Integration: Remote MCP Transport (HTTP POST /mcp)      [32mPASS[0m (10 tests, 523ms)
+▶ Running Integration: Agent Lifecycle & Durability               [32mPASS[0m (20 tests, 10756ms)
+▶ Running Integration: Local Multi-Project Named Routing          [32mPASS[0m (35 tests, 3061ms)
+▶ Running Integration: Multi-Device Targeted Routing & Registration [32mPASS[0m (35 tests, 5932ms)
+▶ Running Integration: Local Workspace Discovery & Nested Operations 
+Local Workspace Discovery Integration Tests: 15 passed, 0 failed
+
+[32mPASS[0m (15 tests, 44481ms)
+▶ Running Integration: Kaggle Mock Backend                        [32mPASS[0m (3 tests, 112ms)
+▶ Running Integration: Pre-Migration Kaggle Restart Recovery      [32mPASS[0m (1 tests, 0ms)
+▶ Running Integration: Kaggle Persistent Project Control v1       [32mPASS[0m (100 tests, 28ms)
+▶ Running Integration: Kaggle Large Project Workspace Mode        [32mPASS[0m (34 tests, 14758ms)
+▶ Running Integration: Kaggle Dataset File Direct Read            [32mPASS[0m (18 tests, 9ms)
+▶ Running Integration: Kaggle Durable Persistence & Cold-Start Reconcile   [PASS] persists_external_run_across_sqlite_round_trip
+  [PASS] stale_recovery_must_preserve_kaggle_remote_tasks
+  [PASS] dangling_reconciliation_survives_cold_start
+  [PASS] kaggle_log_nullable_parsing (logNullable)
+  [PASS] kaggle_log_nullable_parsing (legacy data.log compatibility)
+  [PASS] no_duplicate_kaggle_submit_after_restart
+  [PASS] concurrent_reconcile_finalizes_once
+  [PASS] cancel_during_reconcile_does_not_finalize
+  [PASS] concurrent_reconcile_preserves_reschedule_intent
+  [PASS] old_schema_without_externalRunJson_migrates
+  [PASS] malformed_externalRunJson_does_not_break_task_load
+  [PASS] logNullable_matrix: LOG_NULL
+  [PASS] logNullable_matrix: LOG_UNDEFINED
+  [PASS] logNullable_matrix: LOG_PLAIN_STRING
+  [PASS] logNullable_matrix: LOG_DIRECT_ARRAY
+  [PASS] logNullable_matrix: LEGACY_LOG_STRING
+  [PASS] logNullable_matrix: LEGACY_LOG_ARRAY
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LOG_NULLABLE
+  [PASS] logNullable_matrix: MULTI_ELEMENT_LEGACY_LOG
+  [PASS] logNullable_test_matrix (all 8 cases passed)
+[32mPASS[0m (12 tests, 186ms)
+▶ Running Integration: Chat Swarm & Wake Bridge                   [32mPASS[0m (4 tests, 2ms)
+▶ Running Integration: Stale Task Recovery                        [32mPASS[0m (3 tests, 290ms)
+▶ Running Integration: Idempotency & Replays                      [32mPASS[0m (4 tests, 4ms)
+▶ Running Cloudflare: Workers Runtime & SQLite DO & R2 Adapter    STAGED_TOOLCHAIN_MCP_DO_ADMISSION PASS
+STAGED_ARTIFACT_DO_SQLITE_WIRE PASS
+STAGED_GIT_WRITE_DO_RECEIPT_REPLAY PASS
+[32mPASS[0m (13 tests, 33ms)
+▶ Running Cloudflare: Non-destructive Recovery Singleton Routing  [32mPASS[0m (1 tests, 0ms)
+▶ Running Cloudflare: Production remote_task_wait MCP Surface     [32mPASS[0m (3 tests, 2ms)
+▶ Running Cloudflare: Durable Task Execution Metadata Persistence [32mPASS[0m (4 tests, 22ms)
+▶ Running Cloudflare: R2 Cost Guard & Hard Quota Limits           --- Running R2 Hard Cost Guard & Usage Safety Tests ---
+[32mPASS[0m (27 tests, 7168ms)
+▶ Running Cloudflare: Browser Swarm E2E & DO Restart              [32mPASS[0m (5 tests, 22ms)
+▶ Running Cloudflare: Chat Swarm Durable Storage Efficiency       [32mPASS[0m (4 tests, 24ms)
+▶ Running Cloudflare: Cold-Start Storage Efficiency & Lazy History [32mPASS[0m (3 tests, 5ms)
+▶ Running Cloudflare: MCP OAuth Insufficient-Scope Step-Up        [32mPASS[0m (3 tests, 11ms)
+▶ Running Cloudflare: OAuth 2.1 & Protected Resource Metadata     [32mPASS[0m (20 tests, 5ms)
+▶ Running Security: Zero Trust, Injections, Shell & Rate Limits   [32mPASS[0m (13 tests, 107ms)
+▶ Running Security: Bootstrap Token Security & Redaction          [32mPASS[0m (3 tests, 4ms)
+▶ Running Unit: Read-Only Task Inventory & Preflight Verification 
+--- Running Unit: Read-Only Task Inventory & Preflight Verification Tests ---
+Unit: Read-Only Task Inventory: 97 passed, 0 failed
+[32mPASS[0m (97 tests, 15ms)
+▶ Running Unit: GitHub Actions Deployment Gate & Authorization    
+--- Running Unit: GitHub Actions Production Deployment Gate Tests ---
+Unit: GitHub Actions Deployment Gate: 57 passed, 0 failed
+[32mPASS[0m (57 tests, 5ms)
+▶ Running Unit: Windows Agent Service Standardization & Security  [32mPASS[0m (6 tests, 205ms)
+▶ Running Integration: Connection Lifecycle & Fencing (T01-T24)   
+--- Running Connection Lifecycle & Session Fencing Tests (T01-T24) ---
+Connection Lifecycle & Session Fencing Tests: 44 passed, 0 failed
+
+[32mPASS[0m (44 tests, 16250ms)
+▶ Running Integration: Windows Service Daemon & IPC Lifecycle     [32mPASS[0m (7 tests, 71766ms)
+▶ Running Unit: Issue #31 Boot Identity & Process Identity        [32mPASS[0m (8 tests, 1156ms)
+▶ Running Integration: Issue #31 Gateway Recovery Authority (DO + Node) [32mPASS[0m (7 tests, 5852ms)
+▶ Running Integration: Issue #31 Local Recovery Transaction & Shutdown [32mPASS[0m (9 tests, 336021ms)
+
+====================================================
+Total Tests Passed: 803
+Total Tests Failed: 0
+====================================================
+[32mAll test suites passed successfully![0m
+--- STDERR ---
+(node:12772) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[AGENT] Ignoring invalid changed project configuration; keeping last good executor: LOCAL_PROJECT_CONFIG_INVALID: Failed to parse JSON configuration file 'C:\Users\testuser\AppData\Local\Temp\devspace-project-registry-test-1796787606017\live_projects.json': Expected property name or '}' in JSON at position 2 (line 1 column 3)
+Switched to branch 'feat/fixture'
+Switched to branch 'main'
+Switched to branch 'feat/fixture'
+fatal: update_ref failed for ref 'refs/heads/fix/race': cannot lock ref 'refs/heads/fix/race': reference already exists
+To C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote.git
+ * [new branch]      feat/network -> feat/network
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote
+ * branch            feat/network -> FETCH_HEAD
+Reset branch 'feat/network'
+To C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote.git
+   97da460..4f1ef81  feat/network -> feat/network
+fatal: Not a valid commit name 4f1ef819439c973ae7bcb2bbfe69caff222e6cea
+fatal: Not a valid commit name 4f1ef819439c973ae7bcb2bbfe69caff222e6cea
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote
+ * branch            feat/network -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote.git
+   4f1ef81..51aa30b  feat/network -> feat/network
+fatal: Not a valid commit name 51aa30b7f6d3c88ff35b8e2a7b41557b8aafa0c4
+fatal: Not a valid commit name 51aa30b7f6d3c88ff35b8e2a7b41557b8aafa0c4
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\remote
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\local
+ * branch            feat/network -> FETCH_HEAD
+From C:\Users\testuser\AppData\Local\Temp\dsu-git-network-z6yyao\local
+ * branch            feat/network -> FETCH_HEAD
+fatal: update_ref failed for ref 'refs/heads/feat/network': cannot lock ref 'refs/heads/feat/network': is at d064ecaa81f6773a52b4408d371c030d174f49d2 but expected 5e449f257e10e19d2b718e77132f1e947a80f72c
+To C:\Users\testuser\AppData\Local\Temp\dsu-smart-git-JFGGNl\remote.git
+ * [new branch]      feat/fixture -> feat/fixture
+From C:\Users\testuser\AppData\Local\Temp\dsu-smart-git-JFGGNl\remote
+ * branch            feat/fixture -> FETCH_HEAD
+Enumerating objects: 3, done.
+Counting objects:  33% (1/3)
+Counting objects:  66% (2/3)
+Counting objects: 100% (3/3)
+Counting objects: 100% (3/3), done.
+Total 3 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+error: cannot lock ref 'refs/heads/feat/fixture': is at eab6aef15353c8ca364c0c471f3586649d3bbef7 but expected 0ff89f63c15364cd7df95afc8c2521d61caf609e
+Enumerating objects: 6, done.
+Counting objects:  16% (1/6)
+Counting objects:  33% (2/6)
+Counting objects:  50% (3/6)
+Counting objects:  66% (4/6)
+Counting objects:  83% (5/6)
+Counting objects: 100% (6/6)
+Counting objects: 100% (6/6), done.
+Compressing objects:  50% (1/2)
+Compressing objects: 100% (2/2)
+Compressing objects: 100% (2/2), done.
+Total 6 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\seed-work'...
+warning: You appear to have cloned an empty repository.
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+ * [new branch]      main -> main
+Switched to a new branch 'feat/net-test'
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+ * [new branch]      feat/net-test -> feat/net-test
+Cloning into 'C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\local-work'...
+done.
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+   8b24205..3567f33  feat/net-test -> feat/net-test
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+Enumerating objects: 9, done.
+Counting objects:  11% (1/9)
+Counting objects:  22% (2/9)
+Counting objects:  33% (3/9)
+Counting objects:  44% (4/9)
+Counting objects:  55% (5/9)
+Counting objects:  66% (6/9)
+Counting objects:  77% (7/9)
+Counting objects:  88% (8/9)
+Counting objects: 100% (9/9)
+Counting objects: 100% (9/9), done.
+Compressing objects:  20% (1/5)
+Compressing objects:  40% (2/5)
+Compressing objects:  60% (3/5)
+Compressing objects:  80% (4/5)
+Compressing objects: 100% (5/5)
+Compressing objects: 100% (5/5), done.
+Total 9 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+ + 9ea8eba...17c1674 feat/net-test -> feat/net-test (forced update)
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+   17c1674..c5ea7e9  feat/net-test -> feat/net-test
+From C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare
+ * branch            feat/net-test -> FETCH_HEAD
+To C:\Users\testuser\AppData\Local\Temp\devspace-gitnet-e2e-qV4r76\remote-bare.git
+   c5ea7e9..e275bcf  feat/net-test -> feat/net-test
+Enumerating objects: 18, done.
+Counting objects:   5% (1/18)
+Counting objects:  11% (2/18)
+Counting objects:  16% (3/18)
+Counting objects:  22% (4/18)
+Counting objects:  27% (5/18)
+Counting objects:  33% (6/18)
+Counting objects:  38% (7/18)
+Counting objects:  44% (8/18)
+Counting objects:  50% (9/18)
+Counting objects:  55% (10/18)
+Counting objects:  61% (11/18)
+Counting objects:  66% (12/18)
+Counting objects:  72% (13/18)
+Counting objects:  77% (14/18)
+Counting objects:  83% (15/18)
+Counting objects:  88% (16/18)
+Counting objects:  94% (17/18)
+Counting objects: 100% (18/18)
+Counting objects: 100% (18/18), done.
+Compressing objects:   9% (1/11)
+Compressing objects:  18% (2/11)
+Compressing objects:  27% (3/11)
+Compressing objects:  36% (4/11)
+Compressing objects:  45% (5/11)
+Compressing objects:  54% (6/11)
+Compressing objects:  63% (7/11)
+Compressing objects:  72% (8/11)
+Compressing objects:  81% (9/11)
+Compressing objects:  90% (10/11)
+Compressing objects: 100% (11/11)
+Compressing objects: 100% (11/11), done.
+Total 18 (delta 0), reused 0 (delta 0), pack-reused 0 (from 0)
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: Test revocation); restart manually after resolving duplicate or revoked identity.
+Failed to parse externalRunJson for task task-malformed-01: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+    at JSON.parse (<anonymous>)
+    at CloudflareSqliteStorageAdapter.rowToTask (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\sqlite-storage-adapter.ts:209:28)
+    at CloudflareSqliteStorageAdapter.getTaskSync (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\sqlite-storage-adapter.ts:125:23)
+    at CloudflareSqliteStorageAdapter.getTask (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\sqlite-storage-adapter.ts:129:17)
+    at Object.runKaggleDurableReconciliationTests [as runner] (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\integration\kaggle-durable-reconciliation.test.ts:749:36)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\run-all-tests.ts:120:22)
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+Unhandled exception in GatewayDurableObject fetch: Error: Database connection failed: user=admin secret=SUPER_SECRET_INTERNAL_VALUE_DO_NOT_LEAK path=/var/internal/secrets
+    at TaskRouter.durableObject.taskRouter.routeTaskSubmit (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\workers-runtime.test.ts:369:13)
+    at GatewayDurableObject.fetch (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\gateway-durable-object.ts:1649:48)
+    at async Object.runWorkersRuntimeTests [as runner] (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\workers-runtime.test.ts:377:22)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\run-all-tests.ts:120:22)
+Failed to hydrate durable kill switch state (failing closed): Error: Simulated SQLite disk corruption
+    at Object.getKillSwitchState (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\workers-runtime.test.ts:582:47)
+    at KillSwitch.hydrate (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\security\kill-switch.ts:48:53)
+    at Object.runWorkersRuntimeTests [as runner] (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\workers-runtime.test.ts:586:24)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\run-all-tests.ts:120:22)
+[R2_GUARD] Existing R2 history found but r2_usage_accounting ledger is missing; failing closed.
+[DO] Retention cleanup failed for art-large-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: SIMULATED_R2_DELETE_FAILURE
+Failed to hydrate R2 usage guard; failing closed: Error: SIMULATED_SQL_HISTORY_PROBE_FAIL
+    at Object.exec (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\r2-cost-guard.test.ts:1002:17)
+    at hasRow (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\sqlite-storage-adapter.ts:306:16)
+    at CloudflareSqliteStorageAdapter.hasExistingR2History (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\sqlite-storage-adapter.ts:307:9)
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\gateway-durable-object.ts:293:28)
+    at async runR04ClosureTests (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\r2-cost-guard.test.ts:1008:5)
+    at async Object.runR2CostGuardTests [as runner] (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\cloudflare\r2-cost-guard.test.ts:637:18)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\run-all-tests.ts:120:22)
+Failed to hydrate durable session authority: Error: injected authority storage failure
+    at Object.ctx.storage.get (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1014:55)
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\gateway-durable-object.ts:328:48)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 2/3 after 120000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 3/3 after 300000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT][SESSION_RECOVERY] Authority missing; retry 1/3 after 60000ms
+[AGENT] Session rejected by gateway (SESSION_FENCED: Authority missing); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (DEVICE_REVOKED: test); restart manually after resolving duplicate or revoked identity.
+[AGENT] Session rejected by gateway (Unknown policy); restart manually after resolving duplicate or revoked identity.
+Failed to load task file corrupted-task.json: SyntaxError: Expected property name or '}' in JSON at position 2 (line 1 column 3)
+    at JSON.parse (<anonymous>)
+    at TaskStore.loadAll (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\storage\task-store.ts:118:44)
+    at new TaskStore (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\storage\task-store.ts:90:14)
+    at Object.runConnectionLifecycleFencingTests [as runner] (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\integration\connection-lifecycle-fencing.test.ts:1354:21)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async main (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\tests\run-all-tests.ts:120:22)
+Failed to hydrate durable session authority: Error: DURABLE_AUTHORITY_PERSISTENCE_UNAVAILABLE: ctx.storage.get is required
+    at GatewayDurableObject.initializeFromDurableStorage (C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\src\cloudflare\gateway-durable-object.ts:326:15)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+Native helper binary SHA-256 mismatch for arm64: expected 'd0cdef6c964b965717e96816c72bb7899ebe61cb52d3076d94cf2e55345d
+070c', actual '8bc65a2ce0cb770f6eb607f3e40a6896e9a8cd5b625c4e23e204a8548b071bfe'
+��� C:\Users\testuser\.gemini\antigravity\worktrees\devspace-ultra\runner_isolation_ledger_closure\vnext\scripts\windo
+ws\build-shutdown-watcher.ps1:92 �r��:13
++             throw "Native helper binary SHA-256 mismatch for ${target ...
++             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (Native helper b...04a8548b071bfe':String) [], RuntimeException
+    + FullyQualifiedErrorId : Native helper binary SHA-256 mismatch for arm64: expected 'd0cdef6c964b965717e96816c72bb 
+   7899ebe61cb52d3076d94cf2e55345d070c', actual '8bc65a2ce0cb770f6eb607f3e40a6896e9a8cd5b625c4e23e204a8548b071bfe'

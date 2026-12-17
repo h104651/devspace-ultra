@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "workstation": "Workstation-1",
+  "deviceId": "ws1-phase7-candidate",
+  "tier": "isolated_build",
+  "verifiedIsolation": "job_object",
+  "executablePath": "C:\\Users\\testuser\\.gemini\\antigravity\\worktrees\\devspace-ultra\\phase7_native_workstation_acceptance\\vnext\\native\\windows-job-runner\\bin\\Release\\net8.0\\WindowsJobRunner.exe",
+  "executableSha256": "524559fb0ec500fd6d3ab8f2dc262a47ef05242be56a7c7547b83c2537bf8ed0",
+  "policyFingerprint": "a4ef0a37dd793927042f4ab8f47e2629bef30667aaa3a22b8cad8e851ddc131e",
+  "acceptedAt": 1796801780197,
+  "expiresAt": 1797406580197,
+  "overallStatus": "PASS",
+  "negativeSecurityAccepted": true,
+  "negativeSecurityTestsPassed": 3,
+  "negativeSecurityTestsFailed": 0,
+  "counts": {
+    "PASS": 3,
+    "FAIL": 0,
+    "BLOCKED": 0
+  },
+  "items": [
+    {
+      "id": "job_dotnet_root_non_leakage",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "job_process_tree_drain",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "job_host_fallback_denied",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    }
+  ],
+  "arch": "arm64",
+  "isFullSecuritySandbox": false
+}

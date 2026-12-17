@@ -36,9 +36,33 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.EnvironmentProbe = void 0;
 const os = __importStar(require("os"));
 const child_process_1 = require("child_process");
+const runner_inventory_1 = require("./runner-inventory");
+function resolveExecutableArch(name, platform, hostArch) {
+    if (name === 'node') {
+        if (platform === 'windows') {
+            return (0, runner_inventory_1.inspectPeMachineArchitecture)(process.execPath);
+        }
+        return (0, runner_inventory_1.normalizeCpuArchitecture)(process.arch);
+    }
+    if (platform === 'windows') {
+        try {
+            const res = (0, child_process_1.spawnSync)('where.exe', [name], { encoding: 'utf8', timeout: 2000, windowsHide: true });
+            if (res.status === 0 && res.stdout) {
+                const first = res.stdout.split(/\r?\n/).map(s => s.trim()).find(s => /\.exe$/i.test(s));
+                if (first) {
+                    return (0, runner_inventory_1.inspectPeMachineArchitecture)(first);
+                }
+            }
+        }
+        catch { }
+        return 'unknown';
+    }
+    return hostArch;
+}
 class EnvironmentProbe {
     static probe(options) {
         const platform = os.platform() === 'win32' ? 'windows' : os.platform() === 'darwin' ? 'darwin' : 'linux';
+        const hostArchitecture = (0, runner_inventory_1.normalizeCpuArchitecture)(os.arch());
         const capabilities = [
             'local:list_projects',
             'local:project_status',
@@ -57,7 +81,11 @@ class EnvironmentProbe {
         const checkTool = (name, cmd) => {
             try {
                 const out = (0, child_process_1.execSync)(cmd, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 3000 }).trim();
-                tools[name] = { available: true, version: out.split('\n')[0] };
+                tools[name] = {
+                    available: true,
+                    version: out.split('\n')[0],
+                    cpuArchitecture: resolveExecutableArch(name, platform, hostArchitecture)
+                };
             }
             catch {
                 tools[name] = { available: false };
@@ -77,6 +105,7 @@ class EnvironmentProbe {
             platform,
             osVersion: os.release(),
             architecture: os.arch(),
+            hostArchitecture,
             hostname: os.hostname(),
             capabilities,
             tools,

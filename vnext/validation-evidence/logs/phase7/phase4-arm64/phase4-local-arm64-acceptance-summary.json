@@ -1,0 +1,281 @@
+{
+  "schemaVersion": 1,
+  "runId": "202cd9ac84ce4a09a1d8176ed7100264",
+  "mode": "local-arm64",
+  "arch": "arm64",
+  "osBuild": "10.0.28000.0",
+  "generatedAt": "2026-12-09T15:21:57.9576682+08:00",
+  "overallStatus": "BLOCKED",
+  "counts": {
+    "PASS": 22,
+    "FAIL": 0,
+    "BLOCKED": 10
+  },
+  "items": [
+    {
+      "id": "windows_runner_smoke",
+      "scope": "native-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "windows_job_fixture",
+      "scope": "native-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "windows_job_runner_smoke",
+      "scope": "native-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "android_platform_tools_contract",
+      "scope": "contract",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "android_apk_contract",
+      "scope": "contract",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "flutter_snapshot_contract",
+      "scope": "contract",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "flutter_project_profile_contract",
+      "scope": "contract",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "ac_dotnet_root_non_leakage",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "hostDotnetRootConfigured": true
+    },
+    {
+      "id": "ac_core_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "ac_git_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "version": "git version 2.54.0.windows.1"
+    },
+    {
+      "id": "ac_git_worktree",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "ac_node_npm",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "npmVersion": "10.9.8"
+    },
+    {
+      "id": "ac_python_pytest",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "pythonVersion": "Python 3.13.17"
+    },
+    {
+      "id": "ac_java_version",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "jdkVersion": "Java 21.0.11"
+    },
+    {
+      "id": "ac_android_platform_tools",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x86"
+    },
+    {
+      "id": "ac_gradle_test",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "ac_android_apk",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "BLOCKED_AAPT2_ARCHITECTURE",
+      "aapt2Arch": "x64"
+    },
+    {
+      "id": "ac_ipc_boundary",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "schemaVersion": 1,
+      "stdio": "ok",
+      "pipe": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "tcp": {
+        "stage": "connect",
+        "status": "ok"
+      },
+      "host": "ETIMEDOUT"
+    },
+    {
+      "id": "ac_dart",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED",
+      "versionWorks": true
+    },
+    {
+      "id": "ac_flutter_test_profile",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_AND_PREPARED_SANDBOX_BLOCKED"
+    },
+    {
+      "id": "ac_flutter_snapshot",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "P0_DOS_CANONICALIZATION_GLOBAL_NAMESPACE_DENIED"
+    },
+    {
+      "id": "job_arm64_git",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS"
+    },
+    {
+      "id": "job_arm64_gradle_jdk21",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "sha256": "87bde29b879ef9ee278719901f6426bbba1276277c0d6e6f41692bd40c719e32",
+      "durationMs": 19430
+    },
+    {
+      "id": "job_arm64_dart",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "lockSha256": "9bab636fb80624da8e95970414ca94388b7cefdcd5124e7209d203e008b84fdb"
+    },
+    {
+      "id": "job_arm64_flutter_version_pub_analyze",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "flutterVersion": "3.44.9",
+      "dartSdkVersion": "3.12.2",
+      "testerArch": "arm64"
+    },
+    {
+      "id": "job_arm64_flutter_test",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "schemaVersion": 1,
+      "flutterTesterArch": "arm64",
+      "totalTests": 2,
+      "passedTests": 2,
+      "failedTests": 0,
+      "skippedTests": 0,
+      "wallDurationMs": 6938,
+      "protocolDurationMs": 5870,
+      "reportSha256": "6480421ba00564b9a853d121e8796485d06413532d5890baa4eb044f6c7e4abc",
+      "testNames": [
+        "renders FixtureBox label",
+        "pure arithmetic sanity check"
+      ]
+    },
+    {
+      "id": "job_arm64_android_javac_d8_jar",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "PASS",
+      "dexSha256": "4ef93e4b55bec5e37a3dce1e9c1568104201b89b20463d8058f8130275a041c6",
+      "jarSha256": "1c914cb08e5d4518c6a0ad62d32a68ebff85302da3a707d539d89c5080855e7d"
+    },
+    {
+      "id": "job_arm64_android_platform_tools_adb",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x86",
+      "version": "37.0.3",
+      "requiredArch": "arm64"
+    },
+    {
+      "id": "job_arm64_android_build_tools_aapt2",
+      "scope": "job-object-arm64",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "blocked-architecture-mismatch",
+      "binaryArch": "x64",
+      "version": "36.0.0",
+      "requiredArch": "arm64"
+    },
+    {
+      "id": "p0_appcontainer_dos_canonicalization",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "GLOBAL_OBJECT_NAMESPACE_AND_MOUNTMGR_MISSING_ALL_APP_PACKAGES_SID",
+      "globalDaclModified": false,
+      "downgradedToNonAppContainer": false,
+      "processDeviceMapBypassedMountMgr": false,
+      "toolErrors": {
+        "git": "Permission denied reading cwd",
+        "java": "WindowsLinkSupport.getRealPath AccessDeniedException + WinNTFileSystem.getNameMax0 IOException",
+        "dart": "_Platform.resolvedExecutable null crash (OS error 5)",
+        "flutter": "flutter_tools.snapshot canonicalization OS error 5"
+      }
+    },
+    {
+      "id": "p1_flutter_tester_ac_http_ws",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "loopbackExemptionUsed": false,
+      "testerArch": "arm64",
+      "transport": "127.0.0.1 HTTP/WebSocket same-sandbox"
+    },
+    {
+      "id": "p2_android_compat_emulated_x86_x64",
+      "scope": "compat-x86-x64-emulation-non-native",
+      "arch": "x86+x64-emulated-on-arm64",
+      "status": "PASS",
+      "isArm64Native": false,
+      "nativeArm64Status": "BLOCKED",
+      "adbVersion": "37.0.3 (x86 0x014c)",
+      "aapt2Version": "36.0.0 (x64 0x8664)",
+      "compatUnsignedApkSha256": "16a584d66a187ac677c18d51044d20f735c6d0a38bfa0b2f7b773ff6017378ec"
+    }
+  ]
+}

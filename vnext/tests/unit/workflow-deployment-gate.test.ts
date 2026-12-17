@@ -22,6 +22,39 @@ export async function runWorkflowDeploymentGateTests(): Promise<{ passed: number
 
   const content = fs.readFileSync(workflowPath, 'utf8');
 
+  // The isolated native runner uses npm ci: keep package and lock root metadata aligned.
+  const packageRoot = path.resolve(__dirname, '../..');
+  const manifest = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const lock = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package-lock.json'), 'utf8'));
+  const lockedRoot = lock.packages?.[''];
+  ok(!!lockedRoot && lock.name === manifest.name && lock.version === manifest.version && lockedRoot.name === manifest.name && lockedRoot.version === manifest.version, 'vNext manifest and lock identity agree');
+  for (const field of ['dependencies', 'devDependencies', 'engines']) {
+    const ordered = (obj: Record<string, unknown> = {}) => Object.entries(obj).sort(([a], [b]) => a.localeCompare(b));
+    ok(JSON.stringify(ordered(manifest[field])) === JSON.stringify(ordered(lockedRoot[field])), 'vNext manifest and lock agree: ' + field);
+  }
+  ok(!Object.prototype.hasOwnProperty.call(manifest.dependencies || {}, manifest.name), 'No accidental root package self-dependency');
+
+  // A malformed or accidentally duplicated workflow can prevent Actions from
+  // registering at all. Keep exactly one definition of each critical job.
+  for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity', 'deploy-production']) {
+    ok(content.split(/\r?\n/).filter(line => line === '  ' + job + ':').length === 1, 'Exactly one job: ' + job);
+  }
+  const deploymentNeeds = content.match(/^    needs: \[([^\]\r\n]+)\]$/m)?.[1].split(',').map(job => job.trim()) || [];
+  for (const job of ['verify-vnext', 'verify-vnext-windows', 'verify-vnext-windows-arm64', 'verify-windows-runner', 'verify-windows-identity']) {
+    ok(deploymentNeeds.includes(job), 'Production deploy requires ' + job);
+  }
+  ok(content.includes('tests/run-issue31-windows-tests.ts'), 'Issue #31 native recovery gate retained');
+  ok(content.includes('os: windows-11-arm') && content.includes('arch: arm64'), 'Native ARM64 matrix retained');
+  ok(content.includes('Native Windows Job Object process-tree fixture'), 'Native tree fixture retained');
+  ok(content.includes('Verify native .NET architecture'), 'Native .NET architecture gate retained');
+  // Native fixture provisioning must not duplicate or truncate workflow jobs.
+  const nativeJobs = content.split(/\r?\n/).filter(line => /^  [a-z][a-z0-9-]+:$/.test(line) && !['  push:', '  pull_request:', '  workflow_dispatch:'].includes(line));
+  ok(new Set(nativeJobs).size === nativeJobs.length, 'No duplicated workflow job definitions');
+  ok(content.split('      - uses: actions/setup-python@v6').length === 2, 'Exactly one native Python setup');
+  ok(content.split('      - name: Zero-capability AppContainer offline boundary and real Git fixture').length === 2, 'Exactly one native AppContainer fixture step');
+  ok(content.split('PHASE4_NATIVE_PYTHON_PROVISIONED').length === 2, 'Exactly one native Python provisioning receipt');
+  ok(content.includes("throw 'Unexpected Python version' }"), 'Python version check remains complete');
+
   // Test 1: workflow_dispatch inputs definition
   ok(content.includes('workflow_dispatch:'), 'Workflow declares workflow_dispatch trigger');
   ok(content.includes('deploy_production:'), 'workflow_dispatch defines deploy_production input');

@@ -2,10 +2,12 @@ param(
     [Parameter(Mandatory=$true)][string]$LiteralPath,
     [Parameter(Mandatory=$true)][ValidateSet('Directory','File')][string]$Kind,
     [switch]$Create,
-    [switch]$AllowTrustedInherited
+    [switch]$AllowTrustedInherited,
+    [switch]$CheckParentOnly
 )
 $ErrorActionPreference = 'Stop'
 try {
+    if ($Create -and $CheckParentOnly) { throw 'Cannot combine -Create and -CheckParentOnly.' }
     $full = [IO.Path]::GetFullPath($LiteralPath)
     if ($full -notmatch '^[A-Za-z]:\\') { throw 'IPC requires a local drive path.' }
     $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -30,6 +32,13 @@ try {
     }
     # An ordinary different user must not be able to replace a private directory through its parent.
     $parent = [IO.Path]::GetDirectoryName($full)
+    if ($CheckParentOnly) {
+        if ($Kind -ne 'Directory') { throw 'CheckParentOnly requires Directory kind.' }
+        if ([IO.Directory]::Exists($full) -or [IO.File]::Exists($full)) { throw 'Target path already exists.' }
+        while ($parent -and -not [IO.Directory]::Exists($parent)) {
+            $parent = [IO.Path]::GetDirectoryName($parent)
+        }
+    }
     if (-not $parent -or -not [IO.Directory]::Exists($parent)) { throw 'IPC parent does not exist.' }
     $parentAcl = [IO.Directory]::GetAccessControl($parent)
     if ($trusted -notcontains $parentAcl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted IPC parent owner.' }
@@ -43,6 +52,7 @@ try {
             throw 'Untrusted IPC parent replacement permission.'
         }
     }
+    if ($CheckParentOnly) { exit 0 }
     if ($Create -and -not [IO.Directory]::Exists($full) -and -not [IO.File]::Exists($full)) {
         if ($Kind -ne 'Directory') { throw 'Only directories may be created here.' }
         $security = [System.Security.AccessControl.DirectorySecurity]::new()

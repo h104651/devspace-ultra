@@ -1,0 +1,72 @@
+Timestamp: 2026-12-09T09:53:20.1563283+08:00
+--- Official Agent Processes (devspace-ultra-139c5b9) ---
+
+ProcessId    : 12652
+CreationDate : 2026/12/7 下午 04:08:31
+Name         : wscript.exe
+CommandLine  : "C:\Windows\System32\wscript.exe" "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\launch-daemon.vbs"
+
+ProcessId    : 13780
+CreationDate : 2026/12/7 下午 04:08:38
+Name         : node.exe
+CommandLine  : "C:\Program Files\nodejs\node.exe"  "C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\scripts\windows\agent-daemon.js"
+
+ProcessId    : 4656
+CreationDate : 2026/12/7 下午 04:09:27
+Name         : shutdown-watcher-arm64.exe
+CommandLine  : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe --lifecycle-guard
+
+ProcessId    : 11036
+CreationDate : 2026/12/7 下午 04:10:09
+Name         : shutdown-watcher-arm64.exe
+CommandLine  : C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\windows\shutdown-watcher-arm64.exe
+
+ProcessId    : 17732
+CreationDate : 2026/12/7 下午 04:10:11
+Name         : node.exe
+CommandLine  : "C:\Program Files\nodejs\node.exe" C:\Users\testuser\AppData\Local\devspace-ultra-139c5b9\vnext\dist\cli\agent-cli.js --supervised-recovery-delay-ms 0
+
+ProcessId    : 4544
+CreationDate : 2026/12/9 上午 09:45:41
+Name         : pwsh.exe
+CommandLine  : "C:\Program Files\Powershell\7\pwsh.exe" -Command "try { $OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = $OutputEncoding } catch {}; $logDir = (Resolve-Path \"vnext/validation-evidence/logs/phase4-6\").Path
+               
+               Write-Output \"=== A. vnext build ===\"
+               npm --prefix vnext run build *>&1 | Tee-Object -FilePath \"$logDir/vnext-build.log\"
+               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+               
+               Write-Output \"=== B. Full vnext npm test ===\"
+               npm --prefix vnext test *>&1 | Tee-Object -FilePath \"$logDir/vnext-npm-test.log\"
+               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+               
+               Write-Output \"=== C. Standalone P2 Git Network & P3 Runner Management Logs ===\"
+               Push-Location vnext
+               try {
+                 npx ts-node -P tsconfig.json -e \"require('./tests/integration/git-network-e2e.test').runGitNetworkE2ETests().then(r => { console.log('GIT_NETWORK_E2E', JSON.stringify(r)); if (r.failed > 0) process.exit(1); })\" *>&1 | Tee-Object -FilePath \"$logDir/git-network-e2e.log\"
+                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+               
+                 npx ts-node -P tsconfig.json -e \"require('./tests/unit/runner-management.test').runRunnerManagementUnitTests().then(r => { console.log('RUNNER_MANAGEMENT', JSON.stringify(r)); if (r.failed > 0) process.exit(1); })\" *>&1 | Tee-Object -FilePath \"$logDir/runner-management.log\"
+                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+               } finally {
+                 Pop-Location
+               }
+               
+               Write-Output \"=== D. Official Agent Non-Impact & SHA-256 Digest ===\"
+               @(
+                 \"Timestamp: $(Get-Date -Format o)\",
+                 \"--- Official Agent Processes (devspace-ultra-139c5b9) ---\"
+               ) | Out-File -FilePath \"$logDir/official-agent-untouched.log\" -Encoding utf8
+               Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \"*devspace-ultra-139c5b9*\" } |
+                 Select-Object ProcessId, CreationDate, Name, CommandLine | Format-List |
+                 Out-String | Add-Content -Path \"$logDir/official-agent-untouched.log\"
+               
+               git diff --stat -- vnext/dist | Out-File -FilePath \"$logDir/vnext-dist-diffstat.log\" -Encoding utf8
+               
+               Get-ChildItem $logDir -File | Where-Object { $_.Name -ne \"evidence-sha256.txt\" } | Sort-Object Name | ForEach-Object {
+                 $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                 \"$h  $($_.Name)  ($($_.Length) bytes)\"
+               } | Out-File -FilePath \"$logDir/evidence-sha256.txt\" -Encoding utf8
+               
+               Write-Output \"FINAL_VERIFICATION_BATCH_DONE\""
+
+

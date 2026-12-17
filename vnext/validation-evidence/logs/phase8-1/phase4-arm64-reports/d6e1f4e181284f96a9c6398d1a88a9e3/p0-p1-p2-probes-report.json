@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "runId": "d6e1f4e181284f96a9c6398d1a88a9e3",
+  "scope": "arm64-r2-rca-probes",
+  "arch": "arm64",
+  "counts": {
+    "PASS": 2,
+    "FAIL": 0,
+    "BLOCKED": 1
+  },
+  "overallStatus": "BLOCKED",
+  "items": [
+    {
+      "id": "p0_appcontainer_dos_canonicalization",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "BLOCKED",
+      "reason": "GLOBAL_OBJECT_NAMESPACE_AND_MOUNTMGR_MISSING_ALL_APP_PACKAGES_SID",
+      "globalDaclModified": false,
+      "downgradedToNonAppContainer": false,
+      "processDeviceMapBypassedMountMgr": false,
+      "toolErrors": {
+        "git": "Permission denied reading cwd",
+        "java": "WindowsLinkSupport.getRealPath AccessDeniedException \u002B WinNTFileSystem.getNameMax0 IOException",
+        "dart": "_Platform.resolvedExecutable null crash (OS error 5)",
+        "flutter": "flutter_tools.snapshot canonicalization OS error 5"
+      }
+    },
+    {
+      "id": "p1_flutter_tester_ac_http_ws",
+      "scope": "appcontainer",
+      "arch": "arm64",
+      "status": "PASS",
+      "loopbackExemptionUsed": false,
+      "testerArch": "arm64",
+      "transport": "127.0.0.1 HTTP/WebSocket same-sandbox"
+    },
+    {
+      "id": "p2_android_compat_emulated_x86_x64",
+      "scope": "compat-x86-x64-emulation-non-native",
+      "arch": "x86\u002Bx64-emulated-on-arm64",
+      "status": "PASS",
+      "isArm64Native": false,
+      "nativeArm64Status": "BLOCKED",
+      "adbVersion": "37.0.3 (x86 0x014c)",
+      "aapt2Version": "36.0.0 (x64 0x8664)",
+      "compatUnsignedApkSha256": "b09a905ae8624910590c2fb648f3d8a4a5b05770c13c37b3b089261d6284cda5"
+    }
+  ]
+}

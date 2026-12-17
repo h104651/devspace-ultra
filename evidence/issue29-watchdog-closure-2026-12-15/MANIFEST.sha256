@@ -1,0 +1,15 @@
+ee18ef1889a5f1ea830be35f0efb0197f453566ff8d156b6c4d66f86ce7504d6  evidence/raw-logs/issue29-g01-baseline-repro-2026-12-15.log
+57763d22b6ed8257702116f2793610fcfee0d1aac01d7f2deee69c6cf82de86e  evidence/raw-logs/issue29-g04-w32time-sync-2026-12-15.json
+e40235ac0bc8de83cb109b7d28cbe04974b89c126f1f773b3a38875d21ac28a4  evidence/raw-logs/issue29-watchdog-code-diff-2026-12-15.patch
+d693f39ccf2e38b3178db339f153a42b2110bc097bbe9278448436264355198d  evidence/raw-logs/issue29-watchdog-issue29-tests-2026-12-15.log
+e42b7c29768dcee2a09406d0ddd74eb9d353c83becd35f43ec033ed3058af5c6  evidence/raw-logs/issue29-watchdog-issue31-tests-2026-12-15.log
+e06f52c49d3eebb6ec58bff11189d9993bcb944f7aed527a5cdee3d6a7b5d019  evidence/raw-logs/issue29-watchdog-r06-tests-2026-12-15.log
+29484e19cf6d4d36c9c2e76769e8fc3bcee183b1fcb88a0c86e4f35ec3228c09  evidence/raw-logs/issue29-watchdog-root-build-and-pack-2026-12-15.log
+803f4b260efaf02b85b5bfe388198ff0ee7a8fd30b23b6ab7ed4bbfb84ed6e7e  evidence/raw-logs/issue29-watchdog-run-all-tests-2026-12-15.log
+558af68c614cf9dd7260ddc38550557826252fc8a71582e732d2e26d315a24fb  evidence/raw-logs/issue29-watchdog-vnext-build-and-dist-parity-2026-12-15.log
+1d153679a997843e79b34d21f1f217ab3e6879e1aca6dbf2b5f1bb3b9f733ce9  evidence/raw-logs/issue29-work1-code-diff-2026-12-16.patch
+9340ddf5664254dc44ab194669fd5493e192f7daeeaac5ba4b309879999fd0ab  evidence/raw-logs/issue29-work1-vnext-build-and-dist-parity-2026-12-16.log
+9d5ff322dda36776c4af4bb39ddc69dc7233100bba80c771ebf03ef76dc89207  evidence/raw-logs/issue29-work1-b01-b04-tests-2026-12-16.log
+6d4e61e8efb110cecc32862cee5524beec7f4ea66429d0fc424fa30c5e38b94d  evidence/raw-logs/issue29-work1-issue29-tests-2026-12-16.log
+ab1cbc4d728ddbeaf66e78ae256f6e51ba4c8961bc045ad5387d9bfa2af52583  evidence/raw-logs/issue29-work1-issue31-gateway-recovery-tests-2026-12-16.log
+86571b691044810f10ec6bae4959ae3b71c60748b27beb7e9a01f05f8c662763  evidence/issue29-watchdog-closure-2026-12-15/ISSUE29_WATCHDOG_CLOSURE_REPORT.md
