@@ -1074,13 +1074,17 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.strictEqual(monPass.report.phase, 'HEALTHY');
         const monitorReportPath = path.join(dirs.controlDir, `${hash}.monitor-health.json`);
         const validHealthyRecordRaw = fs.readFileSync(monitorReportPath, 'utf8');
+        const validObj = JSON.parse(validHealthyRecordRaw);
+        // Anchor simulated scheduler execution to the real record, not to a later
+        // PowerShell process startup (which can be slow on hosted ARM64).
+        const positiveTaskRunUtc = new Date(Date.parse(validObj.recordedAt) - 2000).toISOString();
 
         // Case 6 (Positive): IPC + Monitor Record + recent executed task all match current release/session -> exit 0
         const posRes = runPs51Command(`
           Import-Module ScheduledTasks -ErrorAction SilentlyContinue
           function global:Get-ScheduledTaskInfo {
             param($TaskName, $TaskPath)
-            [pscustomobject]@{ LastRunTime = (Get-Date).AddSeconds(-2); LastTaskResult = 0 }
+            [pscustomobject]@{ LastRunTime = ([DateTimeOffset]::Parse('${positiveTaskRunUtc}')).LocalDateTime; LastTaskResult = 0 }
           }
           & '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireExecuted -RequireHealthy -Json
           exit $LASTEXITCODE
@@ -1102,7 +1106,6 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.ok(JSON.parse(futureTaskRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_TASK_FUTURE_TIMESTAMP')));
 
         // Case 4B: Monitor Record timestamp in the future -> exit 1
-        const validObj = JSON.parse(validHealthyRecordRaw);
         fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: new Date(Date.now() + 10 * 60_000).toISOString() }));
         const futureRecRes = runPs51Command(`& '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireHealthy -Json; exit $LASTEXITCODE`, isoEnv);
         assert.strictEqual(futureRecRes.status, 1, 'Future Monitor Record recordedAt must fail with exit 1');
@@ -1121,7 +1124,9 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
         assert.ok(JSON.parse(prevSessRes.stdout.trim()).failures.some((f: string) => f.includes('MONITOR_RECORD_SESSION_MISMATCH')));
 
         // Case 2 & 5: Recent HEALTHY record + stale/disconnected Heartbeat + LastTaskResult=0 -> exit 1
-        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: new Date().toISOString() }));
+        const staleHeartbeatRecordAt = new Date().toISOString();
+        const staleHeartbeatTaskRunUtc = new Date(Date.parse(staleHeartbeatRecordAt) - 2000).toISOString();
+        fs.writeFileSync(monitorReportPath, JSON.stringify({ ...validObj, recordedAt: staleHeartbeatRecordAt }));
         for (const client of ((server as any).wss?.clients || [])) {
           try { client.terminate(); } catch {}
         }
@@ -1135,7 +1140,7 @@ export async function runR06RecoveryDeploymentPreflightTests(): Promise<{ passed
           Import-Module ScheduledTasks -ErrorAction SilentlyContinue
           function global:Get-ScheduledTaskInfo {
             param($TaskName, $TaskPath)
-            [pscustomobject]@{ LastRunTime = (Get-Date).AddSeconds(-2); LastTaskResult = 0 }
+            [pscustomobject]@{ LastRunTime = ([DateTimeOffset]::Parse('${staleHeartbeatTaskRunUtc}')).LocalDateTime; LastTaskResult = 0 }
           }
           & '${verifyPs1}' -AgentTaskName '${testAgentTask}' -MonitorTaskName '${testMonitorTask}' -RequireExecuted -RequireHealthy -Json
           exit $LASTEXITCODE
